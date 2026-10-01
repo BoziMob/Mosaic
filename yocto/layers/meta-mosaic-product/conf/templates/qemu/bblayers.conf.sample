@@ -1,0 +1,15 @@
+LCONF_VERSION = "7"
+
+BBPATH = "${TOPDIR}"
+BBFILES ?= ""
+
+BBLAYERS ?= " \
+    ##OEROOT##/meta \
+    ##OEROOT##/../meta-yocto/meta-poky \
+    ##OEROOT##/../meta-openembedded/meta-oe \
+    ##OEROOT##/../meta-openembedded/meta-python \
+    ##OEROOT##/../meta-qt6 \
+    ##OEROOT##/../meta-raspberrypi \
+    ##OEROOT##/../meta-st-stm32mp \
+    ##OEROOT##/../../layers/meta-mosaic-product \
+"

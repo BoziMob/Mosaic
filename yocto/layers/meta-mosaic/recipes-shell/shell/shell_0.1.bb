@@ -21,6 +21,3 @@ do_install() {
     install -d ${D}${bindir}
     install -m 0755 ${B}/app ${D}${bindir}/mosaic-shell
 }
-
-# Boot startup will be added with a systemd unit once the product has a defined
-# graphical session and readiness dependencies. 

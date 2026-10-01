@@ -1,12 +1,12 @@
 # User Applications
 
-Applications here will automatically be parsed at build time,
-compiling and installing them onto the final image created
-with Yocto.
+Each application folder contains a `mosaic-app.json` manifest, Qt/CMake
+application code, and a license. Bundled services, systemd units, and tests
+belong alongside the application.
 
-Applications must contain application code (source code), a
-license. Applications may contain services with systemd units
-and tests as well.
+Build selection uses the manifest:
 
-An application can be configured to be only included in dev
-builds, or in both development and production builds.
+- `enabled`: enable or exclude the bundle in both profiles.
+- `include_in_prod`: also include the enabled bundle in PROD.
+
+Selection includes the bundle's required services.

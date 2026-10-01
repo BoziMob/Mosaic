@@ -2,7 +2,7 @@ SUMMARY = "User applications and bundled services selected for Mosaic"
 LICENSE = "GPL-3.0-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec6d293b95dea7b07891"
 
-# Application availability may eventually vary with the selected hardware.
+# Application selection can depend on the machine.
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 
 inherit packagegroup

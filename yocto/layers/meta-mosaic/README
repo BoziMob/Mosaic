@@ -41,19 +41,17 @@ Layer contents
          executable as /usr/bin/mosaic-shell. The recipe declares Qt
          platform plugins and Qt Quick QML imports as runtime dependencies.
 
-The package can be built with either project multiconfig:
+Build the package for a machine and profile:
 
-  bitbake mc:qemu:shell
-  bitbake mc:stm32mp135f-dk:shell
+  bitbake mc:qemu-dev:shell
+  bitbake mc:stm32mp135f-dk-prod:shell
 
 Select the shell package in a product image or packagegroup to include it
 in an image. Keep generated shell build files outside shell/, since the
 recipe copies that directory into its source workspace.
 
-The product must provide the graphical backend, its runtime packages,
-fonts, display/input access, and session environment. The current console
-image does not provide a complete graphical session. Startup is manual;
-a systemd unit with the required readiness dependencies will be added later.
+The product owns the graphical backend, runtime packages, fonts, display/input
+access, session environment, and startup dependencies.
 
 License
 =======

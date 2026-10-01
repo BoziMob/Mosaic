@@ -1,6 +1,6 @@
 CONF_VERSION = "2"
 
-DSITRO = "mosaic"
+DISTRO = "mosaic"
 MACHINE ??= "qemuarm64"
 
 BBMULTICONFIG = "qemu stm32mp135f-dk"

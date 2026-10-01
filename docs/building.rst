@@ -4,8 +4,6 @@ Building Mosaic
 Build with Docker
 -----------------
 
-You need Docker with the Compose plugin to start.
-
 From the repository root, create local user settings and build the host-tools image:
 
 .. code-block:: bash
@@ -13,15 +11,26 @@ From the repository root, create local user settings and build the host-tools im
    printf 'HOST_UID=%s\nHOST_GID=%s\n' "$(id -u)" "$(id -g)" > .env
    docker compose build
 
-On macOS, ensure the checkout's path is allowed under Docker Desktop → Settings
-→ Resources → File Sharing. A ``mounts denied`` error means Docker cannot access
-the checkout. Add its directory there before running the container.
-For builds to work on macOS, you also need to have the code in a case-sensitive
-filesystem, which macOS does not use. Create a new macOS case-sensitive APFS
-volume and clone the repo there.
-
 Matching the host UID/GID allows the non-root container user to initialize
 submodules in the mounted checkout.
+
+.. raw:: html
+
+   <details>
+   <summary>macOS setup notes</summary>
+
+.. note::
+
+   On macOS, ensure the checkout's path is allowed under Docker Desktop → Settings
+   → Resources → File Sharing. A ``mounts denied`` error means Docker cannot access
+   the checkout. Add its directory there before running the container.
+
+   The checkout also needs a case-sensitive filesystem. If your macOS filesystem
+   is case-insensitive, create a case-sensitive APFS volume and clone the repo there.
+
+.. raw:: html
+
+   </details>
 
 Open an initialized build shell:
 
@@ -30,7 +39,7 @@ Open an initialized build shell:
    docker compose run --rm builder
 
 The container automatically sources ``setup-build-env``, then starts a shell in
-``/workspace/build``. You can also invoke a build directly:
+``/workspace/build``. You can also invoke a build directly by running:
 
 .. code-block:: bash
 
@@ -38,11 +47,12 @@ The container automatically sources ``setup-build-env``, then starts a shell in
 
 The repository is mounted at ``/workspace``, and ``/workspace/build`` is a persistent
 Docker volume. This keeps temporary build files, downloads, and sstate on a
-Linux filesystem, including on macOS. The volume hides the host's ``build/``
+Linux filesystem (including on macOS). The volume hides the host's ``build/``
 directory inside the container. Docker build outputs are stored in the volume and
 not in the host checkout. Removing a container with ``--rm`` preserves that volume.
 
-To export QEMU DEV deploy artifacts to the host's root ``build/`` directory:
+To copy the image and related build outputs for the QEMU development profile
+from the Docker volume to ``build/artifacts/`` in your local checkout:
 
 .. code-block:: bash
 
@@ -58,14 +68,11 @@ set ``BUILD_PLATFORM=linux/arm64`` in ``.env`` before building. Use a separate C
 project (for example ``docker compose -p mosaic-arm64 ...``) to keep its build
 volume separate from x86-64 builds.
 
-The namespace settings allow BitBake's task network isolation with no privileged
-container, host networking, or display/device mounts needed for builds.
-
 Set up without Docker
 ---------------------
 
 Use a supported Linux build host with the
-`Yocto host dependencies <https://docs.yoctoproject.org/6.0/ref-manual/system-requirements.html>`_
+`Yocto host dependencies <https://docs.yoctoproject.org/ref-manual/system-requirements.html>`_
 installed. From the repository root, in Bash or Zsh:
 
 .. code-block:: bash
@@ -91,11 +98,10 @@ are preserved.
 Build dev and prod images
 -------------------------
 
-After setup:
+After setup you can check bitbake works, and you can build an image:
 
 .. code-block:: bash
 
-   bitbake-layers show-layers
    bitbake-getvar DISTRO
 
    bitbake mc:qemu-dev:mosaic-image
@@ -110,16 +116,16 @@ The available profiles for the targets are:
      - Profile
    * - ``qemu-dev``
      - ``qemuarm64``
-     - DEV
+     - dev
    * - ``qemu-prod``
      - ``qemuarm64``
-     - PROD
+     - prod
    * - ``stm32mp135f-dk-dev``
      - ``stm32mp13-disco``
-     - DEV
+     - dev
    * - ``stm32mp135f-dk-prod``
      - ``stm32mp13-disco``
-     - PROD
+     - prod
 
 Each multiconfig sets ``MOSAIC_BUILD_PROFILE`` to ``dev`` or ``prod``.
 Without an explicit selection, the profile defaults to ``prod``.
@@ -138,14 +144,11 @@ Add another machine
 -------------------
 
 Add a base file under ``conf/multiconfig/`` containing the Yocto ``MACHINE`` selection
-and ``TMPDIR .= "-${BB_CURRENT_MC}"``. Add DEV and PROD wrappers requiring that
+and ``TMPDIR .= "-${BB_CURRENT_MC}"``. Add dev and prod wrappers requiring that
 base file and setting ``MOSAIC_BUILD_PROFILE`` to ``dev`` or ``prod``. Register both wrappers
 in the template's ``BBMULTICONFIG``.
 Keep hardware-specific configuration in the BSP machine configuration or
 product integration, and profile policy in the shared profile includes.
-
-Permanent project metadata lives under ``yocto/layers/``, and upstream submodules live
-under ``yocto/sources/``. The root ``build/`` directory is generated and Git-ignored.
 
 Distribution policy
 -------------------

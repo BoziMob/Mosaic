@@ -2,8 +2,8 @@ User applications
 =================
 
 Each application lives under ``apps/`` with a ``mosaic-app.json`` manifest,
-Qt/CMake application code, and a license. Bundled services, systemd units, and
-tests belong alongside the application.
+Qt/CMake application code, and a license. You can optionally write services, 
+systemd units, and tests  alongside the application.
 
 Build selection uses the manifest:
 

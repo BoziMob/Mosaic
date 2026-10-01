@@ -147,3 +147,18 @@ product integration, and profile policy in the shared profile includes.
 
 Permanent project metadata lives under ``yocto/layers/``; upstream submodules live
 under ``yocto/sources/``. The root ``build/`` directory is generated and Git-ignored.
+
+Distribution policy
+-------------------
+
+``yocto/layers/meta-mosaic-product/conf/distro/mosaic.conf`` defines the shared
+DEV and PROD policy. Mosaic uses Poky with glibc, systemd for init and device
+management, and journald for logging. Kernel selection and essential hardware
+packages follow the machine configuration.
+
+Size optimizations include ``-Os``, unused-section removal through Poky's
+``gcsections.inc``, and an explicit distro feature list. Default distro features
+are opted out; add required features in the product distro configuration.
+Only ``en_US.UTF-8`` is generated and installed (``IMAGE_LINGUAS = "en-us"``),
+and translated message catalogs are disabled with ``USE_NLS = "no"``.
+Wide-character support remains available.

@@ -7,3 +7,4 @@ embedded devices.
 
 - [Documentation index](docs/index.rst)
 - [Build guide](docs/building.rst)
+- [Build and publish documentation](docs/documentation.rst)

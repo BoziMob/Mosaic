@@ -1,12 +1,11 @@
 # User Applications
 
-Each application folder contains a `mosaic-app.json` manifest, Qt/CMake
-application code, and a license. Bundled services, systemd units, and tests
-belong alongside the application.
+Each application has its own folder:
 
-Build selection uses the manifest:
+- `mosaic-app.json`: application manifest.
+- `app/`: Qt application source and CMake build.
+- `services/`: bundled services and their systemd units.
+- `tests/`: application and service tests.
+- `LICENSE`: application license.
 
-- `enabled`: enable or exclude the bundle in both profiles.
-- `include_in_prod`: also include the enabled bundle in PROD.
-
-Selection includes the bundle's required services.
+See the [application guide](../docs/applications.rst).

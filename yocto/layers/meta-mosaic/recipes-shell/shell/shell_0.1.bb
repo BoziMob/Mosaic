@@ -2,7 +2,7 @@ SUMMARY = "Mosaic embedded system shell"
 DESCRIPTION = "Qt Quick system shell for embedded Linux devices."
 HOMEPAGE = "https://git.ntnu.no/sindrelm/Mosaic"
 LICENSE = "GPL-3.0-only"
-LIC_FILES_CHKSUM = "file://${UNPACKDIR}/LICENSE;md5=1ebbd3e34237af26da5dc08a4e440464"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec6d293b95dea7b07891"
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../../:"
 SRC_URI = " \

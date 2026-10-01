@@ -17,8 +17,7 @@ permissions:
 
 jobs:
   build:
-    runs-on:
-      group: NTNU Common Runners
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -58,8 +57,7 @@ jobs:
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
-    runs-on:
-      group: NTNU Common Runners
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 15
     permissions:
       pages: write

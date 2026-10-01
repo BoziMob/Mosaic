@@ -1,0 +1,24 @@
+cmake_minimum_required(VERSION 3.16)
+
+project(Mosaic LANGUAGES CXX)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick)
+qt_standard_project_setup(REQUIRES 6.5)
+
+qt_add_executable(app src/main.cpp)
+
+set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+
+qt_add_qml_module(app
+    URI Mosaic
+    QML_FILES qml/Main.qml
+)
+
+target_link_libraries(app PRIVATE Qt6::Quick)
+target_compile_options(app PRIVATE -Wall -Wextra)

@@ -3,5 +3,12 @@ CONF_VERSION = "2"
 DISTRO = "mosaic"
 MACHINE ??= "qemuarm64"
 
-BBMULTICONFIG = "qemu stm32mp135f-dk"
+BBMULTICONFIG = " \
+    qemu-dev \
+    qemu-prod \
+    stm32mp135f-dk-dev \
+    stm32mp135f-dk-prod \
+"
 PACKAGE_CLASSES = "package_ipk"
+
+#INHERIT += "rm_work"

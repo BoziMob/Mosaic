@@ -33,7 +33,7 @@ The container automatically sources `setup-build-env`, then starts a shell in
 `/workspace/build`. You can also invoke a build directly:
 
 ```bash
-docker compose run --rm builder bitbake mc:qemu:core-image-minimal
+docker compose run --rm builder bitbake mc:qemu-dev:mosaic-image
 ```
 
 The repository is mounted at `/workspace`, and `/workspace/build` is a persistent
@@ -42,13 +42,13 @@ Linux filesystem, including on macOS. The volume hides the host's `build/`
 directory inside the container. Docker build outputs are stored in the volume and
 not in the host checkout. Removing a container with `--rm` preserves that volume.
 
-To export QEMU deploy artifacts to the host's root `build/` directory:
+To export QEMU DEV deploy artifacts to the host's root `build/` directory:
 
 ```bash
 mkdir -p build/artifacts
 docker compose run --rm --entrypoint /bin/bash \
   --volume "$PWD/build/artifacts:/artifacts" builder -c \
-  'cp -a /workspace/build/tmp-qemu/deploy/images/. /artifacts/'
+  'cp -a /workspace/build/tmp-qemu-dev/deploy/images/. /artifacts/'
 ```
 
 The default builder architecture is `linux/amd64`, providing the same host
@@ -87,7 +87,7 @@ source /path/to/Mosaic/setup-build-env
 Use the same command to re-enter the environment. Existing `build/conf/` files
 are preserved.
 
-## Build a target
+## Build DEV and PROD images
 
 After setup:
 
@@ -95,14 +95,37 @@ After setup:
 bitbake-layers show-layers
 bitbake-getvar DISTRO
 
-bitbake mc:qemu:core-image-minimal
+bitbake mc:qemu-dev:mosaic-image
 ```
 
-The template also enables `stm32mp135f-dk`:
+The available profiles for the targets are:
 
-```bash
-bitbake mc:stm32mp135f-dk:core-image-minimal
-```
+| Multiconfig           | Yocto `MACHINE`   | Profile |
+| --------------------- | ----------------- | ------- |
+| `qemu-dev`            | `qemuarm64`       | DEV     |
+| `qemu-prod`           | `qemuarm64`       | PROD    |
+| `stm32mp135f-dk-dev`  | `stm32mp13-disco` | DEV     |
+| `stm32mp135f-dk-prod` | `stm32mp13-disco` | PROD    |
+
+The profile is selected once for the whole build by `MOSAIC_BUILD_PROFILE`.
+The shared profile includes live in `conf/distro/include/`. Recipes can use
+`:mosaic-dev` and `:mosaic-prod` overrides for future configuration differences.
+DEV does not imply an unoptimized compiler build or different GUI startup.
+Installed user applications will start only when selected after unlock.
+
+Image filenames include the profile, for example a basename of
+`mosaic-image-dev` or `mosaic-image-prod`, followed by the machine and normal
+Yocto artifact suffixes. Use the corresponding multiconfig directory when
+exporting artifacts.
+
+## Add another machine
+
+Add a base file under `conf/multiconfig/` containing the Yocto `MACHINE` selection
+and `TMPDIR .= "-${BB_CURRENT_MC}"`. Add DEV and PROD wrappers requiring that
+base file and the respective shared profile include. Register both wrappers
+in the template's `BBMULTICONFIG` and in any existing build configuration.
+Keep hardware-specific configuration in the BSP machine configuration or
+product integration, and profile policy in the shared profile includes.
 
 Permanent project metadata lives under `yocto/layers/`; upstream submodules live
 under `yocto/sources/`. The root `build/` directory is generated and Git-ignored.

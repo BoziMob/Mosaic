@@ -9,8 +9,7 @@ Build with Docker
 
 You need Docker with the Compose plugin to start.
 
-From the repository root, create
-local user settings and build the host-tools image:
+From the repository root, create local user settings and build the host-tools image:
 
 .. code-block:: bash
 

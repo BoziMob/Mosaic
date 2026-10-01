@@ -1,0 +1,7 @@
+CONF_VERSION = "2"
+
+DSITRO = "mosaic"
+MACHINE ??= "qemuarm64"
+
+BBMULTICONFIG = "qemu stm32mp135f-dk"
+PACKAGE_CLASSES = "package_ipk"

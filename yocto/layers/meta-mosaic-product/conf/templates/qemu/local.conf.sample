@@ -1,5 +1,0 @@
-CONF_VERSION = "2"
-
-OE_FRAGMENTS = "machine/qemux86-64 distro/mosaic"
-
-PACKAGE_CLASSES = "package_ipk"

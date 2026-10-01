@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Source this file so BitBake's environment remains in the current shell.
+
+if [ -n "${BASH_VERSION:-}" ]; then
+    if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+        printf '%s\n' 'Source this script: source ./setup-build-env' >&2
+        exit 1
+    fi
+    _mosaic_setup_script=${BASH_SOURCE[0]}
+elif [ -n "${ZSH_VERSION:-}" ]; then
+    case "$ZSH_EVAL_CONTEXT" in
+        *:file) _mosaic_setup_script=${(%):-%x} ;;
+        *)
+            printf '%s\n' 'Source this script: source ./setup-build-env' >&2
+            exit 1
+            ;;
+    esac
+else
+    printf '%s\n' 'Source setup-build-env from Bash or Zsh.' >&2
+    return 1
+fi
+
+_mosaic_setup_build() {
+    local mosaic_script=$1
+    local mosaic_root
+    local TEMPLATECONF
+
+    mosaic_root=$(cd -- "$(dirname -- "$mosaic_script")" && pwd -P) || return 1
+
+    # Git retains the revisions pinned by the parent repository.
+    git -C "$mosaic_root" submodule update --init --recursive || return 1
+
+    export TEMPLATECONF="$mosaic_root/yocto/layers/meta-mosaic-product/conf/templates/mosaic"
+
+    if [ ! -f "$TEMPLATECONF/local.conf.sample" ] ||
+       [ ! -f "$TEMPLATECONF/bblayers.conf.sample" ]; then
+        printf 'Missing Mosaic configuration template: %s\n' "$TEMPLATECONF" >&2
+        return 1
+    fi
+
+    # Explicit paths keep setup independent of the caller's working directory.
+    source "$mosaic_root/yocto/sources/openembedded-core/oe-init-build-env" \
+        "$mosaic_root/build" "$mosaic_root/yocto/sources/bitbake" || return 1
+}
+
+if _mosaic_setup_build "$_mosaic_setup_script"; then
+    unset -f _mosaic_setup_build
+    unset _mosaic_setup_script
+    return 0
+else
+    unset -f _mosaic_setup_build
+    unset _mosaic_setup_script
+    return 1
+fi

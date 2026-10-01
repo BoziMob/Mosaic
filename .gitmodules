@@ -1,0 +1,28 @@
+[submodule "yocto/sources/bitbake"]
+	path = yocto/sources/bitbake
+	url = https://git.openembedded.org/bitbake
+	branch = 2.18
+[submodule "yocto/sources/openembedded-core"]
+	path = yocto/sources/openembedded-core
+	url = https://git.openembedded.org/openembedded-core
+	branch = wrynose
+[submodule "yocto/sources/meta-yocto"]
+	path = yocto/sources/meta-yocto
+	url = https://git.yoctoproject.org/meta-yocto
+	branch = wrynose
+[submodule "yocto/sources/meta-openembedded"]
+	path = yocto/sources/meta-openembedded
+	url = https://github.com/openembedded/meta-openembedded.git
+	branch = wrynose
+[submodule "yocto/sources/meta-raspberrypi"]
+	path = yocto/sources/meta-raspberrypi
+	url = https://git.yoctoproject.org/meta-raspberrypi
+	branch = wrynose
+[submodule "yocto/sources/meta-st-stm32mp"]
+	path = yocto/sources/meta-st-stm32mp
+	url = https://github.com/STMicroelectronics/meta-st-stm32mp.git
+	branch = wrynose_v26.02.18
+[submodule "yocto/sources/meta-qt6"]
+	path = yocto/sources/meta-qt6
+	url = https://code.qt.io/yocto/meta-qt6.git
+	branch = 6.11

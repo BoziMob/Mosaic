@@ -1,9 +1,6 @@
 Building Mosaic
 ===============
 
-The upstream sources in ``yocto/sources/`` are Git submodules on the Yocto 6.0
-(``wrynose``) release line.
-
 Build with Docker
 -----------------
 
@@ -91,7 +88,7 @@ current shell. You can also source it by absolute path from another directory:
 Use the same command to re-enter the environment. Existing ``build/conf/`` files
 are preserved.
 
-Build DEV and PROD images
+Build dev and prod images
 -------------------------
 
 After setup:
@@ -124,11 +121,13 @@ The available profiles for the targets are:
      - ``stm32mp13-disco``
      - PROD
 
-The profile is selected once for the whole build by ``MOSAIC_BUILD_PROFILE``.
-The shared profile includes live in ``conf/distro/include/``. Recipes can use
-``:mosaic-dev`` and ``:mosaic-prod`` overrides for configuration differences.
-DEV does not imply an unoptimized compiler build or different GUI startup.
-Installed user applications start only when selected after unlock.
+Each multiconfig sets ``MOSAIC_BUILD_PROFILE`` to ``dev`` or ``prod``.
+Without an explicit selection, the profile defaults to ``prod``.
+``mosaic.conf`` loads ``conf/distro/include/mosaic-${MOSAIC_BUILD_PROFILE}.inc``
+after the shared distro settings. Profile includes own profile-specific distro
+policy. For example, ``mosaic-prod.inc`` disables ``ptest``.
+Recipes can use ``:mosaic-dev`` and ``:mosaic-prod`` overrides for image contents
+and package configuration differences.
 
 Image filenames include the profile, for example a basename of
 ``mosaic-image-dev`` or ``mosaic-image-prod``, followed by the machine and normal
@@ -140,25 +139,17 @@ Add another machine
 
 Add a base file under ``conf/multiconfig/`` containing the Yocto ``MACHINE`` selection
 and ``TMPDIR .= "-${BB_CURRENT_MC}"``. Add DEV and PROD wrappers requiring that
-base file and the respective shared profile include. Register both wrappers
+base file and setting ``MOSAIC_BUILD_PROFILE`` to ``dev`` or ``prod``. Register both wrappers
 in the template's ``BBMULTICONFIG``.
 Keep hardware-specific configuration in the BSP machine configuration or
 product integration, and profile policy in the shared profile includes.
 
-Permanent project metadata lives under ``yocto/layers/``; upstream submodules live
+Permanent project metadata lives under ``yocto/layers/``, and upstream submodules live
 under ``yocto/sources/``. The root ``build/`` directory is generated and Git-ignored.
 
 Distribution policy
 -------------------
 
 ``yocto/layers/meta-mosaic-product/conf/distro/mosaic.conf`` defines the shared
-DEV and PROD policy. Mosaic uses Poky with glibc, systemd for init and device
-management, and journald for logging. Kernel selection and essential hardware
-packages follow the machine configuration.
-
-Size optimizations include ``-Os``, unused-section removal through Poky's
-``gcsections.inc``, and an explicit distro feature list. Default distro features
-are opted out; add required features in the product distro configuration.
-Only ``en_US.UTF-8`` is generated and installed (``IMAGE_LINGUAS = "en-us"``),
-and translated message catalogs are disabled with ``USE_NLS = "no"``.
-Wide-character support remains available.
+dev and prod policy. Mosaic uses Poky with glibc, systemd for init and device
+management, and journald for logging.

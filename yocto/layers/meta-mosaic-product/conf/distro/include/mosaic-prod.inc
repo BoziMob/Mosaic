@@ -1,2 +1,2 @@
 # Production policy shared by all supported machines
-MOSAIC_BUILD_PROFILE = "prod"
+DISTRO_FEATURES:remove = "ptest"

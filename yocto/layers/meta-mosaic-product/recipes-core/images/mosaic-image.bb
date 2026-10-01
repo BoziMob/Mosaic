@@ -7,4 +7,5 @@ DESCRIPTION = "Machine-independent Mosaic image with development and production 
 IMAGE_BASENAME = "mosaic-image-${MOSAIC_BUILD_PROFILE}"
 
 IMAGE_INSTALL:append = " packagegroup-mosaic packagegroup-mosaic-apps"
-IMAGE_FEATURES:append:mosaic-dev = " tools-debug"
+IMAGE_FEATURES:append:mosaic-dev = " tools-debug dbg-pkgs"
+IMAGE_FEATURES:remove:mosaic-prod = " tools-debug dbg-pkgs"

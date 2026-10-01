@@ -1,0 +1,63 @@
+meta-mosaic
+===========
+
+This layer contains the recipes for the Mosaic embedded system shell.
+Product images, distribution policy, and machine selection belong in the
+separate meta-mosaic-product layer.
+
+Dependencies
+============
+
+This layer targets Yocto Project 6.0 (wrynose), as declared in
+conf/layer.conf. Use the upstream revisions pinned by the Mosaic repository.
+
+  Layer: openembedded-core/meta (collection: core)
+  URI: https://git.openembedded.org/openembedded-core
+  Branch: wrynose
+
+  Layer: meta-qt6 (collection: qt6-layer)
+  URI: https://code.qt.io/yocto/meta-qt6.git
+  Branch: 6.11
+
+meta-qt6 also requires these layers from meta-openembedded:
+
+  Layers: meta-oe and meta-python
+  URI: https://github.com/openembedded/meta-openembedded.git
+  Branch: wrynose
+
+Patches
+=======
+
+Submit changes to this layer through the Mosaic project repository:
+
+  https://git.ntnu.no/sindrelm/Mosaic
+
+Maintainer: Mosaic project maintainers, contacted through that repository.
+
+Layer contents
+==============
+
+  shell: Builds the local shell/ sources with Qt 6 and installs the
+         executable as /usr/bin/mosaic-shell. The recipe declares Qt
+         platform plugins and Qt Quick QML imports as runtime dependencies.
+
+The package can be built with either project multiconfig:
+
+  bitbake mc:qemu:shell
+  bitbake mc:stm32mp135f-dk:shell
+
+Select the shell package in a product image or packagegroup to include it
+in an image. Keep generated shell build files outside shell/, since the
+recipe copies that directory into its source workspace.
+
+The product must provide the graphical backend, its runtime packages,
+fonts, display/input access, and session environment. The current console
+image does not provide a complete graphical session. Startup is manual;
+a systemd unit with the required readiness dependencies will be added later.
+
+License
+=======
+
+This layer's metadata is licensed under GPL-3.0-only. See COPYING.GPLv3
+for the full license text. Software built by a recipe is covered by the
+license declared in that recipe's LICENSE and LIC_FILES_CHKSUM variables.

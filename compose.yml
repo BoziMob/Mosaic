@@ -1,0 +1,21 @@
+services:
+  builder:
+    build:
+      context: .
+      args:
+        HOST_UID: ${HOST_UID:-1000}
+        HOST_GID: ${HOST_GID:-1000}
+    platform: ${BUILD_PLATFORM:-linux/amd64}
+    init: true
+    stdin_open: true
+    tty: true
+    # BitBake isolates task networking using user/network namespaces.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+    volumes:
+      - .:/workspace
+      - build:/workspace/build
+
+volumes:
+  build:

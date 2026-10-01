@@ -4,14 +4,15 @@
 
 ## Yocto build setup
 
-On a Linux build host with the required Yocto dependencies, run from the cloned
-repository:
+With Docker and Docker Compose installed, run from the cloned repository:
 
 ```bash
-source ./setup-build-env
+printf 'HOST_UID=%s\nHOST_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+docker compose build
+docker compose run --rm builder
 ```
 
-This initializes the pinned upstream submodules, creates the root `build/`
-directory from the Mosaic template, and enters the BitBake environment.
-Use the same command for subsequent sessions. See [yocto/README.md](yocto/README.md)
-for target build commands.
+The container initializes the pinned upstream submodules and enters the BitBake
+environment. Reuse `docker compose run --rm builder` for subsequent sessions.
+See [yocto/README.md](yocto/README.md) for target build commands, storage details,
+and setup without Docker.

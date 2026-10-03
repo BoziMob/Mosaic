@@ -18,7 +18,12 @@ set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
 qt_add_qml_module(app
     URI Mosaic
     QML_FILES qml/Main.qml
+    SOURCES
+      src/session/sessionController.h
+      src/session/sessionController.cpp
 )
+
+target_include_directories(app PRIVATE src/session)
 
 target_link_libraries(app PRIVATE Qt6::Quick)
 target_compile_options(app PRIVATE -Wall -Wextra)

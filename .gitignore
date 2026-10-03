@@ -4,4 +4,7 @@
 /.venv-docs/
 /docs/_build/
 
+/shell/build/
+/shell/.cache/
+
 **/.DS_Store

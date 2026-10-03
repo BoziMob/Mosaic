@@ -36,10 +36,21 @@ Rectangle {
     spacing: 16
 
     Label {
-      text: qsTr("Mosaic")
+      id: clockLabel
+      property date currentTime: new Date()
+
+      text: Qt.formatTime(currentTime, "hh:mm")
       color: "Black"
-      font.pixelSize: 44
+      font.pixelSize: 64
       anchors.horizontalCenter: parent.horizontalCenter
+
+      Timer {
+        interval: 1000
+        repeat: true
+        running: root.visible
+        triggeredOnStart: true
+        onTriggered: clockLabel.currentTime = new Date()
+      }
     }
 
     TextField {

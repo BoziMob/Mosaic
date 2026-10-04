@@ -69,6 +69,11 @@ _mosaic_setup_build() {
     # Explicit paths keep setup independent of the caller's working directory
     source "$mosaic_root/yocto/sources/openembedded-core/oe-init-build-env" \
         "$mosaic_root/build" "$mosaic_root/yocto/sources/bitbake" || return 1
+
+    case ":$PATH:" in
+        *":$mosaic_root:"*) ;;
+        *) export PATH="$mosaic_root:$PATH" ;;
+    esac
 }
 
 if _mosaic_setup_build "$_mosaic_setup_script"; then

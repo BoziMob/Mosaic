@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Source this file so BitBake's environment remains in the current shell.
+# Source this file so BitBake's environment remains in the current shell
 
 if [ -n "${BASH_VERSION:-}" ]; then
     if [ "${BASH_SOURCE[0]}" = "$0" ]; then
@@ -23,11 +23,39 @@ fi
 _mosaic_setup_build() {
     local mosaic_script=$1
     local mosaic_root
+    local mosaic_venv
+    local mosaic_requirements
     local TEMPLATECONF
 
     mosaic_root=$(cd -- "$(dirname -- "$mosaic_script")" && pwd -P) || return 1
 
-    # Git retains the revisions pinned by the parent repository.
+    mosaic_requirements="$mosaic_root/tools/requirements.txt"
+    mosaic_venv=${MOSAIC_PREBUILT_TOOLS:-"$mosaic_root/.venv-tools"}
+
+    if [ -n "${MOSAIC_PREBUILT_TOOLS:-}" ]; then
+        if [ ! -x "$mosaic_venv/bin/python" ] || [ ! -f "$mosaic_venv/bin/activate" ] ||
+           ! cmp -s "$mosaic_requirements" "$mosaic_venv/.mosaic-requirements.txt"; then
+            printf '%s\n' 'Builder Python dependencies are outdated. Run: docker compose build' >&2
+            return 1
+        fi
+    else
+        if [ ! -x "$mosaic_venv/bin/python" ] || [ ! -f "$mosaic_venv/bin/activate" ]; then
+            if ! python3 -m venv --system-site-packages "$mosaic_venv"; then
+                printf '%s\n' 'Could not create .venv-tools. Check Python venv support is installed.' >&2
+                return 1
+            fi
+        fi
+        if ! cmp -s "$mosaic_requirements" "$mosaic_venv/.mosaic-requirements.txt"; then
+            if ! "$mosaic_venv/bin/python" -m pip install -r "$mosaic_requirements"; then
+                printf '%s\n' 'Could not install Mosaic Python dependencies. Source setup-build-env to retry.' >&2
+                return 1
+            fi
+            cp "$mosaic_requirements" "$mosaic_venv/.mosaic-requirements.txt" || return 1
+        fi
+    fi
+    source "$mosaic_venv/bin/activate" || return 1
+
+    # Git retains the revisions pinned by the parent repository
     git -C "$mosaic_root" submodule update --init --recursive || return 1
 
     export TEMPLATECONF="$mosaic_root/yocto/layers/meta-mosaic-product/conf/templates/mosaic"
@@ -38,9 +66,14 @@ _mosaic_setup_build() {
         return 1
     fi
 
-    # Explicit paths keep setup independent of the caller's working directory.
+    # Explicit paths keep setup independent of the caller's working directory
     source "$mosaic_root/yocto/sources/openembedded-core/oe-init-build-env" \
         "$mosaic_root/build" "$mosaic_root/yocto/sources/bitbake" || return 1
+
+    case ":$PATH:" in
+        *":$mosaic_root:"*) ;;
+        *) export PATH="$mosaic_root:$PATH" ;;
+    esac
 }
 
 if _mosaic_setup_build "$_mosaic_setup_script"; then

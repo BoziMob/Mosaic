@@ -2,6 +2,10 @@
 /.env
 
 /.venv-docs/
+/.venv-tools/
 /docs/_build/
+/.pytest_cache/
+**/__pycache__/
 
 **/.DS_Store
+/.idea/

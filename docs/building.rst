@@ -43,7 +43,7 @@ The container automatically sources ``setup-build-env``, then starts a shell in
 
 .. code-block:: bash
 
-   docker compose run --rm builder bitbake mc:qemu-dev:mosaic-image
+   docker compose run --rm builder mosaic-build mc:qemu-dev:mosaic-image
 
 The repository is mounted at ``/workspace``, and ``/workspace/build`` is a persistent
 Docker volume. This keeps temporary build files, downloads, and sstate on a
@@ -52,7 +52,8 @@ directory inside the container. Docker build outputs are stored in the volume an
 not in the host checkout. Removing a container with ``--rm`` preserves that volume.
 
 To copy the image and related build outputs for the QEMU development profile
-from the Docker volume to ``build/artifacts/`` in your local checkout:
+from the Docker volume to ``build/artifacts/`` in your local checkout, from outside of
+Docker run:
 
 .. code-block:: bash
 
@@ -79,11 +80,21 @@ installed. From the repository root, in Bash or Zsh:
 
    source ./setup-build-env
 
+The wrapper creates and activates ``.venv-tools``, retaining access to the host's
+Yocto Python dependencies. It installs ``tools/requirements.txt`` on first setup
+and when that file changes. Unchanged environments skip package installation.
+The first install may need network access. Pytest remains an optional development
+dependency, installed as described in :doc:`applications`.
+
+Docker uses its prepared Python environment. If its dependencies no longer match
+the checkout, setup asks you to rebuild it with ``docker compose build``.
+
 The wrapper initializes submodules using ``git submodule update --init --recursive``,
 selects ``yocto/layers/meta-mosaic-product/conf/templates/mosaic``, and sources
 OpenEmbedded-Core's ``oe-init-build-env``. It creates ``build/`` at the repository
-root and changes the current directory there, with BitBake available in the
-current shell. The first run needs network access if submodules are missing.
+root and changes the current directory there, with BitBake and ``mosaic-build``
+available on ``PATH`` in the current shell. The first run needs network access
+if submodules are missing.
 
 Always source the wrapper. Executing it in a child shell cannot initialize your
 current shell. You can also source it by absolute path from another directory:
@@ -98,13 +109,12 @@ are preserved.
 Build dev and prod images
 -------------------------
 
-After setup you can check bitbake works, and you can build an image:
+From the ``build/`` directory entered by setup, run ``mosaic-build`` to generate
+the application layer and then invoke BitBake:
 
 .. code-block:: bash
 
-   bitbake-getvar DISTRO
-
-   bitbake mc:qemu-dev:mosaic-image
+   mosaic-build mc:qemu-dev:mosaic-image
 
 The available profiles for the targets are:
 

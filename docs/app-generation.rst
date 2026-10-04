@@ -58,7 +58,7 @@ Tool files
 The tool uses Python's standard library and consists of three files under
 ``tools/``:
 
-``generate-app-layer.py``
+``generate_app_layer.py``
     Accepts ``--apps-dir`` and ``--output``, coordinates parsing and generation,
     and reports errors with a nonzero exit status.
 

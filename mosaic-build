@@ -3,7 +3,7 @@ set -e
 
 mosaic_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
-python3 "$mosaic_root/tools/generate-app-layer.py" \
+python3 "$mosaic_root/tools/generate_app_layer.py" \
     --apps-dir "$mosaic_root/apps" \
     --output "$mosaic_root/build/generated/meta-mosaic-apps"
 

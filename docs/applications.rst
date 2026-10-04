@@ -84,9 +84,15 @@ attributes, such as ``manifest.app.executable``. Each model exposes
 ``manifest_path`` for diagnostics. An empty application directory returns an
 empty list. Invalid input raises ``ManifestError`` without writing files.
 
-Run the parser checks from the repository root in the build tools environment
-described in :doc:`building`:
+Install the development dependencies once in the build tools environment
+described in :doc:`building`, then run all Python tooling tests from the
+repository root:
 
 .. code-block:: bash
 
-   python3 -B -m tools.test_app_manifest
+   .venv-tools/bin/python -m pip install -r tools/requirements-dev.txt
+   .venv-tools/bin/python -m pytest
+
+Pytest discovers tests under ``tools/tests/``. It does not scan upstream Yocto
+sources. To run only the manifest tests, append
+``tools/tests/test_app_manifest.py`` to the pytest command.

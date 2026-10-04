@@ -17,8 +17,10 @@ RUN apt-get update \
 COPY tools/requirements.txt /tmp/mosaic-tools-requirements.txt
 RUN python3 -m venv --system-site-packages /opt/mosaic-tools \
     && /opt/mosaic-tools/bin/python -m pip install --no-cache-dir \
-        -r /tmp/mosaic-tools-requirements.txt
+        -r /tmp/mosaic-tools-requirements.txt \
+    && cp /tmp/mosaic-tools-requirements.txt /opt/mosaic-tools/.mosaic-requirements.txt
 
+ENV MOSAIC_PREBUILT_TOOLS=/opt/mosaic-tools
 ENV PATH="/opt/mosaic-tools/bin:${PATH}"
 
 RUN if ! getent group "${HOST_GID}" > /dev/null; then \

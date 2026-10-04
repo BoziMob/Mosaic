@@ -77,7 +77,15 @@ installed. From the repository root, in Bash or Zsh:
 
 .. code-block:: bash
 
+   python3 -m venv --system-site-packages .venv-tools
+   .venv-tools/bin/python -m pip install -r tools/requirements.txt
+   source .venv-tools/bin/activate
    source ./setup-build-env
+
+The tools environment supplies Pydantic for manifest validation and retains
+access to the host's Yocto Python dependencies. Activate it in each new build
+shell before sourcing ``setup-build-env``. The Docker builder includes this
+environment automatically.
 
 The wrapper initializes submodules using ``git submodule update --init --recursive``,
 selects ``yocto/layers/meta-mosaic-product/conf/templates/mosaic``, and sources

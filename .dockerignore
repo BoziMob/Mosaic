@@ -1,3 +1,5 @@
 # Sources are mounted at runtime. The image only contains host build tools.
 **
 !Dockerfile
+!tools/
+!tools/requirements.txt

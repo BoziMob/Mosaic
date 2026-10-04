@@ -77,13 +77,15 @@ Parser interface
 ----------------
 
 ``tools/app_manifest.py`` exposes ``load_manifest(path)`` for one bundle and
-``load_manifests(apps_dir)`` for all bundles. They return dictionaries with
+``load_manifests(apps_dir)`` for all bundles. They return typed Pydantic models with
 optional defaults filled in, source and file paths resolved to absolute
-``Path`` objects, and ``unit`` normalized to a list. Each dictionary includes
+``Path`` objects, and ``unit`` normalized to a list. Fields are accessed as
+attributes, such as ``manifest.app.executable``. Each model exposes
 ``manifest_path`` for diagnostics. An empty application directory returns an
 empty list. Invalid input raises ``ManifestError`` without writing files.
 
-Run the parser checks from the repository root:
+Run the parser checks from the repository root in the build tools environment
+described in :doc:`building`:
 
 .. code-block:: bash
 

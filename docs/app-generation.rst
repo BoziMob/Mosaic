@@ -55,8 +55,8 @@ owns discovery and startup of installed applications.
 Tool files
 ----------
 
-The tool uses Python's standard library and consists of three files under
-``tools/``:
+The tool uses Pydantic for manifest validation and Python's standard library for
+file handling. It consists of three files under ``tools/``:
 
 ``generate_app_layer.py``
     Accepts ``--apps-dir`` and ``--output``, coordinates parsing and generation,

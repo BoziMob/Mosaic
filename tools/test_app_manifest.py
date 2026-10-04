@@ -51,11 +51,12 @@ def main() -> None:
                 raise AssertionError(f"accepted invalid {field}")
 
         manifest = load_manifest(path)
-        assert manifest["id"] == "dummy-application"
-        assert manifest["app"]["source_dir"] == bundle / "app"
-        assert manifest["services"][0]["unit"][0].is_absolute()
-        assert manifest["app"]["build_dependencies"] == []
-        assert manifest["profiles"] == base["profiles"]
+        assert manifest.id == "dummy-application"
+        assert manifest.app.source_dir == bundle / "app"
+        assert manifest.services[0].unit[0].is_absolute()
+        assert manifest.app.build_dependencies == []
+        assert manifest.manifest_path == path
+        assert {name: {"settings": profile.settings} for name, profile in manifest.profiles.items()} == base["profiles"]
         assert path.read_text() == original
 
         valid = copy.deepcopy(base)
@@ -68,14 +69,17 @@ def main() -> None:
         set_value(valid, ("services", 0, "unit"), [get_value(base, ("services", 0, "unit")), timer.name])
         write(valid)
         manifest = load_manifest(path)
-        assert len(manifest["services"][0]["unit"]) == 2
-        assert manifest["app"]["build_dependencies"] == ["qtdeclarative-native", "qtbase"]
-        assert manifest["app"]["arguments"] == ["--label", "two words", ""]
+        assert len(manifest.services[0].unit) == 2
+        assert manifest.app.build_dependencies == ["qtdeclarative-native", "qtbase"]
+        assert manifest.app.arguments == ["--label", "two words", ""]
 
         cases: list[tuple[tuple[str | int, ...], object, str]] = [
             (("schema_version",), True, "schema_version"),
+            (("schema_version",), 1.0, "schema_version"),
+            (("schema_version",), "1", "schema_version"),
             (("schema_version",), 2, "schema_version"),
             (("enabled",), 1, "enabled"),
+            (("enabled",), "true", "enabled"),
             (("id",), "../app", "id"),
             (("version",), "0.1/escape", "version"),
             (("license_file",), "missing", "license_file"),
@@ -87,6 +91,8 @@ def main() -> None:
             (("app", "executable"), "app --flag", "app.executable"),
             (("app", "arguments"), "--flag", "app.arguments"),
             (("app", "arguments"), [False], "app.arguments[0]"),
+            (("app", "arguments"), ["bad\0argument"], "app.arguments[0]"),
+            (("app", "unknown"), True, "app.unknown"),
             (("app", "build_dependencies"), ["${INJECT}"], "app.build_dependencies[0]"),
             (("app", "runtime_dependencies"), "bash", "app.runtime_dependencies"),
             (("services",), {}, "services"),
@@ -94,6 +100,8 @@ def main() -> None:
             (("services", 0, "unit"), [], "services[0].unit"),
             (("services", 0, "unit"), "missing.service", "services[0].unit[0]"),
             (("profiles", "dev", "settings"), [], "profiles.dev.settings"),
+            (("profiles", "unknown"), {}, "profiles.unknown"),
+            (("manifest_path",), "supplied", "manifest.manifest_path"),
             (("unknown",), True, "manifest.unknown"),
         ]
         for keys, value, field in cases:
@@ -138,8 +146,8 @@ def main() -> None:
         del cast(dict[str, object], minimal["app"])["arguments"]
         minimal["enabled"] = False
         write(minimal)
-        assert load_manifest(path)["services"] == []
-        assert load_manifests(apps)[0]["enabled"] is False
+        assert load_manifest(path).services == []
+        assert load_manifests(apps)[0].enabled is False
         set_value(minimal, ("app", "source_dir"), "missing")
         write(minimal)
         rejected("app.source_dir", multiple=True)
@@ -155,7 +163,7 @@ def main() -> None:
         rejected("services[0].unit", multiple=True)
         second_data["services"] = []
         _ = second_path.write_text(json.dumps(second_data), encoding="utf-8")
-        assert [item["id"] for item in load_manifests(apps)] == ["dummy-application", "second-app"]
+        assert [item.id for item in load_manifests(apps)] == ["dummy-application", "second-app"]
 
         empty = Path(temporary) / "empty"
         empty.mkdir()

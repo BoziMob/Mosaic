@@ -2,6 +2,7 @@
 /.env
 
 /.venv-docs/
+/.venv-tools/
 /docs/_build/
 
 **/.DS_Store

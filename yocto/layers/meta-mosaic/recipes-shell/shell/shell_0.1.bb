@@ -17,6 +17,24 @@ DEPENDS += "qtbase qtdeclarative qtdeclarative-native"
 
 RDEPENDS:${PN} += "qtbase-plugins qtdeclarative-qmlplugins"
 
+do_compile() {
+    case "${MOSAIC_APP_LIFECYCLE}" in
+        terminate)
+            # TODO: Add compilation settings for terminating inactive applications
+            :
+            ;;
+        background)
+            # TODO: Add compilation settings for keeping inactive applications running
+            :
+            ;;
+        *)
+            bbfatal "Invalid MOSAIC_APP_LIFECYCLE '${MOSAIC_APP_LIFECYCLE}': expected terminate or background"
+            ;;
+    esac
+
+    cmake_do_compile
+}
+
 do_install() {
     install -d ${D}${bindir}
     install -m 0755 ${B}/app ${D}${bindir}/mosaic-shell

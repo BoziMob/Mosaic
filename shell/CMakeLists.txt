@@ -25,6 +25,8 @@ qt_add_qml_module(app
     SOURCES
       src/session/sessionController.h
       src/session/sessionController.cpp
+
+      src/auth/AuthenticationBackend.h
 )
 
 target_include_directories(app PRIVATE src/session)

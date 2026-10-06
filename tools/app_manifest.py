@@ -19,36 +19,46 @@ class ManifestError(ValueError):
 def _text(value: str) -> str:
     if not value.strip():
         raise ValueError("expected a nonempty string")
+
     if any(ord(char) < 32 or ord(char) == 127 for char in value):
         raise ValueError("control characters are not allowed")
+
     return value
 
 
 def _bundle_path(value: object, info: ValidationInfo) -> Path:
     if not isinstance(value, str):
         raise ValueError("expected a bundle-relative path string")
+
     relative = Path(_text(value))
+
     if relative.is_absolute():
         raise ValueError("expected a bundle-relative path")
+
     manifest_path = cast(Path, info.context)
+
     try:
         resolved = (manifest_path.parent / relative).resolve()
     except (OSError, RuntimeError, UnicodeError) as error:
         raise ValueError(str(error)) from error
+
     if not resolved.is_relative_to(manifest_path.parent):
         raise ValueError("path must stay inside the application bundle")
+
     return resolved
 
 
 def _cmake_directory(value: Path) -> Path:
     if not (value / "CMakeLists.txt").is_file():
         raise ValueError("missing CMakeLists.txt")
+
     return value
 
 
 def _unit_file(value: Path) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_.@:+-]+", value.name):
         raise ValueError("invalid unit filename")
+
     return value
 
 
@@ -114,23 +124,29 @@ class Manifest(ManifestModel):
         self._manifest_path = cast(Path, info.context)
         service_ids: set[str] = set()
         unit_names: set[str] = set()
+
         for index, service in enumerate(self.services):
             if service.id in service_ids:
                 raise ValueError(f"services[{index}].id: duplicate service ID")
+
             service_ids.add(service.id)
+
             for unit in service.unit:
                 if unit.name in unit_names:
                     raise ValueError(f"services[{index}].unit: duplicate unit filename")
                 unit_names.add(unit.name)
+
         return self
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
+
     for key, value in pairs:
         if key in result:
             raise ValueError(f"duplicate JSON key {key!r}")
         result[key] = value
+
     return result
 
 
@@ -167,11 +183,15 @@ def load_manifests(apps_dir: Path) -> list[Manifest]:
     manifests: list[Manifest] = []
     app_ids: dict[str, Path] = {}
     unit_names: dict[str, Path] = {}
+
     for path in sorted(apps_dir.glob("*/mosaic-app.json")):
         manifest = load_manifest(path)
+
         if manifest.id in app_ids:
             raise ManifestError(f"{path}: id: {manifest.id!r} is already declared in {app_ids[manifest.id]}")
+
         app_ids[manifest.id] = path
+
         for index, service in enumerate(manifest.services):
             for unit in service.unit:
                 if unit.name in unit_names:
@@ -181,4 +201,5 @@ def load_manifests(apps_dir: Path) -> list[Manifest]:
                     )
                 unit_names[unit.name] = path
         manifests.append(manifest)
+
     return manifests

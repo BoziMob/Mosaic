@@ -21,6 +21,11 @@ void SessionController::lock()
 
 void SessionController::requestUnlock(const QString &password)
 {
+        if (password.isEmpty()) {
+                setErrorMsg("Password cannot be empty");
+                return;
+        }
+
         setState(State::AUTHENTICATING);
 
         // TODO Implement logic for checking password

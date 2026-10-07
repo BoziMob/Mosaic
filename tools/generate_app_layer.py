@@ -29,7 +29,7 @@ def main() -> None:
 
     try:
         manifests = load_manifests(args.apps_dir)
-        app_layer.generate_layer(manifests, args.output)
+        app_layer.generate_layers(manifests, args.output)
     except (ValueError, OSError) as error:
         parser.exit(1, f"error: {error}\n")
 

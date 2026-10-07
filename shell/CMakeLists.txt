@@ -37,7 +37,7 @@ qt_add_qml_module(app
       src/auth/PamAuthenticationBackend.cpp
 )
 
-target_include_directories(app PRIVATE src/session ${PAM_INCLUDE_DIR})
+target_include_directories(app PRIVATE src/session src/auth ${PAM_INCLUDE_DIR})
 
 target_link_libraries(app PRIVATE Qt6::Quick Qt6::QuickControls2 ${PAM_LIBRARY})
 target_compile_options(app PRIVATE -Wall -Wextra)

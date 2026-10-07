@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PamAuthenticationBackend.h"
 #include <QObject>
 #include <QString>
 #include <QtQml/qqmlregistration.h>
@@ -30,6 +31,9 @@ signals:
         void errorMsgChanged();
 
 private:
+        PamAuthenticationBackend authenticationBackend;
+        quint64 m_requestId = 0;
+        
         State m_state = State::LOCKED;
         QString error_msg;
 

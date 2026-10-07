@@ -2,7 +2,31 @@
 
 SessionController::SessionController(QObject *parent)
         : QObject(parent)
-{}
+{
+        connect(&authenticationBackend, 
+                &AuthenticationBackend::authenticationFinished, 
+                this,
+                [this](quint64 requestId, AuthenticationBackend::Result result) {
+                if (requestId != m_requestId || m_state != State::AUTHENTICATING) {
+                        return;
+                }
+                
+                switch(result) {
+                case AuthenticationBackend::Result::SUCCESS:
+                        setErrorMsg("");
+                        setState(State::UNLOCKED);
+                        break;
+                case AuthenticationBackend::Result::REJECTED:
+                        setErrorMsg("Authentication rejected");
+                        setState(State::LOCKED);
+                        break;
+                case AuthenticationBackend::Result::BACKENDFAILURE:
+                        setErrorMsg("Authentication unavailable");
+                        setState(State::LOCKED);
+                        break;
+                }
+        });
+}
 
 QString SessionController::getErrorMsg() const
 {
@@ -16,25 +40,26 @@ bool SessionController::isLocked() const
 
 void SessionController::lock()
 {
+        ++m_requestId;
         setState(State::LOCKED);
 }
 
 void SessionController::requestUnlock(const QString &password)
 {
+        if (m_state != State::LOCKED) {
+                return;
+        }  
+        
+        setErrorMsg("");
+
         if (password.isEmpty()) {
                 setErrorMsg("Password cannot be empty");
                 return;
         }
-
+        
+        ++m_requestId;
         setState(State::AUTHENTICATING);
-
-        // TODO Implement logic for checking password
-        if (password == "root") {
-                setState(State::UNLOCKED);
-        } else {
-                setState(State::LOCKED);
-                setErrorMsg("Incorrect Password");
-        }
+        authenticationBackend.authenticate(m_requestId, password);
 }
 
 void SessionController::setState(const State state)

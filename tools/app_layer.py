@@ -1,6 +1,9 @@
 """Orchestrate application recipes and generated layer output"""
 
+import hashlib
+import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -8,6 +11,91 @@ if __package__:
     from .app_manifest import Manifest
 else:
     from app_manifest import Manifest
+
+
+def render_application_files(manifest: Manifest) -> list[tuple[Path, str]]:
+    """Render one application recipe from validated bundle paths without writing files"""
+    bundle = manifest.manifest_path.parent
+    source = manifest.app.source_dir.relative_to(bundle)
+    license_file = manifest.license_file.relative_to(bundle)
+    for field, path in (("bundle", bundle), ("app.source_dir", source),
+                        ("license_file", license_file)):
+        if not re.fullmatch(r"[A-Za-z0-9_./+-]+", path.as_posix()):
+            raise ValueError(
+                f"{manifest.manifest_path}: {field}: cannot serialize path in BitBake "
+                "(use ASCII letters, digits, underscores, dots, slashes, + or -)"
+            )
+    if any(char in manifest.license for char in '\\"$'):
+        raise ValueError(
+            f"{manifest.manifest_path}: license: cannot serialize quotes, backslashes "
+            "or dollar signs in a BitBake literal"
+        )
+
+    package = f"mosaic-app-{manifest.id}"
+    unpacked = "${UNPACKDIR}/" + bundle.name
+    checksum = hashlib.md5(manifest.license_file.read_bytes()).hexdigest()
+    build_dependencies = sorted({
+        "qtbase", "qtdeclarative", "qtdeclarative-native",
+        *manifest.app.build_dependencies,
+    })
+    runtime_dependencies = sorted({
+        "qtbase-plugins", "qtdeclarative-qmlplugins", "qtwayland-plugins",
+        *manifest.app.runtime_dependencies,
+        *(f"mosaic-service-{manifest.id}-{service.id}" for service in manifest.services),
+    })
+    metadata = {
+        "id": manifest.id,
+        "name": {"en": manifest.name},
+        "version": manifest.version,
+        "applications": [{
+            "id": manifest.id,
+            "code": manifest.app.executable,
+            "runtime": "native",
+            "runtimeParameters": {"arguments": manifest.app.arguments},
+            "supportsApplicationInterface": False,
+        }],
+    }
+    # Escape dollars before embedding JSON so BitBake cannot expand launch data
+    serialized = json.dumps(metadata, ensure_ascii=True).replace("$", r"\u0024")
+    recipe = f'''SUMMARY = "Mosaic application {manifest.id}"
+LICENSE = "{manifest.license}"
+LIC_FILES_CHKSUM = "file://{unpacked}/{license_file.as_posix()};md5={checksum}"
+
+FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
+SRC_URI = "file://{bundle.name};unpack=0"
+S = "{unpacked}/{source.as_posix()}"
+
+inherit qt6-cmake
+
+DEPENDS += "{' '.join(build_dependencies)}"
+RDEPENDS:${{PN}} += "{' '.join(runtime_dependencies)}"
+EXTRA_OECMAKE += "-DMOSAIC_APP_EXECUTABLE={manifest.app.executable}"
+
+python mosaic_install_app_metadata() {{
+    import json
+    import os
+
+    metadata = json.loads({serialized!r})
+    application = metadata["applications"][0]
+    application["code"] = os.path.join(d.getVar("bindir"), application["code"])
+    executable = d.getVar("D") + application["code"]
+    if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+        bb.fatal("Expected executable at %s: set the CMake target OUTPUT_NAME "
+                "from MOSAIC_APP_EXECUTABLE and install it into CMAKE_INSTALL_BINDIR"
+                % executable)
+
+    directory = d.getVar("D") + d.getVar("datadir") + "/mosaic/apps/" + metadata["id"]
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, "info.yaml"), "w", encoding="utf-8") as stream:
+        stream.write("%YAML 1.2\\n---\\nformatVersion: 1\\nformatType: am-package\\n---\\n")
+        json.dump(metadata, stream, ensure_ascii=True, indent=2)
+        stream.write("\\n")
+}}
+
+do_install[postfuncs] += "mosaic_install_app_metadata"
+FILES:${{PN}} += "${{datadir}}/mosaic/apps/{manifest.id}"
+'''
+    return [(Path(f"recipes-apps/{package}/{package}_{manifest.version}.bb"), recipe)]
 
 
 def generate_layers(manifests: list[Manifest], output: Path) -> None:

@@ -25,9 +25,11 @@ private:
                 QByteArray password;
         };
 
-        QByteArray getCurrentUsername();
+        static Result authenticateBlocking(QString password);
 
-        Result resolveResultFromPamStatus(int status);
+        static QByteArray getCurrentUsername();
+
+        static Result resolveResultFromPamStatus(int status);
 
         static int conversationCallback(
                 int messageCount,

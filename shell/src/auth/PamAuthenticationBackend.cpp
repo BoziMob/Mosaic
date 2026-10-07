@@ -6,8 +6,11 @@
 #include <security/pam_appl.h>
 #include <stdexcept>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 #include <QByteArray>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 
 int PamAuthenticationBackend::conversationCallback(
         int messageCount, const pam_message **messages, pam_response **responses, void *appdata)
@@ -68,16 +71,28 @@ int PamAuthenticationBackend::conversationCallback(
         return PAM_SUCCESS;
 }
 
-//TODO make async
 void PamAuthenticationBackend::authenticate(quint64 request_id, QString password)
 {
-        QByteArray username;
-        try {
-                username = getCurrentUsername();
-        } catch (const std::exception &e) {
-                emit authenticationFinished(request_id, Result::BACKENDFAILURE);
-                return;
-        }
+        auto *watcher = new QFutureWatcher<Result>(this);
+        connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, request_id] {
+                const Result result = watcher->result();
+                watcher->deleteLater();
+                emit authenticationFinished(request_id, result);
+        });
+
+        // The worker owns its input and does not access the backend object.
+        watcher->setFuture(QtConcurrent::run([password = std::move(password)]() mutable {
+                try {
+                        return authenticateBlocking(std::move(password));
+                } catch (...) {
+                        return Result::BACKENDFAILURE;
+                }
+        }));
+}
+
+AuthenticationBackend::Result PamAuthenticationBackend::authenticateBlocking(QString password)
+{
+        const QByteArray username = getCurrentUsername();
 
         struct ConversationContext context
         {
@@ -89,27 +104,23 @@ void PamAuthenticationBackend::authenticate(quint64 request_id, QString password
         pam_handle_t *handle = nullptr;
 
         int status = pam_start("sudo", context.username.constData(), &conversation, &handle);
-        if (status != PAM_SUCCESS) {
-                emit authenticationFinished(request_id, Result::BACKENDFAILURE);
-                return;
-        }
+        if (status != PAM_SUCCESS)
+                return Result::BACKENDFAILURE;
 
         status = pam_authenticate(handle, PAM_DISALLOW_NULL_AUTHTOK);
         if (status != PAM_SUCCESS) {
                 pam_end(handle, status);
-                emit authenticationFinished(request_id, resolveResultFromPamStatus(status));
-                return;
+                return resolveResultFromPamStatus(status);
         }
 
         status = pam_acct_mgmt(handle, 0);
         if (status != PAM_SUCCESS) {
                 pam_end(handle, status);
-                emit authenticationFinished(request_id, resolveResultFromPamStatus(status));
-                return;
+                return resolveResultFromPamStatus(status);
         }
 
         status = pam_end(handle, status);
-        emit authenticationFinished(request_id, resolveResultFromPamStatus(status));
+        return resolveResultFromPamStatus(status);
 }
 
 QByteArray PamAuthenticationBackend::getCurrentUsername()

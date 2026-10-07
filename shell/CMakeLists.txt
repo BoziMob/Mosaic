@@ -14,7 +14,7 @@ if(NOT PAM_INCLUDE_DIR OR NOT PAM_LIBRARY)
     message(FATAL_ERROR "PAM development files not found. Install libpam0g-dev on Ubuntu, or provide PAM in the target sysroot.")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2 Concurrent)
 qt_standard_project_setup(REQUIRES 6.5)
 
 qt_add_executable(app src/main.cpp)
@@ -39,5 +39,5 @@ qt_add_qml_module(app
 
 target_include_directories(app PRIVATE src/session src/auth ${PAM_INCLUDE_DIR})
 
-target_link_libraries(app PRIVATE Qt6::Quick Qt6::QuickControls2 ${PAM_LIBRARY})
+target_link_libraries(app PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent ${PAM_LIBRARY})
 target_compile_options(app PRIVATE -Wall -Wextra)

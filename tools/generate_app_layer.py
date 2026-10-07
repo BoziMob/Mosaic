@@ -3,6 +3,13 @@
 import argparse
 from pathlib import Path
 
+if __package__:
+    from . import app_layer
+    from .app_manifest import load_manifests
+else:
+    import app_layer
+    from app_manifest import load_manifests
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -18,11 +25,13 @@ def main() -> None:
         required=True,
         help="Destination for the generated BitBake layer",
     )
-    _ = parser.parse_args()
+    args = parser.parse_args()
 
-    # TODO: Read and validate manifests with app_manifest before writing output
-    # TODO: Generate the layer from the validated data with app_layer
-    parser.exit(1, "error: application layer generation is not implemented yet\n")
+    try:
+        manifests = load_manifests(args.apps_dir)
+        app_layer.generate_layer(manifests, args.output)
+    except (ValueError, OSError) as error:
+        parser.exit(1, f"error: {error}\n")
 
 
 if __name__ == "__main__":

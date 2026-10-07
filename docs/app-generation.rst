@@ -45,12 +45,13 @@ bundles are excluded. Enabled bundles with ``include_in_prod: true`` are include
 in both profiles, while the remaining enabled bundles are included only in dev.
 Selecting an application also includes its required service packages.
 
-Each application recipe installs a JSON launcher entry at
-``/usr/share/mosaic/apps/<id>.json`` containing its existing ``id``, ``name``,
-``executable``, and ``arguments``. 
-The shell reads installed entries, displays each application's name, and starts
-its executable with the listed arguments when selected after unlock. The launcher
-owns discovery and startup of installed applications.
+Each application recipe generates Qt Application Manager (QAM) metadata during
+installation at ``${datadir}/mosaic/apps/<id>/info.yaml`` (normally
+``/usr/share/mosaic/apps/<id>/info.yaml``). The application package includes this
+directory. See :doc:`applications` for the CMake contract and metadata fields.
+Shell integration must configure QAM discovery of this directory and display
+installed application names. Native QAM applications require Wayland support
+in the distro and compositor integration in the shell.
 
 Tool files
 ----------
@@ -67,7 +68,7 @@ file handling. It consists of three files under ``tools/``:
     data without writing generated files.
 
 ``app_layer.py``
-    Generates recipes, launcher entries, and layer configuration from the
+    Generates recipes and layer configuration from the
     validated data, and removes obsolete output.
 
 Verification

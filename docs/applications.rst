@@ -67,6 +67,48 @@ and ``prod`` entries. Each entry contains a required ``settings`` object holding
 application-defined JSON values. The parser preserves these settings without
 interpreting them.
 
+CMake build and installation
+----------------------------
+
+Application recipes inherit ``qt6-cmake`` and use its standard configure,
+compile, and install tasks. The entire bundle is fetched locally, preserving its
+directory structure. The recipe uses the declared ``license`` and an MD5 checksum 
+of ``license_file``.
+
+The recipe passes ``-DMOSAIC_APP_EXECUTABLE=<app.executable>`` to CMake. Apply this
+variable to the executable target's ``OUTPUT_NAME`` and install the target into
+``${CMAKE_INSTALL_BINDIR}``. Install required resources through CMake into
+``${CMAKE_INSTALL_DATADIR}/mosaic/apps/<id>`` so the generated package includes
+them. For example, an application with ID ``example``, ``main.cpp``, and
+``resources/`` can use:
+
+.. code-block:: cmake
+
+   cmake_minimum_required(VERSION 3.16)
+   project(example LANGUAGES CXX)
+   include(GNUInstallDirs)
+   find_package(Qt6 REQUIRED COMPONENTS Quick)
+
+   set(MOSAIC_APP_EXECUTABLE "example" CACHE STRING "Installed application name")
+   qt_add_executable(example_target main.cpp)
+   target_link_libraries(example_target PRIVATE Qt6::Quick)
+   set_target_properties(example_target PROPERTIES
+       OUTPUT_NAME "${MOSAIC_APP_EXECUTABLE}")
+   install(TARGETS example_target RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+   install(DIRECTORY resources/
+       DESTINATION "${CMAKE_INSTALL_DATADIR}/mosaic/apps/example")
+
+After CMake installation, the recipe requires an executable file at
+``${D}${bindir}/<app.executable>``. A missing or non-executable file fails the
+build with guidance to check the naming and installation rules.
+
+The renderer adds ``qtbase``, ``qtdeclarative``, and ``qtdeclarative-native`` to
+build dependencies. Runtime dependencies include ``qtbase-plugins``,
+``qtdeclarative-qmlplugins``, and ``qtwayland-plugins``. Manifest declarations
+extend these lists. Required service packages use the reserved names
+``mosaic-service-<app-id>-<service-id>``. Dependency lists are deduplicated and
+sorted. Service-specific dependencies belong to the service recipes.
+
 Example manifest
 ----------------
 

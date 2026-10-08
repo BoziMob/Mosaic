@@ -1,10 +1,67 @@
-"""Generated layer replacement using isolated filesystem data"""
+"""Layer configuration and replacement using isolated filesystem data"""
 
+import itertools
 from pathlib import Path
+import re
 
 import pytest
 
-from tools.app_layer import replace_layer
+from tools.app_layer import render_application_files, render_layer_config, render_service_files, replace_layer
+from tools.app_manifest import Manifest, load_manifest
+
+
+@pytest.fixture
+def manifest() -> Manifest:
+    return load_manifest(Path(__file__).resolve().parents[2] / "apps/dummy-application/mosaic-app.json")
+
+
+def test_layer_profile_selection(manifest: Manifest) -> None:
+    manifests = [
+        manifest.model_copy(update={"id": name, "enabled": enabled, "include_in_prod": prod})
+        for name, enabled, prod in [
+            ("zulu", True, True), ("alpha", True, True),
+            ("tools", True, False), ("debug", True, False),
+            ("disabled-prod", False, True), ("disabled-dev", False, False),
+        ]
+    ]
+    config = render_layer_config(manifests)
+    assert 'MOSAIC_APPS_COMMON = "mosaic-app-alpha mosaic-app-zulu"' in config
+    assert 'MOSAIC_APPS_DEV_ONLY = "mosaic-app-debug mosaic-app-tools"' in config
+    assert "disabled" not in config
+    assert "mosaic-service-" not in config
+    for order in itertools.permutations(manifests):
+        assert render_layer_config(list(order)) == config
+    assert [item.id for item in manifests] == [
+        "zulu", "alpha", "tools", "debug", "disabled-prod", "disabled-dev",
+    ]
+
+
+def test_empty_layer_config(manifest: Manifest) -> None:
+    config = render_layer_config([])
+    assert 'MOSAIC_APPS_COMMON = ""' in config
+    assert 'MOSAIC_APPS_DEV_ONLY = ""' in config
+    assert 'BBFILE_PATTERN_IGNORE_EMPTY_mosaic-apps = "1"' in config
+    assert render_layer_config([manifest.model_copy(update={"enabled": False})]) == config
+
+
+def test_layer_registration_discovers_generated_recipes(manifest: Manifest, tmp_path: Path) -> None:
+    config = render_layer_config([manifest])
+    assert list(tmp_path.iterdir()) == []
+    assert 'BBPATH .= ":${LAYERDIR}"' in config
+    assert 'BBFILE_COLLECTIONS += "mosaic-apps"' in config
+    assert 'BBFILE_PRIORITY_mosaic-apps = "6"' in config
+    assert 'LAYERDEPENDS_mosaic-apps = "core qt6-layer"' in config
+    assert 'LAYERSERIES_COMPAT_mosaic-apps = "wrynose"' in config
+    files = render_application_files(manifest)
+    for service in manifest.services:
+        files.extend(render_service_files(manifest, service))
+    layer = tmp_path / "meta-mosaic-apps"
+    replace_layer(layer, [(Path("conf/layer.conf"), config), *files])
+    glob = re.search(r'^BBFILES \+= "(.*)"$', config, re.M)[1]
+    assert set(layer.glob(glob.removeprefix("${LAYERDIR}/"))) == {layer / path for path, _ in files}
+    pattern = re.search(r'^BBFILE_PATTERN_mosaic-apps := "(.*)"$', config, re.M)[1]
+    pattern = pattern.replace("${LAYERDIR}", str(layer))
+    assert all(re.match(pattern, str(layer / path)) for path, _ in files)
 
 
 @pytest.fixture

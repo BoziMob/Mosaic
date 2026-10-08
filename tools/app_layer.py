@@ -158,6 +158,35 @@ inherit {service.build_system} systemd
     return [(Path(f"recipes-services/{package}/{package}_{manifest.version}.bb"), recipe)]
 
 
+def render_layer_config(manifests: list[Manifest]) -> str:
+    """Render layer registration and profile package lists without writing files"""
+    enabled = sorted(
+        (manifest for manifest in manifests if manifest.enabled),
+        key=lambda manifest: manifest.id,
+    )
+
+    common = " ".join(f"mosaic-app-{manifest.id}"
+        for manifest in enabled if manifest.include_in_prod)
+    dev_only = " ".join(f"mosaic-app-{manifest.id}"
+        for manifest in enabled if not manifest.include_in_prod)
+
+    return f'''BBPATH .= ":${{LAYERDIR}}"
+
+BBFILES += "${{LAYERDIR}}/recipes-*/*/*.bb"
+
+BBFILE_COLLECTIONS += "mosaic-apps"
+BBFILE_PATTERN_mosaic-apps := "^${{LAYERDIR}}/"
+BBFILE_PRIORITY_mosaic-apps = "6"
+BBFILE_PATTERN_IGNORE_EMPTY_mosaic-apps = "1"
+
+LAYERDEPENDS_mosaic-apps = "core qt6-layer"
+LAYERSERIES_COMPAT_mosaic-apps = "wrynose"
+
+MOSAIC_APPS_COMMON = "{common}"
+MOSAIC_APPS_DEV_ONLY = "{dev_only}"
+'''
+
+
 def generate_layers(manifests: list[Manifest], output: Path) -> None:
     """Build the generated layer from validated manifests, rendering everything before writes"""
     enabled = sorted(

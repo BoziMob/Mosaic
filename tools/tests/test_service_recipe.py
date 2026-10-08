@@ -167,7 +167,7 @@ def test_crates_are_sorted_deduplicated_and_local_packages_are_omitted(bundle: P
     assert service.crates == (Crate("libc", "0.2.1", "a" * 64),
                               Crate("libc", "0.2.2+build.1", "a" * 64), Crate("zeta", "0.2.1", "a" * 64))
     recipe = render(bundle)
-    assert 'inherit cargo systemd' in recipe
+    assert 'inherit cargo pkgconfig systemd' in recipe
     for crate in service.crates:
         assert recipe.count(f"crate://crates.io/{crate.name}/{crate.version}") == 1
         assert f'SRC_URI[{crate.name}-{crate.version}.sha256sum] = "{crate.checksum}"' in recipe
@@ -188,8 +188,12 @@ def stage_units(recipe: str, bundle: Path, stage: Path) -> None:
     subprocess.run(["sh", "-eu", "-c", body], check=True, capture_output=True, text=True)
 
 
-def test_recipe_units_dependencies_and_no_writes(bundle: Path, tmp_path: Path) -> None:
-    (bundle / "service/CMakeLists.txt").touch()
+@pytest.mark.parametrize("kind", ["cmake", "cargo"])
+def test_recipe_units_dependencies_and_no_writes(bundle: Path, tmp_path: Path, kind: str) -> None:
+    if kind == "cmake":
+        (bundle / "service/CMakeLists.txt").touch()
+    else:
+        cargo(bundle)
     directory = bundle / "units@bus:1"
     directory.mkdir()
     (directory / "a@bus:1.service").write_bytes(b"[Service]\nExecStart=/usr/bin/worker --label='${literal}'\n")
@@ -211,7 +215,7 @@ def test_recipe_units_dependencies_and_no_writes(bundle: Path, tmp_path: Path) -
     checksum = hashlib.md5((bundle / "LICENSE").read_bytes()).hexdigest()
     assert f'LIC_FILES_CHKSUM = "file://${{UNPACKDIR}}/bundle/LICENSE;md5={checksum}"' in recipe
     assert 'LICENSE = "MIT"' in recipe
-    assert 'inherit cmake systemd' in recipe
+    assert f'inherit {kind} pkgconfig systemd' in recipe
     assert 'DEPENDS += "openssl zlib"' in recipe
     assert 'RDEPENDS:${PN} += "bash zlib"' in recipe
     assert 'SYSTEMD_SERVICE:${PN} = "a@bus:1.service worker.service"' in recipe

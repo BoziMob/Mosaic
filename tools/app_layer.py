@@ -131,7 +131,7 @@ FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
 SRC_URI = "file://{bundle.name};unpack=0"
 S = "{unpacked}/{source}"
 
-inherit {service.build_system} systemd
+inherit {service.build_system} pkgconfig systemd
 '''
     if service.crates:
         recipe += '\nSRC_URI += "' + " ".join(

@@ -201,8 +201,30 @@ def generate_layers(manifests: list[Manifest], output: Path) -> None:
             files.extend(render_service_files(manifest, service))
 
     files.append((Path("conf/layer.conf"), render_layer_config(enabled)))
-    validate_layer_output(files, output, manifests)
+    validate_layer_output(output, manifests)
     replace_layer(output, files)
+
+
+def validate_layer_output(output: Path, manifests: list[Manifest]) -> None:
+    """Prevent package collisions and output overlapping source bundles"""
+    destination = output.resolve()
+    packages: set[str] = set()
+
+    for manifest in manifests:
+        bundle = manifest.manifest_path.parent.resolve()
+        if destination.is_relative_to(bundle) or bundle.is_relative_to(destination):
+            raise ValueError(f"{output}: \
+                generated layer must not overlap application bundle {bundle}")
+        if not manifest.enabled:
+            continue
+
+        components = [f"mosaic-app-{manifest.id}"]
+        components.extend(f"mosaic-service-{manifest.id}-{service.id}"
+                          for service in manifest.services)
+        for package in components:
+            if package in packages:
+                raise ValueError(f"{manifest.manifest_path}: duplicate generated package {package}")
+            packages.add(package)
 
 
 def replace_layer(output: Path, files: list[tuple[Path, str]]) -> None:

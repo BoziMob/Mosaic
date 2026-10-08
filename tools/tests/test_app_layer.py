@@ -6,7 +6,10 @@ import re
 
 import pytest
 
-from tools.app_layer import render_application_files, render_layer_config, render_service_files, replace_layer
+from tools.app_layer import (
+    generate_layers, render_application_files, render_layer_config,
+    render_service_files, replace_layer, validate_layer_output,
+)
 from tools.app_manifest import Manifest, load_manifest
 
 
@@ -62,6 +65,40 @@ def test_layer_registration_discovers_generated_recipes(manifest: Manifest, tmp_
     pattern = re.search(r'^BBFILE_PATTERN_mosaic-apps := "(.*)"$', config, re.M)[1]
     pattern = pattern.replace("${LAYERDIR}", str(layer))
     assert all(re.match(pattern, str(layer / path)) for path, _ in files)
+
+
+def test_validate_layer_before_replacement(manifest: Manifest, tmp_path: Path) -> None:
+    output = tmp_path / "layer"
+    generate_layers([manifest], output)
+    original = {path.relative_to(output): path.read_text()
+                for path in output.rglob("*") if path.is_file()}
+    validate_layer_output(output, [manifest])
+
+    disabled = manifest.model_copy(update={"enabled": False})
+    validate_layer_output(output, [])
+    validate_layer_output(output, [disabled])
+    bundle = manifest.manifest_path.parent
+    alias = tmp_path / "bundle-alias"
+    alias.symlink_to(bundle, target_is_directory=True)
+    for destination in (bundle, bundle.parent, bundle / "generated", alias / "generated"):
+        with pytest.raises(ValueError, match="must not overlap"):
+            validate_layer_output(destination, [disabled])
+
+    first = manifest.model_copy(update={"id": "a-b", "services": [
+        manifest.services[0].model_copy(update={"id": "c"}),
+    ]})
+    second = manifest.model_copy(update={"id": "a", "version": "2.0.0", "services": [
+        manifest.services[0].model_copy(update={"id": "b-c"}),
+    ]})
+    with pytest.raises(ValueError, match="duplicate generated package mosaic-service-a-b-c"):
+        generate_layers([first, second], output)
+    assert original == {path.relative_to(output): path.read_text()
+                        for path in output.rglob("*") if path.is_file()}
+
+    generate_layers([], output)
+    assert {path.relative_to(output) for path in output.rglob("*") if path.is_file()} == {
+        Path("conf/layer.conf"),
+    }
 
 
 @pytest.fixture

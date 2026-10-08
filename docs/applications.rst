@@ -1,9 +1,15 @@
 User applications
 =================
 
-Each application lives under ``apps/`` with a ``mosaic-app.json`` manifest,
-Qt/CMake application code, and a license. You can optionally write services, 
-systemd units, and tests  alongside the application.
+To add an application:
+
+1. Create ``apps/<your-app>/`` with a ``mosaic-app.json`` manifest, Qt/CMake
+   application code, and a license file. Use ``apps/dummy-application/`` as an
+   example.
+2. Set the manifest's application ID, display name, source directory, and
+   executable name. Add any dependencies and optional services.
+3. Add the CMake installation rules shown below, then build your chosen image
+   using the commands in :doc:`building`.
 
 Build selection uses the manifest:
 
@@ -11,14 +17,13 @@ Build selection uses the manifest:
 - ``include_in_prod``: also include the enabled bundle in PROD.
 
 Selection includes the bundle's required services. Applications start when
-selected from the launcher after unlock; services run independently.
+selected from the launcher after unlock. Services run independently.
 
 Manifest fields
 ---------------
 
-The parser reads ``apps/*/mosaic-app.json`` in directory order and validates all
-bundles, including disabled ones. Unknown fields and duplicate JSON keys are
-errors. Each error identifies the manifest and affected field.
+All manifests must be valid, including disabled bundles. Unknown fields and
+duplicate JSON keys are errors. Errors identify the manifest and affected field.
 
 The following top-level fields are required:
 
@@ -30,7 +35,8 @@ The following top-level fields are required:
   ``~``.
 - ``enabled`` and ``include_in_prod`` are booleans with the selection behavior
   described above.
-- ``license`` is a nonempty Yocto license identifier or expression.
+- ``license`` is a nonempty Yocto license identifier or expression, without
+  quotes, backslashes, or dollar signs.
 - ``license_file`` points to the bundle's license file.
 - ``app`` describes the application build and executable.
 
@@ -45,42 +51,39 @@ Both ``app`` and each service accept optional ``build_dependencies`` and
 ``runtime_dependencies`` lists, defaulting to ``[]``. These contain Yocto recipe
 names and runtime package names respectively. Names start with a lowercase letter
 or digit and contain lowercase letters, digits, dots, hyphens, or ``+``. Entries
-are plain names without version constraints or BitBake expressions. Provider
-availability is checked by BitBake.
+are plain names without version constraints or BitBake expressions and must be
+available in your configured Yocto layers. The application's standard Qt Quick
+dependencies are already included. Declare any additional libraries, and declare
+service dependencies separately.
 
 ``services`` is an optional list, defaulting to ``[]``. Each service requires:
 
 - ``id``, following the application ID format and unique within the bundle.
-- ``source_dir``, containing the service's ``CMakeLists.txt``.
+- ``source_dir``, containing exactly one of ``CMakeLists.txt`` or ``Cargo.toml``.
+  Cargo services also require ``Cargo.lock`` in the same directory.
 - ``unit``, a path or nonempty list of paths to systemd unit files. Unit filenames
   must be unique across bundles and contain only letters, digits, dots,
   underscores, ``@``, ``:``, ``+``, or hyphens.
 - ``start``, currently accepting only ``"boot"``.
 
 All source, license, and unit paths are relative to the manifest's directory.
-They must exist and stay within that directory after resolving symlinks. Text
-fields other than arguments reject control characters. The parser checks file
-presence, not CMake code, license validity, or systemd unit contents.
+They must exist and stay within that directory after resolving symlinks, as must
+service build files and lockfiles. Use ASCII letters, digits, underscores, dots,
+slashes, ``+``, or hyphens in bundle, source, and license paths. Unit paths also
+allow ``@`` and ``:``. Text fields other than arguments reject control characters.
 
 ``profiles`` is an optional object, defaulting to ``{}``, with optional ``dev``
 and ``prod`` entries. Each entry contains a required ``settings`` object holding
-application-defined JSON values. The parser preserves these settings without
-interpreting them.
+application-defined JSON values.
 
 CMake build and installation
 ----------------------------
 
-Application recipes inherit ``qt6-cmake`` and use its standard configure,
-compile, and install tasks. The entire bundle is fetched locally, preserving its
-directory structure. The recipe uses the declared ``license`` and an MD5 checksum 
-of ``license_file``.
-
-The recipe passes ``-DMOSAIC_APP_EXECUTABLE=<app.executable>`` to CMake. Apply this
-variable to the executable target's ``OUTPUT_NAME`` and install the target into
-``${CMAKE_INSTALL_BINDIR}``. Install required resources through CMake into
-``${CMAKE_INSTALL_DATADIR}/mosaic/apps/<id>`` so the generated package includes
-them. For example, an application with ID ``example``, ``main.cpp``, and
-``resources/`` can use:
+Use ``MOSAIC_APP_EXECUTABLE`` as the executable target's ``OUTPUT_NAME``. Mosaic
+sets it from ``app.executable``. Install the target into
+``${CMAKE_INSTALL_BINDIR}`` and required resources into
+``${CMAKE_INSTALL_DATADIR}/mosaic/apps/<id>``. For example, an application with ID
+``example``, ``main.cpp``, and ``resources/`` can use:
 
 .. code-block:: cmake
 
@@ -98,16 +101,7 @@ them. For example, an application with ID ``example``, ``main.cpp``, and
    install(DIRECTORY resources/
        DESTINATION "${CMAKE_INSTALL_DATADIR}/mosaic/apps/example")
 
-After CMake installation, the recipe requires an executable file at
-``${D}${bindir}/<app.executable>``. A missing or non-executable file fails the
-build with guidance to check the naming and installation rules.
-
-The renderer adds ``qtbase``, ``qtdeclarative``, and ``qtdeclarative-native`` to
-build dependencies. Runtime dependencies include ``qtbase-plugins``,
-``qtdeclarative-qmlplugins``, and ``qtwayland-plugins``. Manifest declarations
-extend these lists. Required service packages use the reserved names
-``mosaic-service-<app-id>-<service-id>``. Dependency lists are deduplicated and
-sorted. Service-specific dependencies belong to the service recipes.
+The installed executable must match ``app.executable`` or the build fails.
 
 Example manifest
 ----------------
@@ -115,26 +109,127 @@ Example manifest
 .. literalinclude:: ../apps/dummy-application/mosaic-app.json
    :language: json
 
-Parser interface
-----------------
+Adding services
+---------------
 
-``tools/app_manifest.py`` exposes ``load_manifest(path)`` for one bundle and
-``load_manifests(apps_dir)`` for all bundles. They return typed Pydantic models with
-optional defaults filled in, source and file paths resolved to absolute
-``Path`` objects, and ``unit`` normalized to a list. Fields are accessed as
-attributes, such as ``manifest.app.executable``. Each model exposes
-``manifest_path`` for diagnostics. An empty application directory returns an
-empty list. Invalid input raises ``ManifestError`` without writing files.
+Add each service to the manifest's ``services`` list. Provide a CMake or Cargo
+project and systemd units with ``ExecStart`` paths matching the installed
+executables. Include an appropriate ``[Install]`` section so systemd can start
+the service at boot. Mosaic installs and enables the declared units for you.
 
-Install the development dependencies once in the build tools environment
-described in :doc:`building`, then run all Python tooling tests from the
-repository root:
+CMake service example
+~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: bash
+Inside an existing application bundle, add:
 
-   .venv-tools/bin/python -m pip install -r tools/requirements-dev.txt
-   .venv-tools/bin/python -m pytest
+.. code-block:: text
 
-Pytest discovers tests under ``tools/tests/``. It does not scan upstream Yocto
-sources. To run only the manifest tests, append
-``tools/tests/test_app_manifest.py`` to the pytest command.
+   services/collector/
+     CMakeLists.txt
+     main.c
+     collector.service
+
+Add this entry to the manifest's ``services`` array:
+
+.. code-block:: json
+
+   {
+     "id": "collector",
+     "source_dir": "services/collector",
+     "unit": "services/collector/collector.service",
+     "start": "boot",
+     "build_dependencies": ["zlib"],
+     "runtime_dependencies": []
+   }
+
+``CMakeLists.txt`` owns executable naming and installation:
+
+.. code-block:: cmake
+
+   cmake_minimum_required(VERSION 3.16)
+   project(collector LANGUAGES C)
+   include(GNUInstallDirs)
+   find_package(ZLIB REQUIRED)
+   add_executable(collector main.c)
+   target_link_libraries(collector PRIVATE ZLIB::ZLIB)
+   install(TARGETS collector RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+
+For a minimal ``main.c`` that prints the linked library version:
+
+.. code-block:: c
+
+   #include <stdio.h>
+   #include <zlib.h>
+   int main(void) { puts(zlibVersion()); return 0; }
+
+Use this ``collector.service`` for the one-shot example:
+
+.. code-block:: ini
+
+   [Unit]
+   Description=Collector example
+
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/bin/collector
+
+   [Install]
+   WantedBy=multi-user.target
+
+Rust service example
+~~~~~~~~~~~~~~~~~~~~
+
+A standalone Cargo package can use this layout:
+
+.. code-block:: text
+
+   services/reporter/
+     Cargo.toml
+     Cargo.lock
+     src/main.rs
+     reporter.service
+
+Add this manifest entry:
+
+.. code-block:: json
+
+   {
+     "id": "reporter",
+     "source_dir": "services/reporter",
+     "unit": "services/reporter/reporter.service",
+     "start": "boot",
+     "build_dependencies": [],
+     "runtime_dependencies": []
+   }
+
+``Cargo.toml`` defines the executable through Cargo's normal naming rules:
+
+.. code-block:: toml
+
+   [package]
+   name = "reporter"
+   version = "0.1.0"
+   edition = "2021"
+
+Use ``fn main() { println!("Reporter ready"); }`` in ``src/main.rs``. Generate
+and commit ``Cargo.lock`` by running ``cargo generate-lockfile --offline`` in
+``services/reporter``. Copy the unit example above to ``reporter.service``,
+changing its description and ``ExecStart`` to ``/usr/bin/reporter``. Rust
+executables are installed into ``/usr/bin`` in the standard image configuration.
+
+``source_dir`` may also identify a Cargo workspace root containing its lockfile.
+Builds use Cargo's default package, target, and feature selection. Keep workspace
+members and path dependencies inside the application bundle, including dependencies
+outside ``source_dir``.
+
+Declare Rust crate dependencies in ``Cargo.toml`` and update ``Cargo.lock`` with
+Cargo before building. Native library recipe dependencies belong in the service's
+``build_dependencies`` and additional runtime packages in ``runtime_dependencies``.
+For example, a crate using system OpenSSL needs ``openssl`` in
+``build_dependencies``.
+
+Use crates.io dependencies or bundled path dependencies. Git dependencies and
+alternative registries are not supported. Keep ``Cargo.lock`` committed and up
+to date, including the checksums Cargo records for registry dependencies.
+
+See :doc:`app-generation` for how Mosaic generates recipes and packages bundles.

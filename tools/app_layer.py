@@ -8,9 +8,28 @@ import shutil
 import tempfile
 
 if __package__:
-    from .app_manifest import Manifest
+    from .app_manifest import Manifest, Service
 else:
-    from app_manifest import Manifest
+    from app_manifest import Manifest, Service
+
+
+def _recipe_path(manifest: Manifest, field: str, path: Path, *, unit: bool = False) -> str:
+    pattern = r"[A-Za-z0-9_./@:+-]+" if unit else r"[A-Za-z0-9_./+-]+"
+    if not re.fullmatch(pattern, path.as_posix()):
+        raise ValueError(
+            f"{manifest.manifest_path}: {field}: cannot serialize path in BitBake "
+            "(use ASCII letters, digits, underscores, dots, slashes, + or -)"
+        )
+    return path.as_posix()
+
+
+def _recipe_license(manifest: Manifest) -> str:
+    if any(char in manifest.license for char in '\\"$'):
+        raise ValueError(
+            f"{manifest.manifest_path}: license: cannot serialize quotes, backslashes "
+            "or dollar signs in a BitBake literal"
+        )
+    return hashlib.md5(manifest.license_file.read_bytes()).hexdigest()
 
 
 def render_application_files(manifest: Manifest) -> list[tuple[Path, str]]:
@@ -20,20 +39,11 @@ def render_application_files(manifest: Manifest) -> list[tuple[Path, str]]:
     license_file = manifest.license_file.relative_to(bundle)
     for field, path in (("bundle", bundle), ("app.source_dir", source),
                         ("license_file", license_file)):
-        if not re.fullmatch(r"[A-Za-z0-9_./+-]+", path.as_posix()):
-            raise ValueError(
-                f"{manifest.manifest_path}: {field}: cannot serialize path in BitBake "
-                "(use ASCII letters, digits, underscores, dots, slashes, + or -)"
-            )
-    if any(char in manifest.license for char in '\\"$'):
-        raise ValueError(
-            f"{manifest.manifest_path}: license: cannot serialize quotes, backslashes "
-            "or dollar signs in a BitBake literal"
-        )
+        _recipe_path(manifest, field, path)
+    checksum = _recipe_license(manifest)
 
     package = f"mosaic-app-{manifest.id}"
     unpacked = "${UNPACKDIR}/" + bundle.name
-    checksum = hashlib.md5(manifest.license_file.read_bytes()).hexdigest()
     build_dependencies = sorted({
         "qtbase", "qtdeclarative", "qtdeclarative-native",
         *manifest.app.build_dependencies,
@@ -96,6 +106,56 @@ do_install[postfuncs] += "mosaic_install_app_metadata"
 FILES:${{PN}} += "${{datadir}}/mosaic/apps/{manifest.id}"
 '''
     return [(Path(f"recipes-apps/{package}/{package}_{manifest.version}.bb"), recipe)]
+
+
+def render_service_files(manifest: Manifest, service: Service) -> list[tuple[Path, str]]:
+    """Render one CMake or Cargo service recipe without writing files"""
+    bundle = manifest.manifest_path.parent
+    field = f"services[{service.id}]"
+    _recipe_path(manifest, "bundle", bundle)
+    source = _recipe_path(manifest, f"{field}.source_dir", service.source_dir.relative_to(bundle))
+    license_file = _recipe_path(manifest, "license_file", manifest.license_file.relative_to(bundle))
+    checksum = _recipe_license(manifest)
+    units = sorted(service.unit, key=lambda unit: unit.name)
+    unit_paths = [
+        _recipe_path(manifest, f"{field}.unit", unit.relative_to(bundle), unit=True)
+        for unit in units
+    ]
+    package = f"mosaic-service-{manifest.id}-{service.id}"
+    unpacked = "${UNPACKDIR}/" + bundle.name
+    recipe = f'''SUMMARY = "Mosaic service {manifest.id}-{service.id}"
+LICENSE = "{manifest.license}"
+LIC_FILES_CHKSUM = "file://{unpacked}/{license_file};md5={checksum}"
+
+FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
+SRC_URI = "file://{bundle.name};unpack=0"
+S = "{unpacked}/{source}"
+
+inherit {service.build_system} systemd
+'''
+    if service.crates:
+        recipe += '\nSRC_URI += "' + " ".join(
+            f"crate://crates.io/{crate.name}/{crate.version}" for crate in service.crates
+        ) + '"\n'
+        for crate in service.crates:
+            recipe += f'SRC_URI[{crate.name}-{crate.version}.sha256sum] = "{crate.checksum}"\n'
+
+    for variable, dependencies in (("DEPENDS", service.build_dependencies),
+                                    ("RDEPENDS:${PN}", service.runtime_dependencies)):
+        if dependencies:
+            recipe += f'\n{variable} += "{" ".join(sorted(set(dependencies)))}"\n'
+
+    recipe += '\ndo_install:append() {\n    install -d "${D}${systemd_system_unitdir}"\n'
+    for unit, path in zip(units, unit_paths):
+        recipe += (f'    install -m 0644 "{unpacked}/{path}" '
+                   f'"${{D}}${{systemd_system_unitdir}}/{unit.name}"\n')
+    recipe += '}\n\n'
+    recipe += f'SYSTEMD_SERVICE:${{PN}} = "{" ".join(unit.name for unit in units)}"\n'
+    recipe += 'SYSTEMD_AUTO_ENABLE:${PN} = "enable"\n'
+    recipe += 'FILES:${PN} += "' + " ".join(
+        "${systemd_system_unitdir}/" + unit.name for unit in units
+    ) + '"\n'
+    return [(Path(f"recipes-services/{package}/{package}_{manifest.version}.bb"), recipe)]
 
 
 def generate_layers(manifests: list[Manifest], output: Path) -> None:

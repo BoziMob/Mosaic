@@ -2,6 +2,8 @@
 
 import json
 import re
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, ClassVar, Literal, NoReturn, Self, cast
 
@@ -67,7 +69,7 @@ Identifier = Annotated[Text, Field(pattern=r"^[a-z0-9][a-z0-9-]*$")]
 Dependency = Annotated[Text, Field(pattern=r"^[a-z0-9][a-z0-9.+-]*$")]
 Argument = Annotated[str, Field(pattern=r"^[^\x00]*$")]
 BundleFile = Annotated[FilePath, BeforeValidator(_bundle_path)]
-SourceDirectory = Annotated[DirectoryPath, BeforeValidator(_bundle_path), AfterValidator(_cmake_directory)]
+SourceDirectory = Annotated[DirectoryPath, BeforeValidator(_bundle_path)]
 UnitFile = Annotated[BundleFile, AfterValidator(_unit_file)]
 
 
@@ -82,14 +84,91 @@ class Component(ManifestModel):
 
 
 class Application(Component):
+    source_dir: Annotated[SourceDirectory, AfterValidator(_cmake_directory)]
     executable: Annotated[Text, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")]
     arguments: list[Argument] = Field(default_factory=list)
+
+
+@dataclass(frozen=True, order=True)
+class Crate:
+    name: str
+    version: str
+    checksum: str
+
+
+def _cargo_crates(lockfile: Path) -> tuple[Crate, ...]:
+    with lockfile.open("rb") as stream:
+        lock = tomllib.load(stream)
+    packages = lock.get("package")
+    if not isinstance(packages, list) or not packages:
+        raise ValueError("Cargo.lock: expected a nonempty package array")
+
+    records: dict[tuple[str, str, str | None], str | None] = {}
+    crates: set[Crate] = set()
+    for index, package in enumerate(packages):
+        field = f"Cargo.lock: package[{index}]"
+        if not isinstance(package, dict):
+            raise ValueError(f"{field}: expected a package table")
+        name, version = package.get("name"), package.get("version")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
+            raise ValueError(f"{field}.name: invalid crate name for recipe serialization")
+        if not isinstance(version, str) or not re.fullmatch(
+            r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?", version
+        ):
+            raise ValueError(f"{field}.version: invalid crate version for recipe serialization")
+        source = package.get("source")
+        if "source" in package and source != "registry+https://github.com/rust-lang/crates.io-index":
+            raise ValueError(f"{field}.source: only crates.io registry dependencies are supported")
+        checksum = package.get("checksum")
+        if source is not None:
+            if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
+                raise ValueError(f"{field}.checksum: expected a SHA-256 checksum")
+            checksum = checksum.lower()
+            crates.add(Crate(name, version, checksum))
+        elif "checksum" in package:
+            raise ValueError(f"{field}.checksum: local packages must not have a registry checksum")
+        key = (name, version, source)
+        if key in records and records[key] != checksum:
+            raise ValueError(f"{field}: conflicting duplicate package")
+        records[key] = checksum
+    return tuple(sorted(crates))
 
 
 class Service(Component):
     id: Identifier
     unit: Annotated[list[UnitFile], Field(min_length=1)]
     start: Literal["boot"]
+    _build_system: Literal["cmake", "cargo"] = PrivateAttr()
+    _crates: tuple[Crate, ...] = PrivateAttr(default=())
+
+    @property
+    def build_system(self) -> Literal["cmake", "cargo"]:
+        return self._build_system
+
+    @property
+    def crates(self) -> tuple[Crate, ...]:
+        return self._crates
+
+    @model_validator(mode="after")
+    def detect_build_system(self, info: ValidationInfo) -> Self:
+        bundle = cast(Path, info.context).parent
+        cmake = self.source_dir / "CMakeLists.txt"
+        cargo = self.source_dir / "Cargo.toml"
+        try:
+            if cmake.is_file() == cargo.is_file():
+                raise ValueError("require exactly one of CMakeLists.txt or Cargo.toml")
+            self._build_system = "cmake" if cmake.is_file() else "cargo"
+            files = [cmake] if self.build_system == "cmake" else [cargo, self.source_dir / "Cargo.lock"]
+            for path in files:
+                if not path.resolve().is_relative_to(bundle):
+                    raise ValueError(f"{path.name}: path must stay inside the application bundle")
+                if not path.is_file():
+                    raise ValueError(f"missing {path.name}")
+            if self.build_system == "cargo":
+                self._crates = _cargo_crates(self.source_dir / "Cargo.lock")
+        except (OSError, RuntimeError, UnicodeError, ValueError) as error:
+            raise ValueError(f"source_dir: {error}") from error
+        return self
 
     @field_validator("unit", mode="before")
     @classmethod

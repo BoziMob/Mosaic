@@ -25,19 +25,29 @@ Recipe and image integration
 ----------------------------
 
 The generator creates one recipe per application and one per bundled service.
-Recipes use standard Yocto classes for Qt/CMake builds and systemd integration.
-They reference the bundle's sources and license file. CMake and BitBake own compilation,
-installation, and packaging.
+Application recipes inherit ``qt6-cmake``. Service recipes inherit ``cmake systemd``
+or ``cargo systemd`` according to the files in ``source_dir``. Each recipe fetches
+the complete local bundle, sets ``S`` to its component's source directory, and
+uses the bundle's version, license, and license-file checksum. The inherited
+classes own compilation and installation, and BitBake owns packaging.
 
-Applications and services explicitly declare their additional build and runtime
-dependencies in the manifest. Build dependency recipe names map to ``DEPENDS``.
-Runtime package names map to ``RDEPENDS``. The generator supplies the standard Qt
-application dependencies rather than inferring dependencies from source code.
+Cargo lockfiles are parsed locally with ``tomllib``. The renderer adds sorted,
+deduplicated crates.io URLs and named SHA-256 checksums to the recipe. Parsing and
+rendering invoke neither Cargo nor the network. Yocto fetches the crates, and
+Cargo retains its standard frozen build and executable installation tasks.
 
-Each application package depends on its required service packages. Service
-recipes install the supplied systemd unit file or files and enable services
-declared with ``start: boot``. Systemd runs services independently of application
-selection and termination.
+Manifest build and runtime dependencies extend ``DEPENDS`` and ``RDEPENDS:${PN}``,
+with duplicate names removed and lists sorted. Application build dependencies
+include ``qtbase``, ``qtdeclarative``, and ``qtdeclarative-native``. Runtime
+dependencies include ``qtbase-plugins``, ``qtdeclarative-qmlplugins``, and
+``qtwayland-plugins``. Services receive no automatic Qt dependencies.
+
+Each application package depends on its required service packages, named
+``mosaic-service-<app-id>-<service-id>``. Service recipes append installation of
+the declared units into ``${systemd_system_unitdir}``, preserving contents and
+filenames with mode ``0644``. They include the units in the package and set
+``SYSTEMD_SERVICE:${PN}`` and ``SYSTEMD_AUTO_ENABLE:${PN}`` to enable them.
+Systemd runs services independently of application selection and termination.
 
 Layer configuration supplies ``MOSAIC_APPS_COMMON`` and
 ``MOSAIC_APPS_DEV_ONLY`` to the existing application packagegroup. Disabled
@@ -45,12 +55,13 @@ bundles are excluded. Enabled bundles with ``include_in_prod: true`` are include
 in both profiles, while the remaining enabled bundles are included only in dev.
 Selecting an application also includes its required service packages.
 
-Each application recipe installs a JSON launcher entry at
-``/usr/share/mosaic/apps/<id>.json`` containing its existing ``id``, ``name``,
-``executable``, and ``arguments``. 
-The shell reads installed entries, displays each application's name, and starts
-its executable with the listed arguments when selected after unlock. The launcher
-owns discovery and startup of installed applications.
+Each application recipe generates Qt Application Manager (QAM) metadata during
+installation at ``${datadir}/mosaic/apps/<id>/info.yaml`` (normally
+``/usr/share/mosaic/apps/<id>/info.yaml``). The application package includes this
+directory. See :doc:`applications` for the application authoring contract.
+Shell integration must configure QAM discovery of this directory and display
+installed application names. Native QAM applications require Wayland support
+in the distro and compositor integration in the shell.
 
 Tool files
 ----------
@@ -67,15 +78,38 @@ file handling. It consists of three files under ``tools/``:
     data without writing generated files.
 
 ``app_layer.py``
-    Generates recipes, launcher entries, and layer configuration from the
+    Generates recipes and layer configuration from the
     validated data, and removes obsolete output.
+
+Parser and renderer interfaces
+------------------------------
+
+``load_manifest(path)`` and ``load_manifests(apps_dir)`` return Pydantic models
+with defaults filled in, paths resolved to absolute ``Path`` objects, and units
+normalized to lists. Invalid input raises ``ManifestError`` with the manifest
+path and affected field. All bundles are validated before selection.
+
+Service models expose derived ``build_system`` and ``crates`` properties. Crate
+records contain ``name``, ``version``, and ``checksum``. These properties are not
+manifest JSON fields.
+
+``render_application_files(manifest)`` and
+``render_service_files(manifest, service)`` return lists of layer-relative
+``(Path, str)`` pairs without writing files. Unsupported recipe literals raise
+``ValueError`` identifying the field.
 
 Verification
 ------------
 
-Verification covers an application with a service, multiple unit files,
-dependency mapping, dev/prod selection, invalid manifests, repeatable generation,
-and stale output removal. BitBake parsing and an image build validate the
-generated recipes.
-Launcher integration checks cover installed applications appearing by name and
-starting on selection while their services run independently.
+Install the development dependencies in the environment described in
+:doc:`building`, then run the tooling tests from the repository root:
+
+.. code-block:: bash
+
+   .venv-tools/bin/python -m pip install -r tools/requirements-dev.txt
+   .venv-tools/bin/python -m pytest
+
+Tests live under ``tools/tests/``. They cover manifest validation, recipe
+rendering, native installation, and generated layer replacement. Yocto builds
+and target checks are needed to verify cross-compilation, packaging, crate
+fetching, and service startup.

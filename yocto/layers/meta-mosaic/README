@@ -46,12 +46,9 @@ Build the package for a machine and profile:
   bitbake mc:qemu-dev:shell
   bitbake mc:stm32mp135f-dk-prod:shell
 
-Select the shell package in a product image or packagegroup to include it
-in an image. Keep generated shell build files outside shell/, since the
-recipe copies that directory into its source workspace.
-
 The product owns the graphical backend, runtime packages, fonts, display/input
-access, session environment, and startup dependencies.
+access, session environment, and startup dependencies. See
+../meta-mosaic-product/README for the QEMU session integration.
 
 License
 =======

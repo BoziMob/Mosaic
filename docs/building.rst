@@ -150,6 +150,32 @@ Image filenames include the profile, for example a basename of
 Yocto artifact suffixes. Use the corresponding multiconfig directory when
 exporting artifacts.
 
+QEMU startup
+----------------------
+
+``mosaic-shell.service`` starts ``/usr/bin/mosaic-shell`` on VT1 as the locked,
+non-login ``mosaic`` account with ``video`` and ``input`` group membership. It waits
+for DRM card0, VT1, and systemd user-session initialization, and conflicts with
+``getty@tty1.service``. Use the serial console for administration and diagnostics.
+systemd creates ``/run/mosaic`` with mode ``0700`` and sets ``XDG_RUNTIME_DIR``
+to that directory.
+
+The product layer installs ``/etc/mosaic/session.env`` with:
+
+.. code-block:: text
+
+   QT_QPA_PLATFORM=linuxfb
+   QT_QPA_FB_DRM=1
+   QT_QUICK_BACKEND=software
+
+These settings select LinuxFB using DRM dumb buffers and software rendering.
+The session includes Qt platform/QML plugins and DejaVu Sans. It uses the pinned
+Qt recipe's ``linuxfb``, ``kms``, ``libinput``, and ``udev`` support. Product graphics
+policy belongs in ``meta-mosaic-product``, including the service, environment file,
+and udev rules under ``recipes-shell/mosaic-session/``. To change the environment
+on a running image, edit ``/etc/mosaic/session.env`` and restart the service.
+A missing environment file or failed display/QML startup fails the service.
+
 Add another machine
 -------------------
 

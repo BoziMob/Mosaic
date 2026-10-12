@@ -4,4 +4,4 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec
 
 inherit packagegroup
 
-RDEPENDS:${PN} = ""
+RDEPENDS:${PN} = "shell"

@@ -1,4 +1,5 @@
 /build/
+/shell/build/
 /.env
 
 /.venv-docs/

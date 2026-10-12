@@ -6,7 +6,9 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../../:"
 SRC_URI = " \
-    file://shell \
+    file://shell/CMakeLists.txt \
+    file://shell/src \
+    file://shell/qml \
     file://LICENSE \
 "
 S = "${UNPACKDIR}/shell"

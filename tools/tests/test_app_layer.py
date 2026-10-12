@@ -15,7 +15,8 @@ from tools.app_manifest import Manifest, load_manifest
 
 @pytest.fixture
 def manifest() -> Manifest:
-    return load_manifest(Path(__file__).resolve().parents[2] / "apps/dummy-application/mosaic-app.json")
+    manifest = load_manifest(Path(__file__).resolve().parents[2] / "apps/dummy-application/mosaic-app.json")
+    return manifest.model_copy(update={"enabled": True})
 
 
 def test_layer_profile_selection(manifest: Manifest) -> None:

@@ -103,7 +103,7 @@ AuthenticationBackend::Result PamAuthenticationBackend::authenticateBlocking(QSt
 
         pam_handle_t *handle = nullptr;
 
-        int status = pam_start("sudo", context.username.constData(), &conversation, &handle);
+        int status = pam_start("mosaic-shell", context.username.constData(), &conversation, &handle);
         if (status != PAM_SUCCESS)
                 return Result::BACKENDFAILURE;
 

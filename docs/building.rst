@@ -203,6 +203,22 @@ environment file, KMS configuration, and udev rules under
 edit ``/etc/mosaic/session.env`` or ``/etc/mosaic/eglfs_kms.json`` and restart the service.
 A missing environment file or failed display/QML startup fails the service.
 
+Lock-screen authentication
+--------------------------
+
+The shell package installs ``/etc/pam.d/mosaic-shell``. The authentication backend
+selects this PAM service to check the current process user's password and account
+status using the system's ``common-auth`` and ``common-account`` stacks, like sudo.
+The backend rejects empty passwords and does not open a new login session or
+change passwords. ``libpam-runtime`` supplies the common policies, authentication
+modules, and password-checking helper. Local edits to the Mosaic policy are
+preserved during package upgrades.
+
+Under ``mosaic-shell.service``, the authenticated user is ``mosaic``. The current
+boot configuration still locks that account's password and sets
+``NoNewPrivileges=yes``. Password provisioning and permission for PAM's
+``unix_chkpwd`` helper must be configured before unlocking can work in the image.
+
 Add another machine
 -------------------
 

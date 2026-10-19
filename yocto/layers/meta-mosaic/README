@@ -42,6 +42,9 @@ Layer contents
          for the lock screen's authentication backend. Runtime dependencies
          include Qt platform plugins, Qt Quick QML imports, and libpam-runtime
          for PAM's common configuration, authentication modules, and helper.
+         It installs /etc/pam.d/mosaic-shell and marks it as package configuration.
+         The backend uses this policy's common-auth and common-account stacks
+         to authenticate the current process user.
 
 Build the package for a machine and profile:
 

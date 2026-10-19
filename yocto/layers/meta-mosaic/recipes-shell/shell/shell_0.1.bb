@@ -10,6 +10,7 @@ SRC_URI = " \
     file://shell/src \
     file://shell/qml \
     file://LICENSE \
+    file://mosaic-shell.pam \
 "
 S = "${UNPACKDIR}/shell"
 
@@ -18,6 +19,8 @@ inherit qt6-cmake
 DEPENDS += "qtbase qtdeclarative qtdeclarative-native libpam"
 
 RDEPENDS:${PN} += "qtbase-plugins qtdeclarative-qmlplugins libpam-runtime"
+
+CONFFILES:${PN} += "${sysconfdir}/pam.d/mosaic-shell"
 
 do_compile() {
     case "${MOSAIC_APP_LIFECYCLE}" in
@@ -38,6 +41,7 @@ do_compile() {
 }
 
 do_install() {
-    install -d ${D}${bindir}
+    install -d ${D}${bindir} ${D}${sysconfdir}/pam.d
     install -m 0755 ${B}/app ${D}${bindir}/mosaic-shell
+    install -m 0644 ${UNPACKDIR}/mosaic-shell.pam ${D}${sysconfdir}/pam.d/mosaic-shell
 }

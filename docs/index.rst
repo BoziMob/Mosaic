@@ -12,4 +12,5 @@ applications and background services without changing the shell.
    mosiac-structure
    building
    applications
+   app-generation
    documentation

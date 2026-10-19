@@ -43,7 +43,7 @@ The container automatically sources ``setup-build-env``, then starts a shell in
 
 .. code-block:: bash
 
-   docker compose run --rm builder bitbake mc:qemu-dev:mosaic-image
+   docker compose run --rm builder mosaic-build mc:qemu-dev:mosaic-image
 
 The repository is mounted at ``/workspace``, and ``/workspace/build`` is a persistent
 Docker volume. This keeps temporary build files, downloads, and sstate on a
@@ -52,7 +52,8 @@ directory inside the container. Docker build outputs are stored in the volume an
 not in the host checkout. Removing a container with ``--rm`` preserves that volume.
 
 To copy the image and related build outputs for the QEMU development profile
-from the Docker volume to ``build/artifacts/`` in your local checkout:
+from the Docker volume to ``build/artifacts/`` in your local checkout, from outside of
+Docker run:
 
 .. code-block:: bash
 
@@ -79,11 +80,21 @@ installed. From the repository root, in Bash or Zsh:
 
    source ./setup-build-env
 
+The wrapper creates and activates ``.venv-tools``, retaining access to the host's
+Yocto Python dependencies. It installs ``tools/requirements.txt`` on first setup
+and when that file changes. Unchanged environments skip package installation.
+The first install may need network access. Pytest remains an optional development
+dependency, installed as described in :doc:`applications`.
+
+Docker uses its prepared Python environment. If its dependencies no longer match
+the checkout, setup asks you to rebuild it with ``docker compose build``.
+
 The wrapper initializes submodules using ``git submodule update --init --recursive``,
 selects ``yocto/layers/meta-mosaic-product/conf/templates/mosaic``, and sources
 OpenEmbedded-Core's ``oe-init-build-env``. It creates ``build/`` at the repository
-root and changes the current directory there, with BitBake available in the
-current shell. The first run needs network access if submodules are missing.
+root and changes the current directory there, with BitBake and ``mosaic-build``
+available on ``PATH`` in the current shell. The first run needs network access
+if submodules are missing.
 
 Always source the wrapper. Executing it in a child shell cannot initialize your
 current shell. You can also source it by absolute path from another directory:
@@ -98,13 +109,12 @@ are preserved.
 Build dev and prod images
 -------------------------
 
-After setup you can check bitbake works, and you can build an image:
+From the ``build/`` directory entered by setup, run ``mosaic-build`` to generate
+the application layer and then invoke BitBake:
 
 .. code-block:: bash
 
-   bitbake-getvar DISTRO
-
-   bitbake mc:qemu-dev:mosaic-image
+   mosaic-build mc:qemu-dev:mosaic-image
 
 The available profiles for the targets are:
 
@@ -131,7 +141,10 @@ Each multiconfig sets ``MOSAIC_BUILD_PROFILE`` to ``dev`` or ``prod``.
 Without an explicit selection, the profile defaults to ``prod``.
 ``mosaic.conf`` loads ``conf/distro/include/mosaic-${MOSAIC_BUILD_PROFILE}.inc``
 after the shared distro settings. Profile includes own profile-specific distro
-policy. For example, ``mosaic-prod.inc`` disables ``ptest``.
+policy. Both profiles disable ``ptest`` because Mosaic images do not install
+upstream package test suites. This avoids building unused test packages and
+generating their additional locales. The dev image still includes debugging
+tools and debug symbols through ``tools-debug`` and ``dbg-pkgs``.
 Recipes can use ``:mosaic-dev`` and ``:mosaic-prod`` overrides for image contents
 and package configuration differences.
 
@@ -139,6 +152,32 @@ Image filenames include the profile, for example a basename of
 ``mosaic-image-dev`` or ``mosaic-image-prod``, followed by the machine and normal
 Yocto artifact suffixes. Use the corresponding multiconfig directory when
 exporting artifacts.
+
+QEMU startup
+----------------------
+
+``mosaic-shell.service`` starts ``/usr/bin/mosaic-shell`` on VT1 as the locked,
+non-login ``mosaic`` account with ``video`` and ``input`` group membership. It waits
+for DRM card0, VT1, and systemd user-session initialization, and conflicts with
+``getty@tty1.service``. Use the serial console for administration and diagnostics.
+systemd creates ``/run/mosaic`` with mode ``0700`` and sets ``XDG_RUNTIME_DIR``
+to that directory.
+
+The product layer installs ``/etc/mosaic/session.env`` with:
+
+.. code-block:: text
+
+   QT_QPA_PLATFORM=linuxfb
+   QT_QPA_FB_DRM=1
+   QT_QUICK_BACKEND=software
+
+These settings select LinuxFB using DRM dumb buffers and software rendering.
+The session includes Qt platform/QML plugins and DejaVu Sans. It uses the pinned
+Qt recipe's ``linuxfb``, ``kms``, ``libinput``, and ``udev`` support. Product graphics
+policy belongs in ``meta-mosaic-product``, including the service, environment file,
+and udev rules under ``recipes-shell/mosaic-session/``. To change the environment
+on a running image, edit ``/etc/mosaic/session.env`` and restart the service.
+A missing environment file or failed display/QML startup fails the service.
 
 Add another machine
 -------------------
@@ -156,3 +195,9 @@ Distribution policy
 ``yocto/layers/meta-mosaic-product/conf/distro/mosaic.conf`` defines the shared
 dev and prod policy. Mosaic uses Poky with glibc, systemd for init and device
 management, and journald for logging.
+
+``MOSAIC_APP_LIFECYCLE`` selects the application lifecycle policy:
+``terminate`` (default) for running only one application at a time, or
+``background`` for keeping applications running in the background after closing
+or switching away from them. Override it in ``build/conf/local.conf``. This changes
+reponsiveness and resource use of the system based on needs.

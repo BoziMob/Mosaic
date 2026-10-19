@@ -1,10 +1,15 @@
 /build/
+/shell/build/
 /.env
 
 /.venv-docs/
+/.venv-tools/
 /docs/_build/
+/.pytest_cache/
+**/__pycache__/
 
 /shell/build/
 /shell/.cache/
 
 **/.DS_Store
+/.idea/

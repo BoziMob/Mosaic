@@ -1,0 +1,37 @@
+meta-mosaic-product
+===================
+
+This layer owns Mosaic product images, distro profiles, application selection,
+and machine integration. It uses the upstream revisions pinned by the repository
+and targets Yocto Project 6.0 (wrynose).
+
+QEMU session
+============
+
+The packagegroup-mosaic append selects mosaic-session only for qemuarm64.
+Both qemu-dev and qemu-prod use 512 MiB RAM and the upstream virtio GPU,
+USB keyboard, and USB tablet configuration. STM32 profiles include the shell
+without this graphical startup package.
+
+mosaic-session installs and enables mosaic-shell.service on multi-user.target.
+The service runs /usr/bin/mosaic-shell as the locked, non-login mosaic account,
+with video and input group membership. A udev rule grants that account exclusive
+access to tty1 and grants the video group read/write access to DRM card0.
+Input access uses the standard udev input group permissions.
+
+The service waits for card0, tty1, and systemd-user-sessions.service. It owns VT1
+and conflicts with getty@tty1.service. The serial console remains available.
+systemd creates /run/mosaic with mode 0700 and sets XDG_RUNTIME_DIR to that path.
+
+/etc/mosaic/session.env selects Qt LinuxFB with DRM dumb buffers and software
+Qt Quick rendering. The session depends on shell, Qt platform/QML plugins,
+and DejaVu Sans. The pinned qtbase recipe enables linuxfb, kms, libinput, and
+udev with the current distro configuration. No compositor is selected.
+
+Output goes to journald. Failed processes restart after two seconds, with at most
+five starts in a 60-second interval. After correcting a persistent failure, use
+systemctl reset-failed mosaic-shell.service and restart the service.
+
+See ../../../docs/building.rst for configuration, diagnostics, and the Linux
+builder acceptance procedure. Image builds and graphical boot acceptance have
+not been verified locally.

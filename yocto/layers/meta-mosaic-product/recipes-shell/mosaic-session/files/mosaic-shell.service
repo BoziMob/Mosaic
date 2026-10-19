@@ -1,0 +1,35 @@
+[Unit]
+Description=Mosaic graphical shell
+Requires=dev-dri-card0.device dev-tty1.device
+Wants=systemd-user-sessions.service
+After=dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
+Conflicts=getty@tty1.service
+Before=getty@tty1.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=mosaic
+Group=mosaic
+SupplementaryGroups=video input
+RuntimeDirectory=mosaic
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/mosaic
+EnvironmentFile=/etc/mosaic/session.env
+ExecStart=/usr/bin/mosaic-shell
+TTYPath=/dev/tty1
+StandardInput=tty
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

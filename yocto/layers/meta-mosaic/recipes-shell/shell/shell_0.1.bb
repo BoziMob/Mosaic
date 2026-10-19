@@ -6,7 +6,9 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec
 
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../../:"
 SRC_URI = " \
-    file://shell \
+    file://shell/CMakeLists.txt \
+    file://shell/src \
+    file://shell/qml \
     file://LICENSE \
 "
 S = "${UNPACKDIR}/shell"
@@ -16,6 +18,24 @@ inherit qt6-cmake
 DEPENDS += "qtbase qtdeclarative qtdeclarative-native"
 
 RDEPENDS:${PN} += "qtbase-plugins qtdeclarative-qmlplugins"
+
+do_compile() {
+    case "${MOSAIC_APP_LIFECYCLE}" in
+        terminate)
+            # TODO: Add compilation settings for terminating inactive applications
+            :
+            ;;
+        background)
+            # TODO: Add compilation settings for keeping inactive applications running
+            :
+            ;;
+        *)
+            bbfatal "Invalid MOSAIC_APP_LIFECYCLE '${MOSAIC_APP_LIFECYCLE}': expected terminate or background"
+            ;;
+    esac
+
+    cmake_do_compile
+}
 
 do_install() {
     install -d ${D}${bindir}

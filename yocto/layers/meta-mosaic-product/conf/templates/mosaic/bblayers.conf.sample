@@ -13,4 +13,5 @@ BBLAYERS ?= " \
     ##OEROOT##/../meta-st-stm32mp \
     ##OEROOT##/../../layers/meta-mosaic \
     ##OEROOT##/../../layers/meta-mosaic-product \
+    ${TOPDIR}/generated/meta-mosaic-apps \
 "

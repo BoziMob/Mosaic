@@ -141,7 +141,10 @@ Each multiconfig sets ``MOSAIC_BUILD_PROFILE`` to ``dev`` or ``prod``.
 Without an explicit selection, the profile defaults to ``prod``.
 ``mosaic.conf`` loads ``conf/distro/include/mosaic-${MOSAIC_BUILD_PROFILE}.inc``
 after the shared distro settings. Profile includes own profile-specific distro
-policy. For example, ``mosaic-prod.inc`` disables ``ptest``.
+policy. Both profiles disable ``ptest`` because Mosaic images do not install
+upstream package test suites. This avoids building unused test packages and
+generating their additional locales. The dev image still includes debugging
+tools and debug symbols through ``tools-debug`` and ``dbg-pkgs``.
 Recipes can use ``:mosaic-dev`` and ``:mosaic-prod`` overrides for image contents
 and package configuration differences.
 

@@ -3,7 +3,7 @@
   "id": "dummy-application",
   "name": "Dummy Application",
   "version": "0.1.0",
-  "enabled": true,
+  "enabled": false,
   "include_in_prod": true,
   "license": "GPL-3.0-only",
   "license_file": "LICENSE",

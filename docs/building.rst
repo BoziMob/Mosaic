@@ -158,7 +158,7 @@ QEMU startup
 
 QEMU images boot to ``graphical.target``, which starts ``mosaic-shell.service``.
 The service runs ``/usr/bin/mosaic-shell`` on VT1 as the locked,
-non-login ``mosaic`` account with ``video`` and ``input`` group membership. It waits
+non-login ``mosaic`` account with ``video``, ``input``, and ``render`` group membership. It waits
 for DRM card0, VT1, and systemd user-session initialization, and conflicts with
 ``getty@tty1.service``. If VT1 already has a controlling process, startup fails
 instead of waiting for that process to release it. Use the serial console for
@@ -175,16 +175,32 @@ The product layer installs ``/etc/mosaic/session.env`` with:
 
 .. code-block:: text
 
-   QT_QPA_PLATFORM=linuxfb
-   QT_QPA_FB_DRM=1
-   QT_QUICK_BACKEND=software
+   QT_QPA_PLATFORM=eglfs
+   QT_QPA_EGLFS_INTEGRATION=eglfs_kms
+   QT_QPA_EGLFS_KMS_CONFIG=/etc/mosaic/eglfs_kms.json
+   QT_QPA_EGLFS_HIDECURSOR=1
+   QSG_RHI_BACKEND=opengl
+   QT_SHADER_CACHE_PATH=/var/cache/mosaic
 
-These settings select LinuxFB using DRM dumb buffers and software rendering.
-The session includes Qt platform/QML plugins and DejaVu Sans. It uses the pinned
-Qt recipe's ``linuxfb``, ``kms``, ``libinput``, and ``udev`` support. Product graphics
-policy belongs in ``meta-mosaic-product``, including the service, environment file,
-and udev rules under ``recipes-shell/mosaic-session/``. To change the environment
-on a running image, edit ``/etc/mosaic/session.env`` and restart the service.
+These settings select EGLFS/KMS and Qt Quick's OpenGL renderer. The installed
+``/etc/mosaic/eglfs_kms.json`` selects ``/dev/dri/card0`` and disables the hardware
+cursor. The session hides the pointer and stores shader cache files in its
+persistent cache directory. Udev rules grant the ``video`` group access to card0
+and the ``render`` group access to DRM render nodes.
+
+The QEMU distro override enables ``opengl``. The pinned Qt recipe then enables
+``gbm``, ``gles2``, and ``eglfs`` alongside ``kms``, ``libinput``, and ``udev``;
+Mesa provides EGL, GLES, GBM, and runtime drivers. The session includes Mesa's
+runtime drivers explicitly because they are loaded dynamically, along with Qt
+platform/QML plugins and DejaVu Sans. The standard virtio GPU uses Mesa's
+software rendering fallback, so host GPU acceleration is not required.
+This uses the OpenGL rendering pipeline rather than Qt Quick's software backend.
+STM32 graphics configuration is unchanged.
+
+Product graphics policy belongs in ``meta-mosaic-product``, including the service,
+environment file, KMS configuration, and udev rules under
+``recipes-shell/mosaic-session/``. To change the display setup on a running image,
+edit ``/etc/mosaic/session.env`` or ``/etc/mosaic/eglfs_kms.json`` and restart the service.
 A missing environment file or failed display/QML startup fails the service.
 
 Add another machine

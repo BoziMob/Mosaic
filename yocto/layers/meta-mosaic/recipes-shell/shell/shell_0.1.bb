@@ -15,9 +15,9 @@ S = "${UNPACKDIR}/shell"
 
 inherit qt6-cmake
 
-DEPENDS += "qtbase qtdeclarative qtdeclarative-native"
+DEPENDS += "qtbase qtdeclarative qtdeclarative-native libpam"
 
-RDEPENDS:${PN} += "qtbase-plugins qtdeclarative-qmlplugins"
+RDEPENDS:${PN} += "qtbase-plugins qtdeclarative-qmlplugins libpam-runtime"
 
 do_compile() {
     case "${MOSAIC_APP_LIFECYCLE}" in

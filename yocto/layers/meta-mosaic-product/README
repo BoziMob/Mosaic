@@ -16,8 +16,9 @@ without this graphical startup package.
 mosaic-session installs and enables mosaic-shell.service on graphical.target.
 The QEMU image boots to graphical.target in both dev and prod profiles.
 The service runs /usr/bin/mosaic-shell as the locked, non-login mosaic account,
-with video and input group membership. A udev rule grants that account exclusive
-access to tty1 and grants the video group read/write access to DRM card0.
+with video, input, and render group membership. A udev rule grants that account
+exclusive access to tty1 and grants the video group read/write access to DRM card0.
+DRM render nodes are accessible to the render group.
 Input access uses the standard udev input group permissions.
 
 The service waits for card0, tty1, and systemd-user-sessions.service. It owns VT1
@@ -27,10 +28,16 @@ systemd creates /run/mosaic with mode 0700 and sets XDG_RUNTIME_DIR to that path
 It also creates /var/lib/mosaic with mode 0750 as HOME and /var/cache/mosaic
 with mode 0700 as XDG_CACHE_HOME. Both persist across service restarts and boots.
 
-/etc/mosaic/session.env selects Qt LinuxFB with DRM dumb buffers and software
-Qt Quick rendering. The session depends on shell, Qt platform/QML plugins,
-and DejaVu Sans. The pinned qtbase recipe enables linuxfb, kms, libinput, and
-udev with the current distro configuration. No compositor is selected.
+/etc/mosaic/session.env selects Qt EGLFS with the eglfs_kms integration and
+the OpenGL Qt Quick renderer. /etc/mosaic/eglfs_kms.json selects DRM card0 and
+disables the hardware cursor; the session hides the pointer entirely. Shader
+cache files use /var/cache/mosaic.
+
+The QEMU distro override enables opengl, which selects EGL, GLES, GBM, and EGLFS
+in the pinned Qt/Mesa recipes. The session includes Mesa's runtime drivers,
+Qt platform/QML plugins, and DejaVu Sans. The standard virtio GPU uses Mesa's
+software rendering fallback; host GPU acceleration is not required. STM32
+graphics policy is unchanged. Mosaic owns the display directly through EGLFS.
 
 Output goes to journald. Failed processes restart after two seconds, with at most
 five starts in a 60-second interval. After correcting a persistent failure, use

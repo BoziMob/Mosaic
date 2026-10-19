@@ -156,12 +156,20 @@ exporting artifacts.
 QEMU startup
 ----------------------
 
-``mosaic-shell.service`` starts ``/usr/bin/mosaic-shell`` on VT1 as the locked,
+QEMU images boot to ``graphical.target``, which starts ``mosaic-shell.service``.
+The service runs ``/usr/bin/mosaic-shell`` on VT1 as the locked,
 non-login ``mosaic`` account with ``video`` and ``input`` group membership. It waits
 for DRM card0, VT1, and systemd user-session initialization, and conflicts with
-``getty@tty1.service``. Use the serial console for administration and diagnostics.
+``getty@tty1.service``. If VT1 already has a controlling process, startup fails
+instead of waiting for that process to release it. Use the serial console for
+administration and diagnostics.
 systemd creates ``/run/mosaic`` with mode ``0700`` and sets ``XDG_RUNTIME_DIR``
 to that directory.
+It also creates ``/var/lib/mosaic`` with mode ``0750`` as ``HOME`` and
+``/var/cache/mosaic`` with mode ``0700`` as ``XDG_CACHE_HOME``. These directories
+are owned by ``mosaic`` and persist across service restarts and boots.
+Output goes to journald, and failures restart after two seconds, with at most
+five starts per minute.
 
 The product layer installs ``/etc/mosaic/session.env`` with:
 

@@ -17,7 +17,7 @@ RDEPENDS:${PN} = "shell qtbase-plugins qtdeclarative-qmlplugins ttf-dejavu-sans"
 
 USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system mosaic"
-USERADD_PARAM:${PN} = "--system --gid mosaic --groups video,input --home-dir / \
+USERADD_PARAM:${PN} = "--system --gid mosaic --groups video,input --home-dir /var/lib/mosaic \
     --no-create-home --shell ${base_sbindir}/nologin --password '!' mosaic"
 
 SYSTEMD_SERVICE:${PN} = "mosaic-shell.service"

@@ -13,7 +13,8 @@ Both qemu-dev and qemu-prod use 512 MiB RAM and the upstream virtio GPU,
 USB keyboard, and USB tablet configuration. STM32 profiles include the shell
 without this graphical startup package.
 
-mosaic-session installs and enables mosaic-shell.service on multi-user.target.
+mosaic-session installs and enables mosaic-shell.service on graphical.target.
+The QEMU image boots to graphical.target in both dev and prod profiles.
 The service runs /usr/bin/mosaic-shell as the locked, non-login mosaic account,
 with video and input group membership. A udev rule grants that account exclusive
 access to tty1 and grants the video group read/write access to DRM card0.
@@ -21,7 +22,10 @@ Input access uses the standard udev input group permissions.
 
 The service waits for card0, tty1, and systemd-user-sessions.service. It owns VT1
 and conflicts with getty@tty1.service. The serial console remains available.
+If another process already controls VT1, startup fails instead of waiting for it.
 systemd creates /run/mosaic with mode 0700 and sets XDG_RUNTIME_DIR to that path.
+It also creates /var/lib/mosaic with mode 0750 as HOME and /var/cache/mosaic
+with mode 0700 as XDG_CACHE_HOME. Both persist across service restarts and boots.
 
 /etc/mosaic/session.env selects Qt LinuxFB with DRM dumb buffers and software
 Qt Quick rendering. The session depends on shell, Qt platform/QML plugins,

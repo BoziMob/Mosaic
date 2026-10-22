@@ -8,10 +8,7 @@ Window {
   title: qsTr("Mosaic")
   color: "white"
 
-  Text {
-    text: "Mosaic"
-    color: "black"
-    font.pixelSize: 48
-    anchors.centerIn: parent
+  Shell {
+    anchors.fill: parent
   }
 }

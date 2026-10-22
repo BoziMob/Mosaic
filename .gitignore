@@ -8,5 +8,8 @@
 /.pytest_cache/
 **/__pycache__/
 
+/shell/build/
+/shell/.cache/
+
 **/.DS_Store
 /.idea/

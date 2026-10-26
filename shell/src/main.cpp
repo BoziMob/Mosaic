@@ -1,15 +1,15 @@
-#include <QGuiApplication>
-#include <QQmlApplicationEngine>
+#include "PamAuthenticationBackend.h"
+#include "sessionController.h"
+#include "ShellWindow.h"
+#include <QApplication>
 
 int main(int argc, char *argv[])
 {
-        QGuiApplication app(argc, argv);
-        QQmlApplicationEngine engine;
-
-        QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
-        QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
-
-        engine.loadFromModule("Mosaic", "Main");
-
+        QApplication app(argc, argv);
+        QApplication::setStyle("Fusion");
+        PamAuthenticationBackend backend;
+        SessionController session(backend);
+        ShellWindow window(session);
+        window.show();
         return app.exec();
 }

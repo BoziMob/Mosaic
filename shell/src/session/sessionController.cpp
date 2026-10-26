@@ -1,7 +1,7 @@
 #include "sessionController.h"
 
-SessionController::SessionController(QObject *parent)
-        : QObject(parent)
+SessionController::SessionController(AuthenticationBackend &backend, QObject *parent)
+        : QObject(parent), authenticationBackend(backend)
 {
         connect(&authenticationBackend, 
                 &AuthenticationBackend::authenticationFinished, 
@@ -41,6 +41,7 @@ bool SessionController::isLocked() const
 void SessionController::lock()
 {
         ++m_requestId;
+        setErrorMsg("");
         setState(State::LOCKED);
 }
 

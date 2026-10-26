@@ -1,15 +1,14 @@
 Mosaic structure
 ================
 
-Mosaic is a lightweight Linux system shell built with Qt 6 and Qt Quick for
+Mosaic is a lightweight Linux system shell built with Qt 6 Widgets for
 industrial embedded devices.
 
 Project layout
 --------------
 
 ``shell/``
-    The system shell, including the lock screen, home screen, application
-    launcher, and notification interface.
+    The Widgets system shell and its authentication/session logic.
 
 ``apps/``
     User applications, each in its own folder. Applications must use Qt and
@@ -24,6 +23,6 @@ Project layout
 ``docs/``
     Project documentation.
 
-Applications appear in the launcher after unlock and start when selected.
-Systemd manages background service startup and operation independently of the
-active application.
+Application packaging supports Widgets and Quick. The direct display session
+owns the screen, while independent application surfaces require compositor and
+launcher integration. Systemd manages background services independently.

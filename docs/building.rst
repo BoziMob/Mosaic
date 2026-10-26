@@ -158,7 +158,7 @@ QEMU startup
 
 QEMU images boot to ``graphical.target``, which starts ``mosaic-shell.service``.
 The service runs ``/usr/bin/mosaic-shell`` on VT1 as the locked,
-non-login ``mosaic`` account with ``video``, ``input``, and ``render`` group membership. It waits
+non-login ``mosaic`` account with ``video`` and ``input`` group membership. It waits
 for DRM card0, VT1, and systemd user-session initialization, and conflicts with
 ``getty@tty1.service``. If VT1 already has a controlling process, startup fails
 instead of waiting for that process to release it. Use the serial console for
@@ -175,33 +175,67 @@ The product layer installs ``/etc/mosaic/session.env`` with:
 
 .. code-block:: text
 
-   QT_QPA_PLATFORM=eglfs
-   QT_QPA_EGLFS_INTEGRATION=eglfs_kms
-   QT_QPA_EGLFS_KMS_CONFIG=/etc/mosaic/eglfs_kms.json
-   QT_QPA_EGLFS_HIDECURSOR=1
-   QSG_RHI_BACKEND=opengl
-   QT_SHADER_CACHE_PATH=/var/cache/mosaic
+   QT_QPA_PLATFORM=linuxfb
+   QT_QPA_FB_DRM=1
+   QT_QUICK_BACKEND=software
 
-These settings select EGLFS/KMS and Qt Quick's OpenGL renderer. The installed
-``/etc/mosaic/eglfs_kms.json`` selects ``/dev/dri/card0`` and disables the hardware
-cursor. The session hides the pointer and stores shader cache files in its
-persistent cache directory. Udev rules grant the ``video`` group access to card0
-and the ``render`` group access to DRM render nodes.
+The shell uses Qt Widgets raster painting. LinuxFB uses DRM dumb buffers and
+page flipping instead of EGL/OpenGL. This requires DRM dumb-buffer support from
+the display driver. Qt Quick applications use their dedicated software renderer.
+The session owns the display directly and is not a multi-process compositor.
 
-The QEMU distro override enables ``opengl``. The pinned Qt recipe then enables
-``gbm``, ``gles2``, and ``eglfs`` alongside ``kms``, ``libinput``, and ``udev``;
-Mesa provides EGL, GLES, GBM, and runtime drivers. The session includes Mesa's
-runtime drivers explicitly because they are loaded dynamically, along with Qt
-platform/QML plugins and DejaVu Sans. The standard virtio GPU uses Mesa's
-software rendering fallback, so host GPU acceleration is not required.
-This uses the OpenGL rendering pipeline rather than Qt Quick's software backend.
-STM32 graphics configuration is unchanged.
+The QEMU distro no longer enables OpenGL. The pinned Qt recipe supplies
+``no-opengl``, ``linuxfb``, ``kms``, ``libinput`` and ``udev`` support. The session
+selects Qt platform plugins and DejaVu Sans, without explicitly selecting Mesa
+drivers or QML packages. Upstream Qt plugin packages remain aggregates with
+their normal dependencies and recommendations. STM32 startup configuration is
+unchanged.
 
 Product graphics policy belongs in ``meta-mosaic-product``, including the service,
-environment file, KMS configuration, and udev rules under
-``recipes-shell/mosaic-session/``. To change the display setup on a running image,
-edit ``/etc/mosaic/session.env`` or ``/etc/mosaic/eglfs_kms.json`` and restart the service.
-A missing environment file or failed display/QML startup fails the service.
+environment file and udev rules under ``recipes-shell/mosaic-session/``. To change
+the display setup, edit ``/etc/mosaic/session.env`` and restart the service.
+A missing environment file or failed display startup fails the service.
+
+Native shell development
+------------------------
+
+With Qt 6.5 or newer, CMake, a C++17 compiler and PAM development files installed,
+build the shell independently of Yocto from the repository root:
+
+.. code-block:: bash
+
+   qt-cmake -S shell -B shell/build -DBUILD_TESTING=ON
+   cmake --build shell/build
+   ctest --test-dir shell/build --output-on-failure
+   ./shell/build/app
+
+Use the native desktop platform on macOS, without the Linux session environment.
+The tests use a fake authentication backend. The application uses the real PAM
+backend and does not provide a development password or bypass. Native UI checks
+do not require changing the host's PAM configuration and do not establish target
+authentication or graphics behavior.
+
+Target resource verification
+----------------------------
+
+On a Linux builder, inspect the production image package manifest with all
+application bundles disabled. Confirm the shell-only dependency path does not
+install Qt Quick/QML or Mesa. Repeat with a Widgets application and a Quick
+application selected, checking that each includes its required services and
+runtime. Investigate transitive dependencies and recommendations rather than
+assuming that removing an explicit package removes it from the image.
+
+On the reference device, verify boot, display, keyboard/touch input and PAM.
+Measure platform memory against the below-100 MiB normal-use and below-150 MiB
+scenario limits. Include the kernel, required platform services, Qt and any
+compositor, excluding product-specific applications and services. Report total
+device memory separately, with consistent shared-memory and cache accounting.
+Record image revision, resolution, workload, startup time and idle CPU usage.
+When compositor and notification integration is available, verify critical-event
+receipt-to-visible latency below one second while an application is active.
+
+Native builds cannot verify the final package closure, Linux display startup,
+embedded memory savings or notification latency.
 
 Lock-screen authentication
 --------------------------
@@ -236,8 +270,7 @@ Distribution policy
 dev and prod policy. Mosaic uses Poky with glibc, systemd for init and device
 management, and journald for logging.
 
-``MOSAIC_APP_LIFECYCLE`` selects the application lifecycle policy:
-``terminate`` (default) for running only one application at a time, or
-``background`` for keeping applications running in the background after closing
-or switching away from them. Override it in ``build/conf/local.conf``. This changes
-reponsiveness and resource use of the system based on needs.
+``MOSAIC_APP_LIFECYCLE`` reserves the lifecycle policy values ``terminate``
+(default) and ``background``. The shell recipe validates this setting, but it
+does not implement launching, switching or retaining applications. The intended
+normal policy is to terminate the active application before starting another.

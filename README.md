@@ -1,6 +1,6 @@
 # Mosaic
 
-A lightweight Linux system shell built with Qt 6 and Qt Quick for industrial
+A lightweight Linux system shell built with Qt 6 Widgets for industrial
 embedded devices.
 
 ## Documentation

@@ -28,7 +28,7 @@ def bundle(tmp_path: Path) -> Path:
     (bundle / "mosaic-app.json").write_text(json.dumps({
         "schema_version": 1, "id": "example", "name": "Example", "version": "1.2.3",
         "enabled": True, "include_in_prod": False, "license": "MIT", "license_file": "LICENSE",
-        "app": {"source_dir": "app", "executable": "example"},
+        "app": {"ui_toolkit": "widgets", "source_dir": "app", "executable": "example"},
         "services": [{"id": "worker", "source_dir": "service", "unit": "worker.service", "start": "boot"}],
     }))
     return bundle

@@ -44,12 +44,15 @@ def render_application_files(manifest: Manifest) -> list[tuple[Path, str]]:
 
     package = f"mosaic-app-{manifest.id}"
     unpacked = "${UNPACKDIR}/" + bundle.name
+    quick = manifest.app.ui_toolkit == "quick"
     build_dependencies = sorted({
-        "qtbase", "qtdeclarative", "qtdeclarative-native",
+        "qtbase",
+        *(["qtdeclarative", "qtdeclarative-native"] if quick else []),
         *manifest.app.build_dependencies,
     })
     runtime_dependencies = sorted({
-        "qtbase-plugins", "qtdeclarative-qmlplugins", "qtwayland-plugins",
+        "qtbase-plugins",
+        *(["qtdeclarative-qmlplugins"] if quick else []),
         *manifest.app.runtime_dependencies,
         *(f"mosaic-service-{manifest.id}-{service.id}" for service in manifest.services),
     })

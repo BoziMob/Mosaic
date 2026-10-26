@@ -84,6 +84,7 @@ class Component(ManifestModel):
 
 
 class Application(Component):
+    ui_toolkit: Literal["widgets", "quick"]
     source_dir: Annotated[SourceDirectory, AfterValidator(_cmake_directory)]
     executable: Annotated[Text, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")]
     arguments: list[Argument] = Field(default_factory=list)

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools.app_layer import render_application_files
+from tools.app_layer import render_application_files, render_service_files
 from tools.app_manifest import Manifest, load_manifest
 
 
@@ -38,7 +38,7 @@ def manifest(tmp_path: Path) -> Manifest:
         "schema_version": 1, "id": "example", "name": "Example æøå",
         "version": "1.2.3", "enabled": True, "include_in_prod": False,
         "license": "MIT", "license_file": "LICENSE",
-        "app": {"source_dir": "src/gui", "executable": "visible-app"},
+        "app": {"ui_toolkit": "quick", "source_dir": "src/gui", "executable": "visible-app"},
     }), encoding="utf-8")
     return load_manifest(path)
 
@@ -69,7 +69,9 @@ def read_metadata(path: Path) -> dict:
     return json.loads(content.removeprefix(header))
 
 
-def test_recipe_and_no_writes(manifest: Manifest) -> None:
+@pytest.mark.parametrize("toolkit", ["widgets", "quick"])
+def test_recipe_and_no_writes(manifest: Manifest, toolkit: str) -> None:
+    manifest.app.ui_toolkit = toolkit
     bundle = manifest.manifest_path.parent
     before = {path: path.read_bytes() for path in bundle.rglob("*") if path.is_file()}
     files = render_application_files(manifest)
@@ -84,8 +86,11 @@ def test_recipe_and_no_writes(manifest: Manifest) -> None:
     assert 'SRC_URI = "file://bundle;unpack=0"' in recipe
     assert 'S = "${UNPACKDIR}/bundle/src/gui"' in recipe
     assert 'inherit qt6-cmake' in recipe
-    assert 'DEPENDS += "qtbase qtdeclarative qtdeclarative-native"' in recipe
-    assert 'RDEPENDS:${PN} += "qtbase-plugins qtdeclarative-qmlplugins qtwayland-plugins"' in recipe
+    build = "qtbase qtdeclarative qtdeclarative-native" if toolkit == "quick" else "qtbase"
+    runtime = "qtbase-plugins qtdeclarative-qmlplugins" if toolkit == "quick" else "qtbase-plugins"
+    assert f'DEPENDS += "{build}"' in recipe
+    assert f'RDEPENDS:${{PN}} += "{runtime}"' in recipe
+    assert "qtwayland-plugins" not in recipe
     assert 'EXTRA_OECMAKE += "-DMOSAIC_APP_EXECUTABLE=visible-app"' in recipe
     assert 'do_install[postfuncs] += "mosaic_install_app_metadata"' in recipe
     assert 'FILES:${PN} += "${datadir}/mosaic/apps/example"' in recipe
@@ -94,11 +99,13 @@ def test_recipe_and_no_writes(manifest: Manifest) -> None:
     assert list(bundle.parent.iterdir()) == [bundle]
 
 
-def test_dependencies_and_selection_boundary(manifest: Manifest) -> None:
+@pytest.mark.parametrize("toolkit", ["widgets", "quick"])
+def test_dependencies_and_selection_boundary(manifest: Manifest, toolkit: str) -> None:
     path = manifest.manifest_path
     data = json.loads(path.read_text())
-    data["app"]["build_dependencies"] = ["zlib", "qtbase", "zlib"]
-    data["app"]["runtime_dependencies"] = ["zlib", "qtwayland-plugins", "zlib"]
+    data["app"]["ui_toolkit"] = toolkit
+    data["app"]["build_dependencies"] = ["zlib", "qtbase", "qtdeclarative", "qtdeclarative-native", "zlib"]
+    data["app"]["runtime_dependencies"] = ["zlib", "qtbase-plugins", "qtdeclarative-qmlplugins", "qtwayland-plugins", "zlib"]
     data["services"] = []
     for service_id in ("telemetry", "alarm"):
         unit = path.parent / f"{service_id}.service"
@@ -110,7 +117,15 @@ def test_dependencies_and_selection_boundary(manifest: Manifest) -> None:
         })
     data["app"]["runtime_dependencies"].append("mosaic-service-example-alarm")
     path.write_text(json.dumps(data), encoding="utf-8")
-    files = render_application_files(load_manifest(path))
+    validated = load_manifest(path)
+    for service in validated.services:
+        service_recipe = render_service_files(validated, service)[0][1]
+        assert 'DEPENDS += "service-build-only"' in service_recipe
+        assert 'RDEPENDS:${PN} += "service-runtime-only"' in service_recipe
+        assert "qtbase" not in service_recipe
+        assert "qtdeclarative" not in service_recipe
+        assert "qtwayland" not in service_recipe
+    files = render_application_files(validated)
     recipe = files[0][1]
     assert 'DEPENDS += "qtbase qtdeclarative qtdeclarative-native zlib"' in recipe
     assert 'RDEPENDS:${PN} += "mosaic-service-example-alarm mosaic-service-example-telemetry qtbase-plugins qtdeclarative-qmlplugins qtwayland-plugins zlib"' in recipe

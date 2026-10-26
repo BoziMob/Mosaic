@@ -8,6 +8,7 @@
   "license": "GPL-3.0-only",
   "license_file": "LICENSE",
   "app": {
+    "ui_toolkit": "quick",
     "source_dir": "app",
     "executable": "dummy-application",
     "arguments": []

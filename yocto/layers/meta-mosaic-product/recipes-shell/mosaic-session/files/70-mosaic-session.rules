@@ -1,3 +1,2 @@
 SUBSYSTEM=="tty", KERNEL=="tty1", OWNER="mosaic", GROUP="mosaic", MODE="0600", TAG+="systemd"
 SUBSYSTEM=="drm", KERNEL=="card0", GROUP="video", MODE="0660", TAG+="systemd"
-SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660"

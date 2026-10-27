@@ -1,15 +1,27 @@
-#include <QGuiApplication>
-#include <QQmlApplicationEngine>
+#include "PamAuthenticationBackend.h"
+#include "ShellWindow.h"
+#include "sessionController.h"
+#include <QApplication>
 
 int main(int argc, char *argv[])
 {
-        QGuiApplication app(argc, argv);
-        QQmlApplicationEngine engine;
-
-        QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
-        QObject::connect(&engine, &QQmlApplicationEngine::quit, &app, &QGuiApplication::quit);
-
-        engine.loadFromModule("Mosaic", "Main");
-
+        QApplication app(argc, argv);
+        QApplication::setStyle("Fusion");
+        PamAuthenticationBackend backend;
+        SessionController session(backend);
+        ShellWindow window;
+        QObject::connect(
+                &window, &ShellWindow::unlockRequested, &session, &SessionController::requestUnlock);
+        const auto refreshSession = [&] {
+                window.setLocked(session.isLocked());
+                window.setUnlockEnabled(session.state() == SessionController::State::LOCKED);
+        };
+        QObject::connect(&session, &SessionController::stateChanged, &window, refreshSession);
+        QObject::connect(&session, &SessionController::errorMsgChanged, &window, [&] {
+                window.setErrorMessage(session.getErrorMsg());
+        });
+        refreshSession();
+        window.setErrorMessage(session.getErrorMsg());
+        window.show();
         return app.exec();
 }

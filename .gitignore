@@ -10,6 +10,7 @@
 
 /shell/build/
 /shell/.cache/
+/shell/compile_commands.json
 
 **/.DS_Store
 /.idea/

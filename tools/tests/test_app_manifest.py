@@ -53,6 +53,7 @@ def test_load_example(manifest_path: Path, data: dict[str, object]) -> None:
     assert manifest.id == "dummy-application"
     assert manifest.app.source_dir == manifest_path.parent / "app"
     assert manifest.services[0].unit[0].is_absolute()
+    assert manifest.app.ui_toolkit == "quick"
     assert manifest.app.build_dependencies == []
     assert manifest.manifest_path == manifest_path
     assert {name: {"settings": profile.settings} for name, profile in manifest.profiles.items()} == data["profiles"]
@@ -92,6 +93,10 @@ def test_dependencies_arguments_and_units(manifest_path: Path, data: dict[str, o
     (("app",), [], "app"),
     (("app", "source_dir"), "missing", "app.source_dir"),
     (("app", "source_dir"), "tests", "app.source_dir"),
+    (("app", "ui_toolkit"), "qml", "app.ui_toolkit"),
+    (("app", "ui_toolkit"), "", "app.ui_toolkit"),
+    (("app", "ui_toolkit"), None, "app.ui_toolkit"),
+    (("app", "ui_toolkit"), True, "app.ui_toolkit"),
     (("app", "executable"), "app --flag", "app.executable"),
     (("app", "arguments"), "--flag", "app.arguments"),
     (("app", "arguments"), [False], "app.arguments[0]"),
@@ -224,3 +229,17 @@ def test_empty_apps_directory(tmp_path: Path) -> None:
 def test_missing_apps_directory(tmp_path: Path) -> None:
     with pytest.raises(ManifestError, match="apps_dir"):
         _ = load_manifests(tmp_path / "missing")
+
+
+@pytest.mark.parametrize("toolkit", ["widgets", "quick"])
+def test_ui_toolkit(manifest_path: Path, data: dict[str, object], toolkit: str) -> None:
+    set_value(data, ("app", "ui_toolkit"), toolkit)
+    write_manifest(manifest_path, data)
+    assert load_manifest(manifest_path).app.ui_toolkit == toolkit
+
+
+def test_missing_ui_toolkit(manifest_path: Path, data: dict[str, object]) -> None:
+    del cast(dict[str, object], data["app"])["ui_toolkit"]
+    write_manifest(manifest_path, data)
+    with pytest.raises(ManifestError, match=r"manifest\.app\.ui_toolkit.*required"):
+        _ = load_manifest(manifest_path)

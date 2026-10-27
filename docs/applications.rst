@@ -6,8 +6,8 @@ To add an application:
 1. Create ``apps/<your-app>/`` with a ``mosaic-app.json`` manifest, Qt/CMake
    application code, and a license file. Use ``apps/dummy-application/`` as an
    example.
-2. Set the manifest's application ID, display name, source directory, and
-   executable name. Add any dependencies and optional services.
+2. Set the manifest's application ID, display name, source directory, executable
+   name and UI toolkit. Add any dependencies and optional services.
 3. Add the CMake installation rules shown below, then build your chosen image
    using the commands in :doc:`building`.
 
@@ -16,8 +16,27 @@ Build selection uses the manifest:
 - ``enabled``: enable or exclude the bundle in both profiles.
 - ``include_in_prod``: also include the enabled bundle in PROD.
 
-Selection includes the bundle's required services. Applications start when
-selected from the launcher after unlock. Services run independently.
+Selection includes the bundle's required services. Services run independently.
+
+UI toolkit and display compatibility
+------------------------------------
+
+Mosaic's shell uses Qt Widgets. Application bundles may use Qt Widgets or
+Qt Quick, selected by the required ``app.ui_toolkit`` field. This controls build
+and runtime dependencies, not application launch or display ownership.
+
+The QEMU session uses a direct CPU-rendered display owned by the shell. Running
+independent graphical applications alongside it requires a compositor and
+launcher integration. The current session does not provide application
+composition or guaranteed notification stacking. A future Wayland session must
+supply its platform plugins and define the application window protocol.
+
+Applications must work without a GPU. For Qt Quick, use
+``QT_QUICK_BACKEND=software`` and avoid shader and particle effects. Widgets
+applications must also avoid GPU-dependent components such as ``QOpenGLWidget``.
+Test scrolling, animation, scaling and responsiveness on the intended device.
+See `Qt's software renderer limitations
+<https://doc.qt.io/qt-6.11/qtquick-visualcanvas-adaptations-software.html>`_.
 
 Manifest fields
 ---------------
@@ -40,9 +59,11 @@ The following top-level fields are required:
 - ``license_file`` points to the bundle's license file.
 - ``app`` describes the application build and executable.
 
-``app`` requires ``source_dir`` and ``executable``. The source directory contains
-``CMakeLists.txt``. The executable is an installed program name, starting with
-a letter or digit and containing only letters, digits, dots, underscores,
+``app`` requires ``source_dir``, ``executable``, and ``ui_toolkit``.
+``ui_toolkit`` accepts exactly ``"widgets"`` or ``"quick"``, with no default.
+Missing or invalid values are errors, including in disabled bundles. The source
+directory contains ``CMakeLists.txt``. The executable is an installed program
+name, starting with a letter or digit and containing only letters, digits, dots, underscores,
 hyphens, or ``+``. Arguments are supplied separately in the optional
 ``arguments`` string list, which defaults to ``[]``. Empty argument strings are
 allowed, while NUL characters are rejected.
@@ -52,9 +73,27 @@ Both ``app`` and each service accept optional ``build_dependencies`` and
 names and runtime package names respectively. Names start with a lowercase letter
 or digit and contain lowercase letters, digits, dots, hyphens, or ``+``. Entries
 are plain names without version constraints or BitBake expressions and must be
-available in your configured Yocto layers. The application's standard Qt Quick
-dependencies are already included. Declare any additional libraries, and declare
-service dependencies separately.
+available in your configured Yocto layers. The toolkit's standard dependencies
+are included:
+
+.. list-table:: Automatic application dependencies
+   :header-rows: 1
+
+   * - ``ui_toolkit``
+     - Build recipes
+     - Explicit runtime packages
+   * - ``widgets``
+     - ``qtbase``
+     - ``qtbase-plugins``
+   * - ``quick``
+     - ``qtbase``, ``qtdeclarative``, ``qtdeclarative-native``
+     - ``qtbase-plugins``, ``qtdeclarative-qmlplugins``
+
+Yocto also resolves linked-library dependencies and upstream package
+recommendations. These are aggregate Qt packages, not individual plugin
+selections. Additional dependencies extend this baseline and are deduplicated.
+Declare service dependencies separately. Display-platform dependencies belong
+to the product session.
 
 ``services`` is an optional list, defaulting to ``[]``. Each service requires:
 
@@ -90,16 +129,35 @@ sets it from ``app.executable``. Install the target into
    cmake_minimum_required(VERSION 3.16)
    project(example LANGUAGES CXX)
    include(GNUInstallDirs)
-   find_package(Qt6 REQUIRED COMPONENTS Quick)
+   find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
 
    set(MOSAIC_APP_EXECUTABLE "example" CACHE STRING "Installed application name")
    qt_add_executable(example_target main.cpp)
-   target_link_libraries(example_target PRIVATE Qt6::Quick)
+   target_link_libraries(example_target PRIVATE Qt6::Widgets)
    set_target_properties(example_target PROPERTIES
        OUTPUT_NAME "${MOSAIC_APP_EXECUTABLE}")
    install(TARGETS example_target RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
    install(DIRECTORY resources/
        DESTINATION "${CMAKE_INSTALL_DATADIR}/mosaic/apps/example")
+
+This example uses ``ui_toolkit: "widgets"``. Its ``main.cpp`` creates a
+``QApplication`` and shows a widget. For ``ui_toolkit: "quick"``, replace the Qt
+discovery and executable setup above with:
+
+.. code-block:: cmake
+
+   find_package(Qt6 6.5 REQUIRED COMPONENTS Quick)
+   qt_standard_project_setup(REQUIRES 6.5)
+   qt_add_executable(example_target main.cpp)
+   qt_add_qml_module(example_target
+       URI Example
+       QML_FILES Main.qml)
+   target_link_libraries(example_target PRIVATE Qt6::Quick)
+
+Keep the same output-name and installation rules. The Quick entry point creates
+a ``QGuiApplication`` and ``QQmlApplicationEngine``, then loads ``Example.Main``
+with ``engine.loadFromModule("Example", "Main")``. Declare additional Qt modules
+in CMake when used.
 
 The installed executable must match ``app.executable`` or the build fails.
 

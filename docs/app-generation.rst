@@ -37,10 +37,12 @@ rendering invoke neither Cargo nor the network. Yocto fetches the crates, and
 Cargo retains its standard frozen build and executable installation tasks.
 
 Manifest build and runtime dependencies extend ``DEPENDS`` and ``RDEPENDS:${PN}``,
-with duplicate names removed and lists sorted. Application build dependencies
-include ``qtbase``, ``qtdeclarative``, and ``qtdeclarative-native``. Runtime
-dependencies include ``qtbase-plugins``, ``qtdeclarative-qmlplugins``, and
-``qtwayland-plugins``. Services receive no automatic Qt dependencies.
+with duplicate names removed and lists sorted. ``app.ui_toolkit`` selects the
+automatic Qt dependencies listed in :doc:`applications`. Widgets applications
+do not automatically depend on Qt Quick. Services receive no automatic Qt
+dependencies. Display-platform packages are supplied by the product session.
+Linked libraries and upstream package recommendations also contribute to the
+final image.
 
 Each application package depends on its required service packages, named
 ``mosaic-service-<app-id>-<service-id>``. Service recipes append installation of
@@ -59,9 +61,9 @@ Each application recipe generates Qt Application Manager (QAM) metadata during
 installation at ``${datadir}/mosaic/apps/<id>/info.yaml`` (normally
 ``/usr/share/mosaic/apps/<id>/info.yaml``). The application package includes this
 directory. See :doc:`applications` for the application authoring contract.
-Shell integration must configure QAM discovery of this directory and display
-installed application names. Native QAM applications require Wayland support
-in the distro and compositor integration in the shell.
+Generating this metadata does not install or start QAM. Multi-process display
+integration requires a compositor, its client platform plugins, and a launcher
+that discovers the installed application metadata.
 
 Tool files
 ----------

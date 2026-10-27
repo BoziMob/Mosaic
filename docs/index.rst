@@ -1,10 +1,11 @@
 Mosaic documentation
 ====================
 
-Mosaic is a lightweight Linux system shell built with Yocto Project, Qt 6 and 
-Qt Quick for industrial embedded devices. It provides a lock screen, application 
-launcher, status bar and shared notifications. Developers add their own Qt 
-applications and background services without changing the shell.
+Mosaic is a lightweight Linux system shell built with Yocto Project and Qt 6
+Widgets for industrial embedded devices. Its architecture separates the shell,
+user applications and background services. Developers package Qt Widgets or
+software-rendered Qt Quick applications without changing shared shell source.
+See :doc:`applications` for the toolkit and display integration contract.
 
 .. toctree::
    :maxdepth: 2

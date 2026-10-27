@@ -40,7 +40,7 @@ Layer contents
   shell: Builds the local shell/ sources with Qt 6 and installs the
          executable as /usr/bin/mosaic-shell. The recipe depends on libpam
          for the lock screen's authentication backend. Runtime dependencies
-         include Qt platform plugins, Qt Quick QML imports, and libpam-runtime
+         include Qt platform plugins and libpam-runtime
          for PAM's common configuration, authentication modules, and helper.
          It installs /etc/pam.d/mosaic-shell and marks it as package configuration.
          The backend uses this policy's common-auth and common-account stacks

@@ -19,7 +19,9 @@ def manifest() -> Manifest:
     return manifest.model_copy(update={"enabled": True})
 
 
-def test_layer_profile_selection(manifest: Manifest) -> None:
+@pytest.mark.parametrize("toolkit", ["widgets", "quick"])
+def test_layer_profile_selection(manifest: Manifest, toolkit: str) -> None:
+    manifest.app.ui_toolkit = toolkit
     manifests = [
         manifest.model_copy(update={"id": name, "enabled": enabled, "include_in_prod": prod})
         for name, enabled, prod in [

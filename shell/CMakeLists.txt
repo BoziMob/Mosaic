@@ -1,43 +1,45 @@
 cmake_minimum_required(VERSION 3.16)
-
 project(Mosaic LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_path(PAM_INCLUDE_DIR NAMES security/pam_appl.h)
+find_path(PAM_INCLUDE_DIR NAMES security/pam_appl.h pam/pam_appl.h)
 find_library(PAM_LIBRARY NAMES pam)
 if(NOT PAM_INCLUDE_DIR OR NOT PAM_LIBRARY)
-    message(FATAL_ERROR "PAM development files not found. Install libpam0g-dev on Ubuntu, or provide PAM in the target sysroot.")
+    message(FATAL_ERROR "PAM development files not found")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2 Concurrent)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
 qt_standard_project_setup(REQUIRES 6.5)
 
-qt_add_executable(app src/main.cpp)
+qt_add_library(shell-core STATIC
+    src/session/sessionController.cpp src/session/sessionController.h
+    src/auth/AuthenticationBackend.h)
+target_include_directories(shell-core PUBLIC src/session src/auth)
+target_link_libraries(shell-core PUBLIC Qt6::Core)
+target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
-set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+qt_add_library(shell-ui STATIC src/ui/ShellWindow.cpp src/ui/ShellWindow.h)
+target_include_directories(shell-ui PUBLIC src/ui)
+target_link_libraries(shell-ui PUBLIC Qt6::Widgets)
+target_compile_options(shell-ui PRIVATE -Wall -Wextra)
 
-qt_add_qml_module(app
-    URI Mosaic
-    QML_FILES 
-      qml/Main.qml
-      qml/Shell.qml
-      qml/LockScreen.qml
-      qml/HomeScreen.qml
-    SOURCES
-      src/session/sessionController.h
-      src/session/sessionController.cpp
-
-      src/auth/AuthenticationBackend.h
-      src/auth/PamAuthenticationBackend.h
-      src/auth/PamAuthenticationBackend.cpp
-)
-
-target_include_directories(app PRIVATE src/session src/auth ${PAM_INCLUDE_DIR})
-
-target_link_libraries(app PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent ${PAM_LIBRARY})
+qt_add_executable(app src/main.cpp src/auth/PamAuthenticationBackend.cpp src/auth/PamAuthenticationBackend.h)
+target_include_directories(app PRIVATE ${PAM_INCLUDE_DIR})
+target_link_libraries(app PRIVATE shell-ui shell-core Qt6::Concurrent ${PAM_LIBRARY})
 target_compile_options(app PRIVATE -Wall -Wextra)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    qt_add_executable(session-test tests/sessionTest.cpp)
+    target_link_libraries(session-test PRIVATE shell-core Qt6::Test)
+    add_test(NAME session COMMAND session-test)
+
+    qt_add_executable(shell-window-test tests/shellWindowTest.cpp)
+    target_link_libraries(shell-window-test PRIVATE shell-ui Qt6::Test)
+    add_test(NAME shell-window COMMAND shell-window-test -platform offscreen)
+endif()

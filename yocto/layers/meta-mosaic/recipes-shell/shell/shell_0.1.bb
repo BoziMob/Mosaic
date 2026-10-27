@@ -1,5 +1,5 @@
 SUMMARY = "Mosaic embedded system shell"
-DESCRIPTION = "Qt Quick system shell for embedded Linux devices."
+DESCRIPTION = "Qt Widgets system shell for embedded Linux devices."
 HOMEPAGE = "https://git.ntnu.no/sindrelm/Mosaic"
 LICENSE = "GPL-3.0-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec6d293b95dea7b07891"
@@ -8,7 +8,6 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../../:"
 SRC_URI = " \
     file://shell/CMakeLists.txt \
     file://shell/src \
-    file://shell/qml \
     file://LICENSE \
     file://mosaic-shell.pam \
 "
@@ -16,9 +15,11 @@ S = "${UNPACKDIR}/shell"
 
 inherit qt6-cmake
 
-DEPENDS += "qtbase qtdeclarative qtdeclarative-native libpam"
+EXTRA_OECMAKE += "-DBUILD_TESTING=OFF"
 
-RDEPENDS:${PN} += "qtbase-plugins qtdeclarative-qmlplugins libpam-runtime"
+DEPENDS += "qtbase libpam"
+
+RDEPENDS:${PN} += "qtbase-plugins libpam-runtime"
 
 CONFFILES:${PN} += "${sysconfdir}/pam.d/mosaic-shell"
 

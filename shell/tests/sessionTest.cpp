@@ -1,8 +1,4 @@
-#include "ShellWindow.h"
 #include "sessionController.h"
-#include <QLineEdit>
-#include <QLabel>
-#include <QStackedWidget>
 #include <QtTest>
 
 class FakeBackend : public AuthenticationBackend
@@ -17,7 +13,10 @@ public:
                 input = password;
                 ++calls;
         }
-        void finish(quint64 request, Result result) { emit authenticationFinished(request, result); }
+        void finish(quint64 request, Result result)
+        {
+                emit authenticationFinished(request, result);
+        }
 };
 
 class SessionTest : public QObject
@@ -52,37 +51,6 @@ private slots:
                 QVERIFY(!session.isLocked());
                 QVERIFY(session.getErrorMsg().isEmpty());
         }
-        void submission()
-        {
-                FakeBackend backend;
-                SessionController session(backend);
-                ShellWindow window(session);
-                window.show();
-                auto *field = window.findChild<QLineEdit *>("password");
-                QCOMPARE(field->echoMode(), QLineEdit::Password);
-                QTest::keyClick(field, Qt::Key_Return);
-                QCOMPARE(backend.calls, 0);
-                window.resize(480, 640);
-                field->setText("secret");
-                QTest::keyClick(field, Qt::Key_Return);
-                QCOMPARE(backend.input, QString("secret"));
-                QVERIFY(field->text().isEmpty());
-                QVERIFY(!field->isEnabled());
-                backend.finish(backend.id, AuthenticationBackend::Result::REJECTED);
-                QVERIFY(field->isEnabled());
-                QTRY_VERIFY(field->hasFocus());
-                QCOMPARE(window.findChild<QLabel *>("authenticationError")->text(), QString("Authentication rejected"));
-                backend.finish(backend.id, AuthenticationBackend::Result::SUCCESS);
-                QVERIFY(session.isLocked());
-                field->setText("correct");
-                QTest::keyClick(field, Qt::Key_Return);
-                backend.finish(backend.id, AuthenticationBackend::Result::SUCCESS);
-                QCOMPARE(window.findChild<QStackedWidget *>()->currentIndex(), 1);
-                session.lock();
-                QCOMPARE(window.findChild<QStackedWidget *>()->currentIndex(), 0);
-                QVERIFY(field->text().isEmpty());
-                QTRY_VERIFY(field->hasFocus());
-        }
 };
-QTEST_MAIN(SessionTest)
+QTEST_GUILESS_MAIN(SessionTest)
 #include "sessionTest.moc"

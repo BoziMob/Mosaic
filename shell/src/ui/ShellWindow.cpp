@@ -1,19 +1,22 @@
 #include "ShellWindow.h"
-#include "sessionController.h"
 #include <QDateTime>
 #include <QLabel>
 #include <QLineEdit>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
-ShellWindow::ShellWindow(SessionController &session, QWidget *parent)
-        : QWidget(parent), session(session), pages(new QStackedWidget(this)),
-          password(new QLineEdit), clock(new QLabel), error(new QLabel)
+ShellWindow::ShellWindow(QWidget *parent)
+        : QWidget(parent)
+        , pages(new QStackedWidget(this))
+        , password(new QLineEdit)
+        , clock(new QLabel)
+        , error(new QLabel)
 {
         setWindowTitle(tr("Mosaic"));
         resize(640, 480);
-        setStyleSheet("QWidget { background: white; color: black; }"
-                      "QLineEdit { border: 2px solid gainsboro; padding: 12px; }");
+        setStyleSheet(
+                "QWidget { background: white; color: black; }"
+                "QLineEdit { border: 2px solid gainsboro; padding: 12px; }");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(pages);
@@ -31,7 +34,8 @@ ShellWindow::ShellWindow(SessionController &session, QWidget *parent)
         password->setPlaceholderText("****");
         password->setStyleSheet("font-size: 34px;");
         password->setEchoMode(QLineEdit::Password);
-        password->setInputMethodHints(Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+        password->setInputMethodHints(
+                Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
         lockLayout->addWidget(password, 0, Qt::AlignHCenter);
         error->setObjectName("authenticationError");
         error->setWordWrap(true);
@@ -46,27 +50,20 @@ ShellWindow::ShellWindow(SessionController &session, QWidget *parent)
         clockTimer.setSingleShot(true);
         clockTimer.setTimerType(Qt::PreciseTimer);
         connect(&clockTimer, &QTimer::timeout, this, &ShellWindow::refreshClock);
-        connect(&session, &SessionController::stateChanged, this, &ShellWindow::refreshSession);
-        connect(&session, &SessionController::errorMsgChanged, this, [this] {
-                error->setText(this->session.getErrorMsg());
-        });
         connect(password, &QLineEdit::returnPressed, this, [this] {
                 const QString input = password->text();
                 password->clear();
-                if (input.isEmpty())
-                        return;
-                this->session.requestUnlock(input);
+                emit unlockRequested(input);
                 password->setFocus();
         });
-        refreshSession();
+        setLocked(true);
 }
 
-void ShellWindow::refreshSession()
+void ShellWindow::setLocked(bool locked)
 {
-        const bool locked = session.isLocked();
+        this->locked = locked;
         pages->setCurrentIndex(locked ? 0 : 1);
         password->clear();
-        password->setEnabled(session.state() == SessionController::State::LOCKED);
         if (locked) {
                 password->setFocus();
                 refreshClock();
@@ -75,9 +72,21 @@ void ShellWindow::refreshSession()
         }
 }
 
+void ShellWindow::setUnlockEnabled(bool enabled)
+{
+        password->setEnabled(enabled);
+        if (enabled && locked)
+                password->setFocus();
+}
+
+void ShellWindow::setErrorMessage(const QString &message)
+{
+        error->setText(message);
+}
+
 void ShellWindow::refreshClock()
 {
-        if (!isVisible() || !session.isLocked())
+        if (!isVisible() || !locked)
                 return;
         const QDateTime now = QDateTime::currentDateTime();
         clock->setText(now.toString("hh:mm"));
@@ -87,7 +96,7 @@ void ShellWindow::refreshClock()
 void ShellWindow::showEvent(QShowEvent *event)
 {
         QWidget::showEvent(event);
-        refreshSession();
+        setLocked(locked);
 }
 
 void ShellWindow::hideEvent(QHideEvent *event)

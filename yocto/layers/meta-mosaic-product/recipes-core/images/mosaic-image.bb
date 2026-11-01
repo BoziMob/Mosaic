@@ -18,3 +18,13 @@ mosaic_prepare_userfs() {
 }
 
 ROOTFS_POSTPROCESS_COMMAND:append:stm32mp13-disco = " mosaic_prepare_userfs;"
+
+# WIC uses sfdisk, which requires the full GPT type GUID.
+# While the upstream bsp uses an old version of WIC, where the full GUID wasn't necessary.
+python do_write_wks_template:prepend:stm32mp13-disco() {
+    template = d.getVar("_WKS_TEMPLATE")
+    d.setVar("_WKS_TEMPLATE", template.replace(
+        "--part-type 0x8301",
+        "--part-type 8DA63339-0007-60C0-C436-083AC8230908"
+    ))
+}

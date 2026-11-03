@@ -7,6 +7,27 @@ DESCRIPTION = "Machine-independent Mosaic image with development and production 
 IMAGE_BASENAME = "mosaic-image-${MOSAIC_BUILD_PROFILE}"
 
 IMAGE_INSTALL:append = " packagegroup-mosaic packagegroup-mosaic-apps"
-SYSTEMD_DEFAULT_TARGET:qemuarm64 = "graphical.target"
+SYSTEMD_DEFAULT_TARGET = "graphical.target"
 IMAGE_FEATURES:append:mosaic-dev = " tools-debug dbg-pkgs"
 IMAGE_FEATURES:remove:mosaic-prod = " tools-debug dbg-pkgs"
+
+# Allow console access for devolpment.
+IMAGE_FEATURES:append:mosaic-dev = " empty-root-password serial-autologin-root"
+
+# The STM32 BSP's WKS layout requires /usr/local as the userfs source,
+# even when the image has no files to install there.
+mosaic_prepare_userfs() {
+    install -d -m 0755 ${IMAGE_ROOTFS}/usr/local
+}
+
+ROOTFS_POSTPROCESS_COMMAND:append:stm32mp13-disco = " mosaic_prepare_userfs;"
+
+# WIC uses sfdisk, which requires the full GPT type GUID.
+# While the upstream bsp uses an old version of WIC, where the full GUID wasn't necessary.
+python do_write_wks_template:prepend:stm32mp13-disco() {
+    template = d.getVar("_WKS_TEMPLATE")
+    d.setVar("_WKS_TEMPLATE", template.replace(
+        "--part-type 0x8301",
+        "--part-type 8DA63339-0007-60C0-C436-083AC8230908"
+    ))
+}

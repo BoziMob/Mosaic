@@ -18,6 +18,13 @@ qt_add_executable(example_application
     src/frameworker.h
     src/frameview.h
     src/frameprocessor.h
+    src/telemetryreader.cpp
+    src/telemetryreader.h
+)
+qt_add_resources(example_application "example_resources"
+    PREFIX "/example"
+    BASE resources
+    FILES resources/about.txt
 )
 target_link_libraries(example_application PRIVATE Qt6::Widgets)
 set_target_properties(example_application PROPERTIES OUTPUT_NAME "${MOSAIC_APP_EXECUTABLE}")

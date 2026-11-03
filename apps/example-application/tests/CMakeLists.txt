@@ -14,6 +14,13 @@ qt_add_executable(test_example_application
     ../app/src/frameprocessor.h
     ../app/src/frameworker.cpp
     ../app/src/frameworker.h
+    ../app/src/telemetryreader.cpp
+    ../app/src/telemetryreader.h
+)
+qt_add_resources(test_example_application "example_resources"
+    PREFIX "/example"
+    BASE ../app/resources
+    FILES ../app/resources/about.txt
 )
 target_include_directories(test_example_application PRIVATE ../app/src)
 target_link_libraries(test_example_application PRIVATE Qt6::Core Qt6::Gui Qt6::Test)

@@ -8,38 +8,38 @@
 
 struct PreviewSnapshot
 {
-    ProcessedFrame frame;
-    qint64 processingMicroseconds = 0;
-    bool available = false;
+        ProcessedFrame frame;
+        qint64 processingMicroseconds = 0;
+        bool available = false;
 };
 
 class PreviewMailbox
 {
 public:
-    void replace(PreviewSnapshot snapshot);
-    bool take(PreviewSnapshot *snapshot);
+        void replace(PreviewSnapshot snapshot);
+        bool take(PreviewSnapshot *snapshot);
 
 private:
-    QMutex m_mutex;
-    PreviewSnapshot m_latest;
+        QMutex m_mutex;
+        PreviewSnapshot m_latest;
 };
 
 class FrameWorker final : public QObject
 {
-    Q_OBJECT
+        Q_OBJECT
 
 public:
-    explicit FrameWorker(PreviewMailbox *mailbox);
+        explicit FrameWorker(PreviewMailbox *mailbox);
 
 public slots:
-    void start();
+        void start();
 
 private slots:
-    void processNext();
+        void processNext();
 
 private:
-    PreviewMailbox *m_mailbox;
-    RawFrameHistory m_history{20};
-    QTimer *m_timer = nullptr;
-    int m_nextFrame = 0;
+        PreviewMailbox *m_mailbox;
+        RawFrameHistory m_history{20};
+        QTimer *m_timer = nullptr;
+        int m_nextFrame = 0;
 };

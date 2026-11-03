@@ -5,15 +5,15 @@
 
 class FrameView final : public QWidget
 {
-    Q_OBJECT
+        Q_OBJECT
 
 public:
-    explicit FrameView(QWidget *parent = nullptr);
-    void setImage(QImage image);
+        explicit FrameView(QWidget *parent = nullptr);
+        void setImage(QImage image);
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
+        void paintEvent(QPaintEvent *event) override;
 
 private:
-    QImage m_image;
+        QImage m_image;
 };

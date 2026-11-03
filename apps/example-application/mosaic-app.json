@@ -24,5 +24,16 @@
         "log_level": "warning"
       }
     }
-  }
+  },
+  "services": [
+    {
+      "id": "telemetry",
+      "source_dir": "services/telemetry",
+      "unit": "services/telemetry/systemd/example-application-telemetry.service",
+      "start": "boot",
+      "build_dependencies": [
+        "qtbase"
+      ]
+    }
+  ]
 }

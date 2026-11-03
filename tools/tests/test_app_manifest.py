@@ -23,12 +23,6 @@ def manifest_path(tmp_path: Path) -> Path:
 @pytest.fixture
 def data(manifest_path: Path) -> dict[str, object]:
     data = cast(dict[str, object], json.loads(manifest_path.read_text(encoding="utf-8")))
-    data["services"] = [{
-        "id": "telemetry",
-        "source_dir": "services/telemetry",
-        "unit": "services/telemetry/systemd/example-application-telemetry.service",
-        "start": "boot",
-    }]
     return data
 
 
@@ -59,7 +53,15 @@ def test_load_example(manifest_path: Path, data: dict[str, object]) -> None:
     manifest = load_manifest(manifest_path)
     assert manifest.id == "example-application"
     assert manifest.app.source_dir == manifest_path.parent / "app"
-    assert manifest.services == []
+    assert len(manifest.services) == 1
+    service = manifest.services[0]
+    assert service.id == "telemetry"
+    assert service.build_system == "cmake"
+    assert service.build_dependencies == ["qtbase"]
+    expected_unit = manifest_path.parent / (
+        "services/telemetry/systemd/example-application-telemetry.service"
+    )
+    assert service.unit == [expected_unit]
     assert manifest.app.ui_toolkit == "widgets"
     assert manifest.app.build_dependencies == []
     assert manifest.manifest_path == manifest_path

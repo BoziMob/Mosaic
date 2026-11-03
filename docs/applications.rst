@@ -167,6 +167,11 @@ Example manifest
 .. literalinclude:: ../apps/example-application/mosaic-app.json
    :language: json
 
+The bundled Example Application demonstrates an independent telemetry service.
+See ``apps/example-application/README.md`` for paired-process launch instructions
+and a stop, stale, restart, and app-exit smoke check. The JSON fields and local
+service test are documented in ``apps/example-application/services/telemetry/README.md``.
+
 Adding services
 ---------------
 

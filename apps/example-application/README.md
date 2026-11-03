@@ -1,6 +1,6 @@
 # Example Application
 
-Example Application is a standalone Qt Widgets workload for comparing application startup and memory use. It generates deterministic 640×480 grayscale frames at 5 frames per second. Each frame contains textured content and moving bright defects. A worker applies a 3×3 filter and threshold, then publishes a preview with detected defects highlighted. Processing continues while the preview is hidden; only the latest preview is retained.
+Example Application combines a synthetic image inspection workload with a separate telemetry display. The app generates deterministic 640×480 grayscale frames at 5 frames per second. Each frame contains textured content and moving bright defects. A worker applies a 3×3 filter and threshold, then publishes a preview with detected defects highlighted. Processing continues while the preview is hidden; only the latest preview is retained.
 
 At startup, the worker prefills 20 raw frames (about 5.9 MiB) before processing. This makes worker startup and initial buffering part of the measured workload.
 
@@ -16,22 +16,50 @@ cmake -S apps/example-application/app -B /tmp/mosaic-example-app-build \
   -DMOSAIC_APP_EXECUTABLE=example-application
 cmake --build /tmp/mosaic-example-app-build -j4
 cmake --install /tmp/mosaic-example-app-build
-/tmp/mosaic-example-app-install/bin/example-application
 ```
 
-Change `CMAKE_PREFIX_PATH` to the Qt 6 installation on other systems. The app selects QWidget software painting for these runs. The manifest declares the application; the current shell does not yet compose or launch this app.
+Change `CMAKE_PREFIX_PATH` to the Qt 6 installation on other systems. The app uses QWidget software painting. On the target image, systemd starts the telemetry service and it writes `/run/example-application/telemetry.json`.
 
-Run the standalone processing tests from the repository root:
+To run both processes locally, build the service in a second directory:
+
+```sh
+cmake -S apps/example-application/services/telemetry -B /tmp/mosaic-example-telemetry-build \
+  -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/mosaic-example-telemetry-build -j4
+```
+
+Run the writer in one terminal:
+
+```sh
+/tmp/mosaic-example-telemetry-build/example-application-telemetry \
+  --output /tmp/example-application-telemetry.json
+```
+
+Run the GUI in another terminal:
+
+```sh
+/tmp/mosaic-example-app-install/bin/example-application \
+  --telemetry-file /tmp/example-application-telemetry.json
+```
+
+The service writes an atomic JSON snapshot immediately and once per second. Its contract is documented in `services/telemetry/README.md`. The app rereads the file once per second. It shows **available** for a valid snapshot no more than 3 seconds old, **stale** for an older snapshot, and **unavailable** when the file is missing or invalid. Stop the writer and wait four seconds to see stale data; restart it to return to available. The writer is independent of the GUI: close the app while leaving the service running, then inspect the JSON file again after a few seconds to see its sequence advance.
+
+The example manifest declares the app and boot-start service. The current shell does not yet compose or launch the GUI.
+
+## Standalone app tests
+
+Run the image processing and telemetry parser tests from the repository root:
 
 ```sh
 cmake -S apps/example-application/tests -B /tmp/mosaic-example-app-tests \
-  -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt \
-  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/mosaic-example-app-tests -j4
 ctest --test-dir /tmp/mosaic-example-app-tests --output-on-failure
 ```
 
-## Repeatable measurement
+The service writer contract test is in `services/telemetry/README.md` and is opt-in with `-DBUILD_TESTING=ON`.
+
+## Repeatable image workload measurement
 
 Measure startup-to-first-result on the same machine and software backend for each comparison:
 

@@ -11,8 +11,6 @@ FrameView::FrameView(QWidget *parent)
 
 void FrameView::setImage(QImage image)
 {
-        if (m_image.cacheKey() == image.cacheKey())
-                return;
         m_image = std::move(image);
         update();
 }

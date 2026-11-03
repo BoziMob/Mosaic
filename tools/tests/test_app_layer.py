@@ -22,12 +22,7 @@ def manifest(tmp_path: Path) -> Manifest:
     shutil.copytree(source, bundle)
     path = bundle / "mosaic-app.json"
     data = json.loads(path.read_text())
-    data["services"] = [{
-        "id": "telemetry",
-        "source_dir": "services/telemetry",
-        "unit": "services/telemetry/systemd/example-application-telemetry.service",
-        "start": "boot",
-    }]
+    data["services"][0].pop("build_dependencies")
     path.write_text(json.dumps(data))
     return load_manifest(path)
 

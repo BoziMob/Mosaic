@@ -1,6 +1,6 @@
-# Image Inspection
+# Example Application
 
-Image Inspection is a standalone Qt Widgets workload for comparing application startup and memory use. It generates deterministic 640×480 grayscale frames at 5 frames per second. Each frame contains textured content and moving bright defects. A worker applies a 3×3 filter and threshold, then publishes a preview with detected defects highlighted. Processing continues while the preview is hidden; only the latest preview is retained.
+Example Application is a standalone Qt Widgets workload for comparing application startup and memory use. It generates deterministic 640×480 grayscale frames at 5 frames per second. Each frame contains textured content and moving bright defects. A worker applies a 3×3 filter and threshold, then publishes a preview with detected defects highlighted. Processing continues while the preview is hidden; only the latest preview is retained.
 
 At startup, the worker prefills 20 raw frames (about 5.9 MiB) before processing. This makes worker startup and initial buffering part of the measured workload.
 
@@ -9,14 +9,14 @@ At startup, the worker prefills 20 raw frames (about 5.9 MiB) before processing.
 With Qt 6 Widgets and CMake installed, run from the repository root:
 
 ```sh
-cmake -S apps/dummy-application/app -B /tmp/mosaic-dummy-app-build \
+cmake -S apps/example-application/app -B /tmp/mosaic-example-app-build \
   -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_INSTALL_PREFIX=/tmp/mosaic-dummy-app-install \
-  -DMOSAIC_APP_EXECUTABLE=dummy-application
-cmake --build /tmp/mosaic-dummy-app-build -j4
-cmake --install /tmp/mosaic-dummy-app-build
-/tmp/mosaic-dummy-app-install/bin/dummy-application
+  -DCMAKE_INSTALL_PREFIX=/tmp/mosaic-example-app-install \
+  -DMOSAIC_APP_EXECUTABLE=example-application
+cmake --build /tmp/mosaic-example-app-build -j4
+cmake --install /tmp/mosaic-example-app-build
+/tmp/mosaic-example-app-install/bin/example-application
 ```
 
 Change `CMAKE_PREFIX_PATH` to the Qt 6 installation on other systems. The app selects QWidget software painting for these runs. The manifest declares the application; the current shell does not yet compose or launch this app.
@@ -24,11 +24,11 @@ Change `CMAKE_PREFIX_PATH` to the Qt 6 installation on other systems. The app se
 Run the standalone processing tests from the repository root:
 
 ```sh
-cmake -S apps/dummy-application/tests -B /tmp/mosaic-dummy-app-tests \
+cmake -S apps/example-application/tests -B /tmp/mosaic-example-app-tests \
   -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build /tmp/mosaic-dummy-app-tests -j4
-ctest --test-dir /tmp/mosaic-dummy-app-tests --output-on-failure
+cmake --build /tmp/mosaic-example-app-tests -j4
+ctest --test-dir /tmp/mosaic-example-app-tests --output-on-failure
 ```
 
 ## Repeatable measurement

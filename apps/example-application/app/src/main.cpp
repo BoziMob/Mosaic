@@ -16,12 +16,12 @@ public:
     explicit ImageInspectionWindow(PreviewMailbox *mailbox)
         : m_mailbox(mailbox)
     {
-        setWindowTitle(QStringLiteral("Image Inspection"));
+        setWindowTitle(QStringLiteral("Example Application"));
         resize(900, 700);
         setMinimumSize(480, 360);
 
         auto *layout = new QVBoxLayout(this);
-        auto *title = new QLabel(QStringLiteral("Image inspection"), this);
+        auto *title = new QLabel(QStringLiteral("Example application"), this);
         QFont titleFont = title->font();
         titleFont.setPointSize(18);
         titleFont.setBold(true);

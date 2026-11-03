@@ -4,7 +4,7 @@ User applications
 To add an application:
 
 1. Create ``apps/<your-app>/`` with a ``mosaic-app.json`` manifest, Qt/CMake
-   application code, and a license file. Use ``apps/dummy-application/`` as an
+   application code, and a license file. Use ``apps/example-application/`` as an
    example.
 2. Set the manifest's application ID, display name, source directory, executable
    name and UI toolkit. Add any dependencies and optional services.
@@ -164,7 +164,7 @@ The installed executable must match ``app.executable`` or the build fails.
 Example manifest
 ----------------
 
-.. literalinclude:: ../apps/dummy-application/mosaic-app.json
+.. literalinclude:: ../apps/example-application/mosaic-app.json
    :language: json
 
 Adding services

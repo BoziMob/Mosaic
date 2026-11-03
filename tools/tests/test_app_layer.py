@@ -17,15 +17,15 @@ from tools.app_manifest import Manifest, load_manifest
 
 @pytest.fixture
 def manifest(tmp_path: Path) -> Manifest:
-    source = Path(__file__).resolve().parents[2] / "apps/dummy-application"
-    bundle = tmp_path / "dummy-application"
+    source = Path(__file__).resolve().parents[2] / "apps/example-application"
+    bundle = tmp_path / "example-application"
     shutil.copytree(source, bundle)
     path = bundle / "mosaic-app.json"
     data = json.loads(path.read_text())
     data["services"] = [{
         "id": "telemetry",
         "source_dir": "services/telemetry",
-        "unit": "services/telemetry/systemd/dummy-application-telemetry.service",
+        "unit": "services/telemetry/systemd/example-application-telemetry.service",
         "start": "boot",
     }]
     path.write_text(json.dumps(data))

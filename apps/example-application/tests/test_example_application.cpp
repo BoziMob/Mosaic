@@ -21,7 +21,7 @@ private:
     QThread &m_thread;
 };
 
-class DummyApplicationTests final : public QObject
+class ExampleApplicationTests final : public QObject
 {
     Q_OBJECT
 
@@ -123,5 +123,5 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(DummyApplicationTests)
-#include "test_dummy_application.moc"
+QTEST_GUILESS_MAIN(ExampleApplicationTests)
+#include "test_example_application.moc"

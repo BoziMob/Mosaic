@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "id": "dummy-application",
-  "name": "Image Inspection",
+  "id": "example-application",
+  "name": "Example Application",
   "version": "0.1.0",
   "enabled": true,
   "include_in_prod": true,
@@ -10,7 +10,7 @@
   "app": {
     "ui_toolkit": "widgets",
     "source_dir": "app",
-    "executable": "dummy-application",
+    "executable": "example-application",
     "arguments": []
   },
   "profiles": {

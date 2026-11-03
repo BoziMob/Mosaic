@@ -14,7 +14,7 @@ from tools.app_manifest import ManifestError, load_manifest, load_manifests
 
 @pytest.fixture
 def manifest_path(tmp_path: Path) -> Path:
-    example = Path(__file__).resolve().parents[2] / "apps/dummy-application"
+    example = Path(__file__).resolve().parents[2] / "apps/example-application"
     bundle = tmp_path.resolve() / "apps/first"
     _ = shutil.copytree(example, bundle)
     return bundle / "mosaic-app.json"
@@ -26,7 +26,7 @@ def data(manifest_path: Path) -> dict[str, object]:
     data["services"] = [{
         "id": "telemetry",
         "source_dir": "services/telemetry",
-        "unit": "services/telemetry/systemd/dummy-application-telemetry.service",
+        "unit": "services/telemetry/systemd/example-application-telemetry.service",
         "start": "boot",
     }]
     return data
@@ -57,7 +57,7 @@ def write_manifest(path: Path, data: dict[str, object]) -> None:
 def test_load_example(manifest_path: Path, data: dict[str, object]) -> None:
     original = manifest_path.read_text()
     manifest = load_manifest(manifest_path)
-    assert manifest.id == "dummy-application"
+    assert manifest.id == "example-application"
     assert manifest.app.source_dir == manifest_path.parent / "app"
     assert manifest.services == []
     assert manifest.app.ui_toolkit == "widgets"
@@ -228,7 +228,7 @@ def test_directory_order(manifest_path: Path, data: dict[str, object]) -> None:
     data["id"] = "second-app"
     data["services"] = []
     write_manifest(second / "mosaic-app.json", data)
-    assert [item.id for item in load_manifests(apps)] == ["second-app", "dummy-application"]
+    assert [item.id for item in load_manifests(apps)] == ["second-app", "example-application"]
 
 
 def test_empty_apps_directory(tmp_path: Path) -> None:

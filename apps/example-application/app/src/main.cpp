@@ -15,6 +15,8 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <utility>
+
 class ImageInspectionWindow final : public QWidget {
 public:
   ImageInspectionWindow(PreviewMailbox *mailbox, QString telemetryFile)
@@ -46,6 +48,8 @@ public:
     m_telemetryValue = new QLabel(this);
     m_telemetryStatus->setObjectName(QStringLiteral("telemetryStatus"));
     m_telemetryValue->setObjectName(QStringLiteral("telemetryValue"));
+    m_telemetryStatus->setWordWrap(true);
+    m_telemetryValue->setWordWrap(true);
     layout->addWidget(m_telemetryStatus);
     layout->addWidget(m_telemetryValue);
     refreshTelemetry();

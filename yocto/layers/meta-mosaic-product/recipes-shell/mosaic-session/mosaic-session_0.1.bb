@@ -9,6 +9,8 @@ SRC_URI = " \
 "
 S = "${UNPACKDIR}"
 
+COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco)$"
+
 inherit systemd useradd
 
 RDEPENDS:${PN} = "shell qtbase-plugins ttf-dejavu-sans"

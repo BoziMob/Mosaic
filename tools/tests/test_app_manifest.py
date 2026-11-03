@@ -22,7 +22,14 @@ def manifest_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def data(manifest_path: Path) -> dict[str, object]:
-    return cast(dict[str, object], json.loads(manifest_path.read_text(encoding="utf-8")))
+    data = cast(dict[str, object], json.loads(manifest_path.read_text(encoding="utf-8")))
+    data["services"] = [{
+        "id": "telemetry",
+        "source_dir": "services/telemetry",
+        "unit": "services/telemetry/systemd/dummy-application-telemetry.service",
+        "start": "boot",
+    }]
+    return data
 
 
 def get_value(value: object, keys: tuple[str | int, ...]) -> object:
@@ -52,8 +59,8 @@ def test_load_example(manifest_path: Path, data: dict[str, object]) -> None:
     manifest = load_manifest(manifest_path)
     assert manifest.id == "dummy-application"
     assert manifest.app.source_dir == manifest_path.parent / "app"
-    assert manifest.services[0].unit[0].is_absolute()
-    assert manifest.app.ui_toolkit == "quick"
+    assert manifest.services == []
+    assert manifest.app.ui_toolkit == "widgets"
     assert manifest.app.build_dependencies == []
     assert manifest.manifest_path == manifest_path
     assert {name: {"settings": profile.settings} for name, profile in manifest.profiles.items()} == data["profiles"]
@@ -92,7 +99,7 @@ def test_dependencies_arguments_and_units(manifest_path: Path, data: dict[str, o
     (("license_file",), "../outside", "license_file"),
     (("app",), [], "app"),
     (("app", "source_dir"), "missing", "app.source_dir"),
-    (("app", "source_dir"), "tests", "app.source_dir"),
+    (("app", "source_dir"), "app/resources", "app.source_dir"),
     (("app", "ui_toolkit"), "qml", "app.ui_toolkit"),
     (("app", "ui_toolkit"), "", "app.ui_toolkit"),
     (("app", "ui_toolkit"), None, "app.ui_toolkit"),
@@ -203,8 +210,10 @@ def test_duplicates_across_bundles(manifest_path: Path, data: dict[str, object],
     apps = manifest_path.parent.parent
     second = apps / "second"
     _ = shutil.copytree(manifest_path.parent, second)
+    first_data = copy.deepcopy(data)
     if not same_id:
         data["id"] = "second-app"
+    write_manifest(manifest_path, first_data)
     write_manifest(second / "mosaic-app.json", data)
     with pytest.raises(ManifestError, match="already declared") as error:
         _ = load_manifests(apps)

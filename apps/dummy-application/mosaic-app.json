@@ -1,26 +1,18 @@
 {
   "schema_version": 1,
   "id": "dummy-application",
-  "name": "Dummy Application",
+  "name": "Image Inspection",
   "version": "0.1.0",
-  "enabled": false,
+  "enabled": true,
   "include_in_prod": true,
   "license": "GPL-3.0-only",
   "license_file": "LICENSE",
   "app": {
-    "ui_toolkit": "quick",
+    "ui_toolkit": "widgets",
     "source_dir": "app",
     "executable": "dummy-application",
     "arguments": []
   },
-  "services": [
-    {
-      "id": "telemetry",
-      "source_dir": "services/telemetry",
-      "unit": "services/telemetry/systemd/dummy-application-telemetry.service",
-      "start": "boot"
-    }
-  ],
   "profiles": {
     "dev": {
       "settings": {

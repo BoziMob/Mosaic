@@ -1,6 +1,8 @@
 """Layer configuration and replacement using isolated filesystem data"""
 
 import itertools
+import json
+import shutil
 from pathlib import Path
 import re
 
@@ -14,9 +16,20 @@ from tools.app_manifest import Manifest, load_manifest
 
 
 @pytest.fixture
-def manifest() -> Manifest:
-    manifest = load_manifest(Path(__file__).resolve().parents[2] / "apps/dummy-application/mosaic-app.json")
-    return manifest.model_copy(update={"enabled": True})
+def manifest(tmp_path: Path) -> Manifest:
+    source = Path(__file__).resolve().parents[2] / "apps/dummy-application"
+    bundle = tmp_path / "dummy-application"
+    shutil.copytree(source, bundle)
+    path = bundle / "mosaic-app.json"
+    data = json.loads(path.read_text())
+    data["services"] = [{
+        "id": "telemetry",
+        "source_dir": "services/telemetry",
+        "unit": "services/telemetry/systemd/dummy-application-telemetry.service",
+        "start": "boot",
+    }]
+    path.write_text(json.dumps(data))
+    return load_manifest(path)
 
 
 @pytest.mark.parametrize("toolkit", ["widgets", "quick"])
@@ -52,7 +65,7 @@ def test_empty_layer_config(manifest: Manifest) -> None:
 
 def test_layer_registration_discovers_generated_recipes(manifest: Manifest, tmp_path: Path) -> None:
     config = render_layer_config([manifest])
-    assert list(tmp_path.iterdir()) == []
+    assert list(tmp_path.iterdir()) == [manifest.manifest_path.parent]
     assert 'BBPATH .= ":${LAYERDIR}"' in config
     assert 'BBFILE_COLLECTIONS += "mosaic-apps"' in config
     assert 'BBFILE_PRIORITY_mosaic-apps = "6"' in config

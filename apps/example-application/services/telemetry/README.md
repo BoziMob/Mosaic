@@ -22,7 +22,7 @@ example-application-telemetry --output /tmp/telemetry.json
 Build and run its contract test with CMake and CTest:
 
 ```sh
-cmake -S apps/example-application/services/telemetry -B /tmp/example-application-telemetry-build
+cmake -S apps/example-application/services/telemetry -B /tmp/example-application-telemetry-build -DBUILD_TESTING=ON
 cmake --build /tmp/example-application-telemetry-build
 ctest --test-dir /tmp/example-application-telemetry-build --output-on-failure
 ```

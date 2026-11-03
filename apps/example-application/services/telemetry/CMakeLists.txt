@@ -14,10 +14,8 @@ set_target_properties(example_application_telemetry PROPERTIES
     OUTPUT_NAME "example-application-telemetry"
 )
 install(TARGETS example_application_telemetry RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(FILES systemd/example-application-telemetry.service
-    DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
-)
 
+option(BUILD_TESTING "Build and register telemetry service tests" OFF)
 include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 COMPONENTS Interpreter QUIET)

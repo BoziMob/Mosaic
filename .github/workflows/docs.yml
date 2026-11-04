@@ -6,10 +6,6 @@ on:
     paths:
       - "docs/**"
       - ".github/workflows/docs.yml"
-  pull_request:
-    paths:
-      - "docs/**"
-      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -17,20 +13,17 @@ permissions:
 
 jobs:
   build:
-    runs-on: [self-hosted, linux, x64]
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, ARM64, mosaic-docs]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Install documentation dependencies
         run: |
-          python -m venv "$RUNNER_TEMP/mosaic-docs-venv"
+          "$HOME/.local/bin/python3.12" -m venv "$RUNNER_TEMP/mosaic-docs-venv"
           "$RUNNER_TEMP/mosaic-docs-venv/bin/python" -m pip install -r docs/requirements.txt
 
       - name: Build HTML documentation
@@ -45,7 +38,7 @@ jobs:
           tar --dereference --hard-dereference \
             --directory docs/_build -cf "$RUNNER_TEMP/artifact.tar" .
 
-      # GHES requires the v3 artifact API.
+      # GHES 3.19 uses the v3 artifact API.
       - name: Upload Pages artifact
         uses: actions/upload-artifact@v3.2.2-node20
         with:
@@ -55,9 +48,9 @@ jobs:
           retention-days: 7
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     needs: build
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux, ARM64, mosaic-docs]
     timeout-minutes: 15
     permissions:
       pages: write
@@ -69,7 +62,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # deploy-pages v3 supports GHES. v4 uses the GitHub.com artifact API.
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v3

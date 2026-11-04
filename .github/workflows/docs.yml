@@ -40,7 +40,7 @@ jobs:
 
       # GHES 3.19 uses the v3 artifact API.
       - name: Upload Pages artifact
-        uses: actions/upload-artifact@v3.2.2-node20
+        uses: actions/upload-artifact@v3.2.2
         with:
           name: github-pages
           path: ${{ runner.temp }}/artifact.tar

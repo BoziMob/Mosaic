@@ -38,9 +38,8 @@ jobs:
           tar --dereference --hard-dereference \
             --directory docs/_build -cf "$RUNNER_TEMP/artifact.tar" .
 
-      # GHES 3.19 uses the v3 artifact API.
       - name: Upload Pages artifact
-        uses: actions/upload-artifact@v3.2.2
+        uses: actions/upload-artifact@v3
         with:
           name: github-pages
           path: ${{ runner.temp }}/artifact.tar

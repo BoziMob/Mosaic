@@ -18,7 +18,7 @@ RDEPENDS:${PN} = "shell qtbase-plugins ttf-dejavu-sans"
 USERADD_PACKAGES = "${PN}"
 GROUPADD_PARAM:${PN} = "--system mosaic"
 USERADD_PARAM:${PN} = "--system --gid mosaic --groups video,input --home-dir /var/lib/mosaic \
-    --no-create-home --shell ${base_sbindir}/nologin --password '!' mosaic"
+    --no-create-home --shell ${base_sbindir}/nologin --password '\$6\$tF/VxvbFcYWBLruF\$HfOT/jAc.QHApXL7QGTe1Kes0LYAgSEge5HeUAxb.RA7EH5dl8Lik5q217Iv.uHrhlECozyRs/5UNzgcudeTG0' mosaic"
 
 SYSTEMD_SERVICE:${PN} = "mosaic-shell.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"

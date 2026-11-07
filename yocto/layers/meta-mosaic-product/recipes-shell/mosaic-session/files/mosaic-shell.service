@@ -32,8 +32,8 @@ StandardOutput=journal
 StandardError=journal
 Restart=on-failure
 RestartSec=2
-NoNewPrivileges=yes
-CapabilityBoundingSet=
+NoNewPrivileges=no
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 UMask=0077
 
 [Install]

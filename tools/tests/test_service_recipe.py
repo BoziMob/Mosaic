@@ -75,6 +75,7 @@ def test_detection_and_derived_fields(bundle: Path, kind: str) -> None:
         cargo(bundle)
     service = load(bundle).services[0]
     assert service.build_system == kind
+    assert service.qt is False
     assert service.crates == ()
     assert "build_system" not in service.model_dump()
     assert "crates" not in service.model_dump()
@@ -116,6 +117,35 @@ def test_build_files_cannot_escape_bundle(bundle: Path, filename: str) -> None:
     (bundle / "service" / filename).symlink_to(outside)
     with pytest.raises(ManifestError, match="stay inside the application bundle"):
         load(bundle)
+
+
+def test_qt_cmake_service_recipe(bundle: Path) -> None:
+    (bundle / "service/CMakeLists.txt").touch()
+    data = json.loads((bundle / "mosaic-app.json").read_text())
+    data["services"][0].update(qt=True, build_dependencies=["qtbase"])
+    update(bundle, services=data["services"])
+
+    recipe = render(bundle)
+    assert 'inherit qt6-cmake pkgconfig systemd' in recipe
+    assert 'DEPENDS += "qtbase"' in recipe
+
+
+def test_qt_requires_cmake(bundle: Path) -> None:
+    cargo(bundle)
+    data = json.loads((bundle / "mosaic-app.json").read_text())
+    data["services"][0]["qt"] = True
+    update(bundle, services=data["services"], enabled=False)
+    with pytest.raises(ManifestError, match="qt: requires a CMake service"):
+        load(bundle)
+
+
+def test_example_telemetry_uses_qt_cross_compilation() -> None:
+    path = Path(__file__).resolve().parents[2] / "apps/example-application/mosaic-app.json"
+    manifest = load_manifest(path)
+    service = next(service for service in manifest.services if service.id == "telemetry")
+    recipe = render_service_files(manifest, service)[0][1]
+    assert 'inherit qt6-cmake pkgconfig systemd' in recipe
+    assert 'DEPENDS += "qtbase"' in recipe
 
 
 def test_application_still_requires_cmake(bundle: Path) -> None:

@@ -57,6 +57,7 @@ def test_load_example(manifest_path: Path, data: dict[str, object]) -> None:
     service = manifest.services[0]
     assert service.id == "telemetry"
     assert service.build_system == "cmake"
+    assert service.qt is True
     assert service.build_dependencies == ["qtbase"]
     expected_unit = manifest_path.parent / (
         "services/telemetry/systemd/example-application-telemetry.service"
@@ -115,6 +116,8 @@ def test_dependencies_arguments_and_units(manifest_path: Path, data: dict[str, o
     (("app", "runtime_dependencies"), "bash", "app.runtime_dependencies"),
     (("services",), {}, "services"),
     (("services", 0, "start"), "app", "services[0].start"),
+    (("services", 0, "qt"), "true", "services[0].qt"),
+    (("services", 0, "qt"), 1, "services[0].qt"),
     (("services", 0, "unit"), [], "services[0].unit"),
     (("services", 0, "unit"), "missing.service", "services[0].unit[0]"),
     (("profiles", "dev", "settings"), [], "profiles.dev.settings"),

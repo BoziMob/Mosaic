@@ -105,6 +105,10 @@ to the product session.
   underscores, ``@``, ``:``, ``+``, or hyphens.
 - ``start``, currently accepting only ``"boot"``.
 
+Services may set ``qt: true`` to use Qt's CMake cross-compilation setup. It
+defaults to ``false`` and is only supported for CMake services. Declare the
+required target Qt recipes, such as ``qtbase``, in ``build_dependencies``.
+
 All source, license, and unit paths are relative to the manifest's directory.
 They must exist and stay within that directory after resolving symlinks, as must
 service build files and lockfiles. Use ASCII letters, digits, underscores, dots,
@@ -238,6 +242,28 @@ Use this ``collector.service`` for the one-shot example:
 
    [Install]
    WantedBy=multi-user.target
+
+Qt CMake services
+~~~~~~~~~~~~~~~~~
+
+For a service that calls ``find_package(Qt6 ...)``, set ``"qt": true`` in its
+manifest entry and declare its Qt build dependencies. For example:
+
+.. code-block:: json
+
+   {
+     "id": "telemetry",
+     "source_dir": "services/telemetry",
+     "unit": "services/telemetry/systemd/example-application-telemetry.service",
+     "start": "boot",
+     "qt": true,
+     "build_dependencies": ["qtbase"]
+   }
+
+The generated recipe inherits ``qt6-cmake``, which adds ``qtbase-native`` and
+sets ``QT_HOST_PATH`` to the recipe's native sysroot. These host tools are
+required when cross-compiling against Qt. Ordinary CMake and Cargo services
+retain their existing build classes.
 
 Rust service example
 ~~~~~~~~~~~~~~~~~~~~

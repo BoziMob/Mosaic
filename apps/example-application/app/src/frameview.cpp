@@ -5,7 +5,7 @@
 FrameView::FrameView(QWidget *parent)
         : QWidget(parent)
 {
-        setMinimumSize(240, 180);
+        setMinimumSize(160, 90);
         setAutoFillBackground(true);
 }
 

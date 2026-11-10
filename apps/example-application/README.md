@@ -4,6 +4,8 @@ Example Application combines a synthetic image inspection workload with a separa
 
 At startup, the worker prefills 20 raw frames (about 5.9 MiB) before processing. This makes worker startup and initial buffering part of the measured workload.
 
+The layout fits the STM32MP135F-DK's 480×272 display and larger QEMU windows. The preview scales with the window, and telemetry and statistics wrap as needed. The title's tooltip contains the workload description.
+
 ## Build and run
 
 With Qt 6 Widgets and CMake installed, run from the repository root:

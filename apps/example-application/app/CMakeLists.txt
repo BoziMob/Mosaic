@@ -12,6 +12,8 @@ set(MOSAIC_APP_EXECUTABLE "example-application" CACHE STRING "Installed applicat
 
 qt_add_executable(example_application
     src/main.cpp
+    src/imageinspectionwindow.cpp
+    src/imageinspectionwindow.h
     src/frameprocessor.cpp
     src/frameworker.cpp
     src/frameview.cpp

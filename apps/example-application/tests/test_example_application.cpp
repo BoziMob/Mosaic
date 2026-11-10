@@ -1,11 +1,14 @@
 #include "frameprocessor.h"
 #include "frameworker.h"
+#include "imageinspectionwindow.h"
 #include "telemetryreader.h"
 
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QTest>
@@ -34,6 +37,101 @@ class ExampleApplicationTests final : public QObject
         Q_OBJECT
 
 private slots:
+        void windowFitsDisplay_data()
+        {
+                QTest::addColumn<QSize>("displaySize");
+                QTest::addColumn<QString>("telemetryState");
+                for (const QSize size :
+                     {QSize(480, 272), QSize(272, 480), QSize(640, 480), QSize(1024, 768)}) {
+                        for (const QString &state :
+                             {QStringLiteral("available"),
+                              QStringLiteral("stale"),
+                              QStringLiteral("unavailable")}) {
+                                const QString name = QStringLiteral("%1x%2-%3")
+                                                             .arg(size.width())
+                                                             .arg(size.height())
+                                                             .arg(state);
+                                QTest::newRow(qPrintable(name)) << size << state;
+                        }
+                }
+        }
+
+        void windowFitsDisplay()
+        {
+                QFETCH(QSize, displaySize);
+                QFETCH(QString, telemetryState);
+                QTemporaryDir directory;
+                QVERIFY(directory.isValid());
+                const QString path = directory.filePath(QString(180, 'x') + ".json");
+                if (telemetryState != QStringLiteral("unavailable")) {
+                        QJsonObject telemetry;
+                        telemetry.insert(QStringLiteral("schema_version"), 1);
+                        telemetry.insert(QStringLiteral("sequence"), 9007199254740991LL);
+                        telemetry.insert(QStringLiteral("temperature_c"), 40.0);
+                        telemetry
+                                .insert(QStringLiteral("timestamp_ms"),
+                                        QDateTime::currentMSecsSinceEpoch()
+                                                - (telemetryState == QStringLiteral("stale") ? 10000
+                                                                                             : 0));
+                        QFile file(path);
+                        QVERIFY(file.open(QIODevice::WriteOnly));
+                        const QByteArray json = QJsonDocument(telemetry).toJson();
+                        QCOMPARE(file.write(json), qint64(json.size()));
+                }
+                PreviewMailbox mailbox;
+                PreviewSnapshot snapshot;
+                snapshot.available = true;
+                snapshot.frame.number = 2147483647;
+                snapshot.frame.defectPixels = 307200;
+                snapshot.processingMicroseconds = 1234567;
+                snapshot.frame.image = QImage(640, 480, QImage::Format_RGB32);
+                snapshot.frame.image.fill(Qt::gray);
+                mailbox.replace(std::move(snapshot));
+
+                ImageInspectionWindow window(&mailbox, path);
+                QFont font = window.font();
+                font.setPixelSize(16);
+                window.setFont(font);
+                window.resize(displaySize);
+                window.show();
+                auto *stats = window.findChild<QLabel *>(QStringLiteral("frameStats"));
+                QVERIFY(stats);
+                QTRY_VERIFY(stats->text().contains(QStringLiteral("2147483647")));
+                QCoreApplication::processEvents();
+                QCOMPARE(window.size(), displaySize);
+                auto *status = window.findChild<QLabel *>(QStringLiteral("telemetryStatus"));
+                QVERIFY(status);
+                QVERIFY(status->text().endsWith(telemetryState));
+
+                const auto widgets
+                        = window.findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly);
+                for (int i = 0; i < widgets.size(); ++i) {
+                        QWidget *widget = widgets[i];
+                        if (!widget->isVisible())
+                                continue;
+                        QVERIFY2(
+                                window.rect().contains(widget->geometry()),
+                                qPrintable(widget->objectName()));
+                        for (int j = i + 1; j < widgets.size(); ++j) {
+                                if (widgets[j]->isVisible())
+                                        QVERIFY(!widget->geometry().intersects(
+                                                widgets[j]->geometry()));
+                        }
+                        if (auto *label = qobject_cast<QLabel *>(widget)) {
+                                const QRect text = label->fontMetrics().boundingRect(
+                                        QRect(0, 0, label->contentsRect().width(), 10000),
+                                        label->wordWrap() ? Qt::TextWordWrap : 0,
+                                        label->text());
+                                QVERIFY2(
+                                        text.height() <= label->contentsRect().height(),
+                                        qPrintable(label->text()));
+                                QVERIFY2(
+                                        text.width() <= label->contentsRect().width(),
+                                        qPrintable(label->text()));
+                        }
+                }
+        }
+
         void generatedFramesAreDeterministicAndMoveDefect()
         {
                 const RawFrame first = generateRawFrame(4, 64, 48);
@@ -216,5 +314,5 @@ private slots:
         }
 };
 
-QTEST_GUILESS_MAIN(ExampleApplicationTests)
+QTEST_MAIN(ExampleApplicationTests)
 #include "test_example_application.moc"

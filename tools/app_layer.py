@@ -126,6 +126,7 @@ def render_service_files(manifest: Manifest, service: Service) -> list[tuple[Pat
     ]
     package = f"mosaic-service-{manifest.id}-{service.id}"
     unpacked = "${UNPACKDIR}/" + bundle.name
+    build_class = "qt6-cmake" if service.qt else service.build_system
     recipe = f'''SUMMARY = "Mosaic service {manifest.id}-{service.id}"
 LICENSE = "{manifest.license}"
 LIC_FILES_CHKSUM = "file://{unpacked}/{license_file};md5={checksum}"
@@ -134,7 +135,7 @@ FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
 SRC_URI = "file://{bundle.name};unpack=0"
 S = "{unpacked}/{source}"
 
-inherit {service.build_system} pkgconfig systemd
+inherit {build_class} pkgconfig systemd
 '''
     if service.crates:
         recipe += '\nSRC_URI += "' + " ".join(

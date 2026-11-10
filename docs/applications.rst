@@ -4,7 +4,7 @@ User applications
 To add an application:
 
 1. Create ``apps/<your-app>/`` with a ``mosaic-app.json`` manifest, Qt/CMake
-   application code, and a license file. Use ``apps/dummy-application/`` as an
+   application code, and a license file. Use ``apps/example-application/`` as an
    example.
 2. Set the manifest's application ID, display name, source directory, executable
    name and UI toolkit. Add any dependencies and optional services.
@@ -105,6 +105,10 @@ to the product session.
   underscores, ``@``, ``:``, ``+``, or hyphens.
 - ``start``, currently accepting only ``"boot"``.
 
+Services may set ``qt: true`` to use Qt's CMake cross-compilation setup. It
+defaults to ``false`` and is only supported for CMake services. Declare the
+required target Qt recipes, such as ``qtbase``, in ``build_dependencies``.
+
 All source, license, and unit paths are relative to the manifest's directory.
 They must exist and stay within that directory after resolving symlinks, as must
 service build files and lockfiles. Use ASCII letters, digits, underscores, dots,
@@ -164,8 +168,13 @@ The installed executable must match ``app.executable`` or the build fails.
 Example manifest
 ----------------
 
-.. literalinclude:: ../apps/dummy-application/mosaic-app.json
+.. literalinclude:: ../apps/example-application/mosaic-app.json
    :language: json
+
+The bundled Example Application demonstrates an independent telemetry service.
+See ``apps/example-application/README.md`` for paired-process launch instructions
+and a stop, stale, restart, and app-exit smoke check. The JSON fields and local
+service test are documented in ``apps/example-application/services/telemetry/README.md``.
 
 Adding services
 ---------------
@@ -233,6 +242,28 @@ Use this ``collector.service`` for the one-shot example:
 
    [Install]
    WantedBy=multi-user.target
+
+Qt CMake services
+~~~~~~~~~~~~~~~~~
+
+For a service that calls ``find_package(Qt6 ...)``, set ``"qt": true`` in its
+manifest entry and declare its Qt build dependencies. For example:
+
+.. code-block:: json
+
+   {
+     "id": "telemetry",
+     "source_dir": "services/telemetry",
+     "unit": "services/telemetry/systemd/example-application-telemetry.service",
+     "start": "boot",
+     "qt": true,
+     "build_dependencies": ["qtbase"]
+   }
+
+The generated recipe inherits ``qt6-cmake``, which adds ``qtbase-native`` and
+sets ``QT_HOST_PATH`` to the recipe's native sysroot. These host tools are
+required when cross-compiling against Qt. Ordinary CMake and Cargo services
+retain their existing build classes.
 
 Rust service example
 ~~~~~~~~~~~~~~~~~~~~

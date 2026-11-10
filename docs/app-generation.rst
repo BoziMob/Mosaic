@@ -25,8 +25,10 @@ Recipe and image integration
 ----------------------------
 
 The generator creates one recipe per application and one per bundled service.
-Application recipes inherit ``qt6-cmake``. Service recipes inherit ``cmake systemd``
-or ``cargo systemd`` according to the files in ``source_dir``. Each recipe fetches
+Application recipes inherit ``qt6-cmake``. Service recipes inherit ``cmake``
+or ``cargo`` according to the files in ``source_dir``, together with ``pkgconfig``
+and ``systemd``. CMake services with ``qt: true`` inherit ``qt6-cmake`` instead of
+``cmake`` to provide Qt's host tools and cross-compilation configuration. Each recipe fetches
 the complete local bundle, sets ``S`` to its component's source directory, and
 uses the bundle's version, license, and license-file checksum. The inherited
 classes own compilation and installation, and BitBake owns packaging.
@@ -39,8 +41,9 @@ Cargo retains its standard frozen build and executable installation tasks.
 Manifest build and runtime dependencies extend ``DEPENDS`` and ``RDEPENDS:${PN}``,
 with duplicate names removed and lists sorted. ``app.ui_toolkit`` selects the
 automatic Qt dependencies listed in :doc:`applications`. Widgets applications
-do not automatically depend on Qt Quick. Services receive no automatic Qt
-dependencies. Display-platform packages are supplied by the product session.
+do not automatically depend on Qt Quick. Services declare target Qt dependencies
+explicitly; ``qt: true`` supplies ``qtbase-native`` through ``qt6-cmake``.
+Display-platform packages are supplied by the product session.
 Linked libraries and upstream package recommendations also contribute to the
 final image.
 

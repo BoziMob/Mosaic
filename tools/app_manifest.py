@@ -139,6 +139,7 @@ class Service(Component):
     id: Identifier
     unit: Annotated[list[UnitFile], Field(min_length=1)]
     start: Literal["boot"]
+    qt: bool = False
     _build_system: Literal["cmake", "cargo"] = PrivateAttr()
     _crates: tuple[Crate, ...] = PrivateAttr(default=())
 
@@ -159,6 +160,8 @@ class Service(Component):
             if cmake.is_file() == cargo.is_file():
                 raise ValueError("require exactly one of CMakeLists.txt or Cargo.toml")
             self._build_system = "cmake" if cmake.is_file() else "cargo"
+            if self.qt and self.build_system != "cmake":
+                raise ValueError("qt: requires a CMake service")
             files = [cmake] if self.build_system == "cmake" else [cargo, self.source_dir / "Cargo.lock"]
             for path in files:
                 if not path.resolve().is_relative_to(bundle):

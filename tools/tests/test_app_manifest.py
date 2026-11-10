@@ -14,7 +14,7 @@ from tools.app_manifest import ManifestError, load_manifest, load_manifests
 
 @pytest.fixture
 def manifest_path(tmp_path: Path) -> Path:
-    example = Path(__file__).resolve().parents[2] / "apps/dummy-application"
+    example = Path(__file__).resolve().parents[2] / "apps/example-application"
     bundle = tmp_path.resolve() / "apps/first"
     _ = shutil.copytree(example, bundle)
     return bundle / "mosaic-app.json"
@@ -22,7 +22,8 @@ def manifest_path(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def data(manifest_path: Path) -> dict[str, object]:
-    return cast(dict[str, object], json.loads(manifest_path.read_text(encoding="utf-8")))
+    data = cast(dict[str, object], json.loads(manifest_path.read_text(encoding="utf-8")))
+    return data
 
 
 def get_value(value: object, keys: tuple[str | int, ...]) -> object:
@@ -50,10 +51,19 @@ def write_manifest(path: Path, data: dict[str, object]) -> None:
 def test_load_example(manifest_path: Path, data: dict[str, object]) -> None:
     original = manifest_path.read_text()
     manifest = load_manifest(manifest_path)
-    assert manifest.id == "dummy-application"
+    assert manifest.id == "example-application"
     assert manifest.app.source_dir == manifest_path.parent / "app"
-    assert manifest.services[0].unit[0].is_absolute()
-    assert manifest.app.ui_toolkit == "quick"
+    assert len(manifest.services) == 1
+    service = manifest.services[0]
+    assert service.id == "telemetry"
+    assert service.build_system == "cmake"
+    assert service.qt is True
+    assert service.build_dependencies == ["qtbase"]
+    expected_unit = manifest_path.parent / (
+        "services/telemetry/systemd/example-application-telemetry.service"
+    )
+    assert service.unit == [expected_unit]
+    assert manifest.app.ui_toolkit == "widgets"
     assert manifest.app.build_dependencies == []
     assert manifest.manifest_path == manifest_path
     assert {name: {"settings": profile.settings} for name, profile in manifest.profiles.items()} == data["profiles"]
@@ -92,7 +102,7 @@ def test_dependencies_arguments_and_units(manifest_path: Path, data: dict[str, o
     (("license_file",), "../outside", "license_file"),
     (("app",), [], "app"),
     (("app", "source_dir"), "missing", "app.source_dir"),
-    (("app", "source_dir"), "tests", "app.source_dir"),
+    (("app", "source_dir"), "app/resources", "app.source_dir"),
     (("app", "ui_toolkit"), "qml", "app.ui_toolkit"),
     (("app", "ui_toolkit"), "", "app.ui_toolkit"),
     (("app", "ui_toolkit"), None, "app.ui_toolkit"),
@@ -106,6 +116,8 @@ def test_dependencies_arguments_and_units(manifest_path: Path, data: dict[str, o
     (("app", "runtime_dependencies"), "bash", "app.runtime_dependencies"),
     (("services",), {}, "services"),
     (("services", 0, "start"), "app", "services[0].start"),
+    (("services", 0, "qt"), "true", "services[0].qt"),
+    (("services", 0, "qt"), 1, "services[0].qt"),
     (("services", 0, "unit"), [], "services[0].unit"),
     (("services", 0, "unit"), "missing.service", "services[0].unit[0]"),
     (("profiles", "dev", "settings"), [], "profiles.dev.settings"),
@@ -203,8 +215,10 @@ def test_duplicates_across_bundles(manifest_path: Path, data: dict[str, object],
     apps = manifest_path.parent.parent
     second = apps / "second"
     _ = shutil.copytree(manifest_path.parent, second)
+    first_data = copy.deepcopy(data)
     if not same_id:
         data["id"] = "second-app"
+    write_manifest(manifest_path, first_data)
     write_manifest(second / "mosaic-app.json", data)
     with pytest.raises(ManifestError, match="already declared") as error:
         _ = load_manifests(apps)
@@ -219,7 +233,7 @@ def test_directory_order(manifest_path: Path, data: dict[str, object]) -> None:
     data["id"] = "second-app"
     data["services"] = []
     write_manifest(second / "mosaic-app.json", data)
-    assert [item.id for item in load_manifests(apps)] == ["second-app", "dummy-application"]
+    assert [item.id for item in load_manifests(apps)] == ["second-app", "example-application"]
 
 
 def test_empty_apps_directory(tmp_path: Path) -> None:

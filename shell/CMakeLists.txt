@@ -16,9 +16,11 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
 qt_standard_project_setup(REQUIRES 6.5)
 
 qt_add_library(shell-core STATIC
+    src/applicationManager/ApplicationCatalog.cpp src/applicationManager/ApplicationCatalog.h
+    src/applicationManager/ApplicationInfo.h
     src/session/sessionController.cpp src/session/sessionController.h
     src/auth/AuthenticationBackend.h)
-target_include_directories(shell-core PUBLIC src/session src/auth)
+target_include_directories(shell-core PUBLIC src/applicationManager src/session src/auth)
 target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
@@ -38,6 +40,10 @@ if(BUILD_TESTING)
     qt_add_executable(session-test tests/sessionTest.cpp)
     target_link_libraries(session-test PRIVATE shell-core Qt6::Test)
     add_test(NAME session COMMAND session-test)
+
+    qt_add_executable(application-catalog-test tests/applicationCatalogTest.cpp)
+    target_link_libraries(application-catalog-test PRIVATE shell-core Qt6::Test)
+    add_test(NAME application-catalog COMMAND application-catalog-test)
 
     qt_add_executable(shell-window-test tests/shellWindowTest.cpp)
     target_link_libraries(shell-window-test PRIVATE shell-ui Qt6::Test)

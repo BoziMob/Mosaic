@@ -99,8 +99,7 @@ python mosaic_install_app_metadata() {{
 
     directory = d.getVar("D") + d.getVar("datadir") + "/mosaic/apps/" + metadata["id"]
     os.makedirs(directory, exist_ok=True)
-    with open(os.path.join(directory, "info.yaml"), "w", encoding="utf-8") as stream:
-        stream.write("%YAML 1.2\\n---\\nformatVersion: 1\\nformatType: am-package\\n---\\n")
+    with open(os.path.join(directory, "info.json"), "w", encoding="utf-8") as stream:
         json.dump(metadata, stream, ensure_ascii=True, indent=2)
         stream.write("\\n")
 }}

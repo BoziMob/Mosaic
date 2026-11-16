@@ -16,8 +16,9 @@ int main(int argc, char *argv[])
         PamAuthenticationBackend backend;
         SessionController session(backend);
 
-        ShellWindow window;
-        QObject::connect(&window, &ShellWindow::unlockRequested, &session, &SessionController::requestUnlock);
+        ShellWindow window(catalog);
+        QObject::connect(
+                &window, &ShellWindow::unlockRequested, &session, &SessionController::requestUnlock);
 
         const auto refreshSession = [&] {
                 window.setLocked(session.isLocked());

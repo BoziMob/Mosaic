@@ -25,7 +25,10 @@ target_include_directories(shell-core PUBLIC src/applicationManager src/session 
 target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
-qt_add_library(shell-ui STATIC src/ui/ShellWindow.cpp src/ui/ShellWindow.h)
+qt_add_library(shell-ui STATIC
+    src/ui/ShellWindow.cpp src/ui/ShellWindow.h
+    src/ui/LauncherPage.cpp src/ui/LauncherPage.h
+    src/ui/ApplicationListWidget.cpp src/ui/ApplicationListWidget.h)
 target_include_directories(shell-ui PUBLIC src/ui)
 target_link_libraries(shell-ui PUBLIC Qt6::Widgets)
 target_compile_options(shell-ui PRIVATE -Wall -Wextra)

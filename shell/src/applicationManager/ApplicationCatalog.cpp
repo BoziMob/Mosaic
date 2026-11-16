@@ -31,6 +31,7 @@ QVariant ApplicationCatalog::data(const QModelIndex &index, int role) const
         }
 
         const auto &application = applications.at(index.row());
+
         switch (role) {
         case Qt::DisplayRole:
         case NameRole:
@@ -65,6 +66,7 @@ void ApplicationCatalog::loadApplicationList()
         if (!directoryInfo.exists()) {
                 return;
         }
+
         if (!directoryInfo.isDir() || !directoryInfo.isReadable()) {
                 qWarning().noquote()
                         << "Cannot read application catalogue:" << applicationDirectory;

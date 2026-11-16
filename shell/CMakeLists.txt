@@ -16,6 +16,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
 qt_standard_project_setup(REQUIRES 6.5)
 
 qt_add_library(shell-core STATIC
+    src/applicationManager/ApplicationController.cpp src/applicationManager/ApplicationController.h
     src/applicationManager/ApplicationCatalog.cpp src/applicationManager/ApplicationCatalog.h
     src/applicationManager/ApplicationInfo.h
     src/session/sessionController.cpp src/session/sessionController.h

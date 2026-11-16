@@ -1,22 +1,23 @@
 #include "ShellWindow.h"
+#include "LauncherPage.h"
 #include <QDateTime>
 #include <QLabel>
 #include <QLineEdit>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
-ShellWindow::ShellWindow(QWidget *parent)
+ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         : QWidget(parent)
         , pages(new QStackedWidget(this))
+        , launcher(new LauncherPage(applications))
         , password(new QLineEdit)
         , clock(new QLabel)
         , error(new QLabel)
 {
         setWindowTitle(tr("Mosaic"));
         resize(640, 480);
-        setStyleSheet(
-                "QWidget { background: white; color: black; }"
-                "QLineEdit { border: 2px solid gainsboro; padding: 12px; }");
+        setStyleSheet("QWidget { background: white; color: black; }"
+                      "QLineEdit { border: 2px solid gainsboro; padding: 12px; }");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(pages);
@@ -43,10 +44,7 @@ ShellWindow::ShellWindow(QWidget *parent)
         lockLayout->addWidget(error);
         lockLayout->addStretch();
         pages->addWidget(lock);
-        auto *home = new QLabel(tr("HOME"));
-        home->setAlignment(Qt::AlignCenter);
-        home->setStyleSheet("font-size: 44px;");
-        pages->addWidget(home);
+        pages->addWidget(launcher);
         clockTimer.setSingleShot(true);
         clockTimer.setTimerType(Qt::PreciseTimer);
         connect(&clockTimer, &QTimer::timeout, this, &ShellWindow::refreshClock);
@@ -69,6 +67,7 @@ void ShellWindow::setLocked(bool locked)
                 refreshClock();
         } else {
                 clockTimer.stop();
+                launcher->setFocus();
         }
 }
 

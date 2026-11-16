@@ -3,6 +3,8 @@
 #include <QTimer>
 #include <QWidget>
 
+class LauncherPage;
+class QAbstractItemModel;
 class QLabel;
 class QLineEdit;
 class QStackedWidget;
@@ -12,7 +14,7 @@ class ShellWindow : public QWidget
         Q_OBJECT
 
 public:
-        explicit ShellWindow(QWidget *parent = nullptr);
+        explicit ShellWindow(QAbstractItemModel &applications, QWidget *parent = nullptr);
 
         void setLocked(bool locked);
         void setUnlockEnabled(bool enabled);
@@ -29,6 +31,7 @@ private:
         void refreshClock();
         bool locked = true;
         QStackedWidget *pages;
+        LauncherPage *launcher;
         QLineEdit *password;
         QLabel *clock;
         QLabel *error;

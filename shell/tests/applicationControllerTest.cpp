@@ -18,12 +18,50 @@ class ApplicationControllerTest : public QObject
         std::unique_ptr<ApplicationController> controller;
         QStringList actions;
 
-        void check(State state, const QString &active, const QString &desired)
+        State state(const QString &id) const
         {
-                QCOMPARE(controller->state(), state);
-                QCOMPARE(controller->activeApplicationId(), active);
+                return controller->applicationState(id)->state;
+        }
+
+        quint64 run(const QString &id) const
+        {
+                return controller->applicationState(id)->runId;
+        }
+
+        void selection(const QString &desired, const QString &foreground)
+        {
                 QCOMPARE(controller->desiredApplicationId(), desired);
-                QCOMPARE(controller->runId() == 0, state == State::Idle);
+                QCOMPARE(controller->foregroundApplicationId(), foreground);
+        }
+
+        void useBackgroundPolicy()
+        {
+                controller = std::make_unique<ApplicationController>(
+                        *catalog, ApplicationController::Policy::Background);
+                connectActions();
+        }
+
+        void connectActions()
+        {
+                connect(controller.get(), &ApplicationController::startRequested, this,
+                        [this](const ApplicationInfo &application, quint64 id) {
+                                QCOMPARE(state(application.id), State::Starting);
+                                QCOMPARE(run(application.id), id);
+                                QCOMPARE(application.arguments, QStringList{"--test"});
+                                actions.append("start " + application.id);
+                        });
+                connect(controller.get(), &ApplicationController::stopRequested, this,
+                        [this](quint64 id) {
+                                QString applicationId;
+                                for (const QString &candidate : {"a", "b", "c"}) {
+                                        if (run(candidate) == id) {
+                                                applicationId = candidate;
+                                        }
+                                }
+                                QVERIFY(!applicationId.isEmpty());
+                                QCOMPARE(state(applicationId), State::Stopping);
+                                actions.append("stop " + applicationId);
+                        });
         }
 
 private slots:
@@ -54,279 +92,412 @@ private slots:
                 QCOMPARE(catalog->rowCount(), 3);
                 controller = std::make_unique<ApplicationController>(*catalog);
                 actions.clear();
-                connect(controller.get(), &ApplicationController::startRequested, this,
-                        [this](const ApplicationInfo &application, quint64 id) {
-                                QCOMPARE(controller->state(), State::Starting);
-                                QCOMPARE(controller->runId(), id);
-                                QCOMPARE(controller->activeApplicationId(), application.id);
-                                QCOMPARE(application.arguments, QStringList{"--test"});
-                                actions.append("start " + application.id);
-                        });
-                connect(controller.get(), &ApplicationController::stopRequested, this,
-                        [this](quint64 id) {
-                                QCOMPARE(controller->state(), State::Stopping);
-                                QCOMPARE(controller->runId(), id);
-                                actions.append("stop " + controller->activeApplicationId());
-                        });
+                connectActions();
         }
 
-        void invalidRequestsPreserveState()
+        void initialAndInvalidRequests()
         {
                 QCOMPARE(controller->catalog(), catalog.get());
-                check(State::Idle, "", "");
+                QCOMPARE(controller->policy(), ApplicationController::Policy::Terminate);
+                selection("", "");
+                QCOMPARE(state("a"), State::Idle);
+                QCOMPARE(run("a"), quint64(0));
+                QVERIFY(!controller->applicationState("missing"));
                 QSignalSpy changes(controller.get(), &ApplicationController::stateChanged);
                 QSignalSpy errors(controller.get(), &ApplicationController::errorOccurred);
+                controller->requestClose();
+                QVERIFY(controller->requestStop("a"));
+                controller->reportStarted(0);
+                controller->reportFinished(0);
                 for (const QString &id : {"", "missing", " a "}) {
                         QVERIFY(!controller->requestApplication(id));
+                        QVERIFY(!controller->requestStop(id));
                         QCOMPARE(errors.last().at(0).toString(), id);
                         QVERIFY(!errors.last().at(1).toString().isEmpty());
                 }
-                QCOMPARE(errors.size(), 3);
+                QCOMPARE(errors.size(), 6);
                 QCOMPARE(changes.size(), 0);
-                controller->requestStop();
-                controller->reportStarted(0);
-                controller->reportFinished(0);
-                check(State::Idle, "", "");
                 QVERIFY(actions.isEmpty());
                 QVERIFY(controller->requestApplication("a"));
-                const auto run = controller->runId();
                 QVERIFY(!controller->requestApplication("missing"));
-                check(State::Starting, "a", "a");
-                QCOMPARE(controller->runId(), run);
+                selection("a", "");
+                QCOMPARE(state("a"), State::Starting);
         }
 
-        void normalLifecycleAndRepeatedRequests()
+        void normalTerminateLifecycle()
         {
                 QSignalSpy changes(controller.get(), &ApplicationController::stateChanged);
-                QVERIFY(controller->requestApplication("a"));
-                const auto run = controller->runId();
-                check(State::Starting, "a", "a");
+                controller->requestApplication("a");
+                const auto id = run("a");
+                QVERIFY(id != 0);
                 controller->requestApplication("a");
                 QCOMPARE(changes.size(), 1);
-                controller->reportStarted(run);
-                check(State::Running, "a", "a");
-                controller->reportStarted(run);
+                controller->reportStarted(id);
+                selection("a", "a");
+                QCOMPARE(state("a"), State::Running);
+                controller->reportStarted(id);
                 controller->requestApplication("a");
                 QCOMPARE(changes.size(), 2);
-                controller->requestStop();
-                check(State::Stopping, "a", "");
-                controller->requestStop();
+                controller->requestClose();
+                selection("", "");
+                QCOMPARE(state("a"), State::Stopping);
+                controller->requestClose();
                 QCOMPARE(changes.size(), 3);
-                controller->reportFinished(run);
-                check(State::Idle, "", "");
+                controller->reportFinished(id);
+                QCOMPARE(state("a"), State::Idle);
+                QCOMPARE(run("a"), quint64(0));
                 QCOMPARE(changes.size(), 4);
                 QCOMPARE(actions, QStringList({"start a", "stop a"}));
         }
 
-        void switchingWaitsForTerminationAndLatestSelectionWins()
+        void terminateSwitchUsesLatestSelection()
         {
                 controller->requestApplication("a");
-                const auto run = controller->runId();
-                controller->reportStarted(run);
+                const auto a = run("a");
+                controller->reportStarted(a);
                 controller->requestApplication("b");
-                check(State::Stopping, "a", "b");
+                selection("b", "");
+                QCOMPARE(state("a"), State::Stopping);
+                QCOMPARE(state("b"), State::Idle);
                 controller->requestApplication("c");
                 controller->requestApplication("c");
-                check(State::Stopping, "a", "c");
                 QCOMPARE(actions, QStringList({"start a", "stop a"}));
-                controller->reportFinished(run);
-                check(State::Starting, "c", "c");
-                QVERIFY(controller->runId() > run);
+                controller->reportFinished(a);
+                selection("c", "");
+                QCOMPARE(state("c"), State::Starting);
+                QVERIFY(run("c") > a);
                 QCOMPARE(actions, QStringList({"start a", "stop a", "start c"}));
         }
 
-        void selectionDuringStartup()
+        void startupSelectionIsReversibleUntilStopCommitted()
         {
                 controller->requestApplication("a");
-                const auto run = controller->runId();
+                const auto a = run("a");
                 controller->requestApplication("b");
                 controller->requestApplication("c");
-                check(State::Starting, "a", "c");
+                QCOMPARE(state("a"), State::Starting);
+                QCOMPARE(state("c"), State::Idle);
+                controller->requestApplication("a");
+                controller->reportStarted(a);
+                selection("a", "a");
                 QCOMPARE(actions, QStringList{"start a"});
-                controller->reportStarted(run);
-                check(State::Stopping, "a", "c");
-                controller->reportFinished(run);
-                check(State::Starting, "c", "c");
-                QCOMPARE(actions, QStringList({"start a", "stop a", "start c"}));
         }
 
-        void selectingOriginalDuringStartupCancelsSwitch()
+        void startupSwitchWaitsAndCloseCancelsPending()
         {
                 controller->requestApplication("a");
+                const auto a = run("a");
                 controller->requestApplication("b");
-                controller->requestApplication("a");
-                controller->reportStarted(controller->runId());
-                check(State::Running, "a", "a");
-                QCOMPARE(actions, QStringList{"start a"});
-        }
-
-        void stopDuringStartup()
-        {
-                controller->requestApplication("a");
-                const auto run = controller->runId();
-                controller->requestStop();
-                check(State::Starting, "a", "");
-                QCOMPARE(actions, QStringList{"start a"});
-                controller->reportStarted(run);
-                check(State::Stopping, "a", "");
-                controller->reportFinished(run);
-                check(State::Idle, "", "");
+                controller->reportStarted(a);
+                QCOMPARE(state("a"), State::Stopping);
+                QCOMPARE(state("b"), State::Idle);
+                controller->requestClose();
+                controller->reportFinished(a);
+                selection("", "");
+                QCOMPARE(state("b"), State::Idle);
                 QCOMPARE(actions, QStringList({"start a", "stop a"}));
         }
 
-        void stopCancelsPendingSelection()
+        void explicitStopCancelsIdlePendingSelection()
         {
                 controller->requestApplication("a");
-                const auto run = controller->runId();
-                controller->reportStarted(run);
+                const auto a = run("a");
                 controller->requestApplication("b");
-                controller->requestStop();
-                controller->reportFinished(run);
-                check(State::Idle, "", "");
+                QVERIFY(controller->requestStop("b"));
+                selection("", "");
+                QCOMPARE(state("a"), State::Starting);
+                controller->reportStarted(a);
+                QCOMPARE(state("a"), State::Stopping);
+                controller->reportFinished(a);
+                QCOMPARE(state("b"), State::Idle);
                 QCOMPARE(actions, QStringList({"start a", "stop a"}));
         }
 
-        void reselectStoppingApplicationStartsFreshRun()
+        void closeDuringStartup()
         {
                 controller->requestApplication("a");
-                const auto run = controller->runId();
-                controller->reportStarted(run);
-                controller->requestStop();
+                const auto a = run("a");
+                controller->requestClose();
+                selection("", "");
+                QCOMPARE(state("a"), State::Starting);
+                QCOMPARE(actions, QStringList{"start a"});
+                controller->reportStarted(a);
+                QCOMPARE(state("a"), State::Stopping);
+                controller->reportFinished(a);
+                QCOMPARE(state("a"), State::Idle);
+        }
+
+        void reselectCommittedStop_data()
+        {
+                QTest::addColumn<bool>("background");
+                QTest::addColumn<bool>("started");
+                for (bool background : {false, true}) {
+                        QTest::newRow(background ? "background-starting" : "terminate-starting")
+                                << background << false;
+                        QTest::newRow(background ? "background-running" : "terminate-running")
+                                << background << true;
+                }
+        }
+
+        void reselectCommittedStop()
+        {
+                QFETCH(bool, background);
+                QFETCH(bool, started);
+                if (background) {
+                        useBackgroundPolicy();
+                }
                 controller->requestApplication("a");
-                controller->reportStarted(run);
-                check(State::Stopping, "a", "a");
-                controller->reportFinished(run);
-                check(State::Starting, "a", "a");
-                QVERIFY(controller->runId() > run);
+                const auto a = run("a");
+                if (started) {
+                        controller->reportStarted(a);
+                }
+                controller->requestStop("a");
+                controller->requestApplication("a");
+                selection("a", "");
+                controller->reportStarted(a);
+                QCOMPARE(state("a"), State::Stopping);
+                controller->reportFinished(a);
+                QCOMPARE(state("a"), State::Starting);
+                QVERIFY(run("a") > a);
                 QCOMPARE(actions, QStringList({"start a", "stop a", "start a"}));
         }
 
         void failureAndManualRetry_data()
         {
-                QTest::addColumn<bool>("started");
-                QTest::newRow("failed-start") << false;
-                QTest::newRow("crash") << true;
+                reselectCommittedStop_data();
         }
 
         void failureAndManualRetry()
         {
+                QFETCH(bool, background);
                 QFETCH(bool, started);
+                if (background) {
+                        useBackgroundPolicy();
+                }
                 QSignalSpy errors(controller.get(), &ApplicationController::errorOccurred);
                 controller->requestApplication("a");
-                const auto run = controller->runId();
+                const auto a = run("a");
                 if (started) {
-                        controller->reportStarted(run);
+                        controller->reportStarted(a);
                 }
-                controller->reportFinished(run, "failure");
-                check(State::Idle, "", "");
+                controller->reportFinished(a, "failure");
+                selection("", "");
+                QCOMPARE(state("a"), State::Idle);
                 QCOMPARE(errors.size(), 1);
                 QCOMPARE(errors.first().at(0).toString(), QString("a"));
                 QCOMPARE(errors.first().at(1).toString(), QString("failure"));
                 QCOMPARE(actions, QStringList{"start a"});
                 controller->requestApplication("a");
-                QVERIFY(controller->runId() > run);
-                check(State::Starting, "a", "a");
-        }
-
-        void normalExitReturnsIdleWithoutError()
-        {
-                QSignalSpy errors(controller.get(), &ApplicationController::errorOccurred);
-                controller->requestApplication("a");
-                const auto run = controller->runId();
-                controller->reportStarted(run);
-                controller->reportFinished(run);
-                check(State::Idle, "", "");
-                QVERIFY(errors.isEmpty());
-                QCOMPARE(actions, QStringList{"start a"});
+                QVERIFY(run("a") > a);
         }
 
         void failedStartPreservesDifferentPendingSelection()
         {
                 controller->requestApplication("a");
-                const auto run = controller->runId();
+                const auto a = run("a");
                 controller->requestApplication("b");
-                controller->reportFinished(run, "failed start");
-                check(State::Starting, "b", "b");
+                controller->reportFinished(a, "failed start");
+                selection("b", "");
+                QCOMPARE(state("b"), State::Starting);
                 QCOMPARE(actions, QStringList({"start a", "start b"}));
         }
 
-        void staleAndDuplicateReports()
+        void normalExitAndStaleReports()
         {
-                controller->requestApplication("a");
-                const auto oldRun = controller->runId();
-                controller->reportFinished(oldRun);
-                controller->requestApplication("a");
-                const auto run = controller->runId();
-                QSignalSpy changes(controller.get(), &ApplicationController::stateChanged);
                 QSignalSpy errors(controller.get(), &ApplicationController::errorOccurred);
-                for (quint64 stale : {quint64(0), oldRun, run + 1}) {
+                controller->requestApplication("a");
+                const auto old = run("a");
+                controller->reportStarted(old);
+                controller->reportFinished(old);
+                selection("", "");
+                QVERIFY(errors.isEmpty());
+                controller->requestApplication("a");
+                const auto a = run("a");
+                QSignalSpy changes(controller.get(), &ApplicationController::stateChanged);
+                for (quint64 stale : {quint64(0), old, a + 1}) {
                         controller->reportStarted(stale);
                         controller->reportFinished(stale, "stale");
                 }
-                check(State::Starting, "a", "a");
+                QCOMPARE(state("a"), State::Starting);
+                QCOMPARE(changes.size(), 0);
+                controller->reportStarted(a);
+                controller->reportStarted(a);
+                QCOMPARE(changes.size(), 1);
+                controller->reportFinished(a);
+                controller->reportFinished(a, "duplicate");
+                QCOMPARE(changes.size(), 2);
+                QVERIFY(errors.isEmpty());
+        }
+
+        void backgroundCloseAndReopenRetainsRun()
+        {
+                useBackgroundPolicy();
+                QCOMPARE(controller->policy(), ApplicationController::Policy::Background);
+                controller->requestApplication("a");
+                const auto a = run("a");
+                controller->reportStarted(a);
+                controller->requestClose();
+                selection("", "");
+                QCOMPARE(state("a"), State::Running);
+                controller->requestApplication("a");
+                selection("a", "a");
+                QCOMPARE(run("a"), a);
+                QCOMPARE(actions, QStringList{"start a"});
+        }
+
+        void backgroundConcurrentStartsAndLatestForeground()
+        {
+                useBackgroundPolicy();
+                controller->requestApplication("a");
+                const auto a = run("a");
+                controller->requestApplication("b");
+                const auto b = run("b");
+                QVERIFY(b > a);
+                controller->requestApplication("c");
+                const auto c = run("c");
+                QVERIFY(c > b);
+                selection("c", "");
+                controller->reportStarted(b);
+                selection("c", "");
+                controller->reportStarted(c);
+                selection("c", "c");
+                controller->reportStarted(a);
+                selection("c", "c");
+                QCOMPARE(state("a"), State::Running);
+                QCOMPARE(state("b"), State::Running);
+                controller->requestApplication("a");
+                selection("a", "a");
+                QCOMPARE(run("a"), a);
+                QCOMPARE(actions, QStringList({"start a", "start b", "start c"}));
+        }
+
+        void backgroundCloseDuringStartup()
+        {
+                useBackgroundPolicy();
+                controller->requestApplication("a");
+                const auto a = run("a");
+                controller->requestClose();
+                controller->reportStarted(a);
+                selection("", "");
+                QCOMPARE(state("a"), State::Running);
+                controller->requestApplication("a");
+                selection("a", "a");
+                QCOMPARE(run("a"), a);
+                QCOMPARE(actions, QStringList{"start a"});
+        }
+
+        void backgroundExplicitStopIsIndependent()
+        {
+                useBackgroundPolicy();
+                controller->requestApplication("a");
+                const auto a = run("a");
+                controller->requestApplication("b");
+                const auto b = run("b");
+                controller->reportStarted(b);
+                controller->requestStop("a");
+                controller->requestStop("a");
+                selection("b", "b");
+                controller->reportStarted(a);
+                QCOMPARE(state("a"), State::Stopping);
+                selection("b", "b");
+                controller->reportFinished(a);
+                QCOMPARE(state("a"), State::Idle);
+                selection("b", "b");
+                QCOMPARE(run("b"), b);
+                QCOMPARE(actions, QStringList({"start a", "start b", "stop a"}));
+        }
+
+        void backgroundFailureIsolationAndStaleEvents()
+        {
+                useBackgroundPolicy();
+                controller->requestApplication("a");
+                const auto a = run("a");
+                controller->requestApplication("b");
+                const auto b = run("b");
+                controller->reportStarted(b);
+                controller->reportFinished(a, "startup failure");
+                selection("b", "b");
+                controller->requestApplication("a");
+                const auto retry = run("a");
+                controller->reportStarted(retry);
+                controller->requestApplication("b");
+                controller->reportFinished(retry, "background crash");
+                selection("b", "b");
+                QSignalSpy changes(controller.get(), &ApplicationController::stateChanged);
+                QSignalSpy errors(controller.get(), &ApplicationController::errorOccurred);
+                controller->reportStarted(a);
+                controller->reportFinished(a, "stale a");
+                controller->reportStarted(retry);
+                controller->reportFinished(retry, "stale retry");
                 QCOMPARE(changes.size(), 0);
                 QCOMPARE(errors.size(), 0);
-                controller->reportStarted(run);
-                controller->reportStarted(run);
-                QCOMPARE(changes.size(), 1);
-                controller->reportFinished(run);
-                controller->reportFinished(run, "duplicate");
-                QCOMPARE(changes.size(), 2);
-                QCOMPARE(errors.size(), 0);
+                QCOMPARE(run("b"), b);
+                controller->reportFinished(b, "foreground crash");
+                selection("", "");
+                QCOMPARE(state("b"), State::Idle);
         }
 
-        void reentrantStateChangesDispatchActionsOnce()
+        void reentrantInitialCloseAndSynchronousExecutor()
         {
                 connect(controller.get(), &ApplicationController::stateChanged, this, [this] {
-                        if (controller->state() == State::Starting
+                        if (state("a") == State::Starting
                             && controller->desiredApplicationId() == "a") {
-                                // Reports before the start action are invalid
-                                controller->reportStarted(controller->runId());
-                                controller->reportFinished(controller->runId());
-                                controller->requestStop();
-                        } else if (controller->state() == State::Stopping
-                                   && controller->desiredApplicationId().isEmpty()) {
-                                controller->requestApplication("b");
+                                controller->reportStarted(run("a"));
+                                controller->reportFinished(run("a"));
+                                controller->requestClose();
                         }
                 });
+                connect(controller.get(), &ApplicationController::startRequested, this,
+                        [this](const ApplicationInfo &, quint64 id) { controller->reportStarted(id); });
+                connect(controller.get(), &ApplicationController::stopRequested, this,
+                        [this](quint64 id) { controller->reportFinished(id); });
                 controller->requestApplication("a");
-                check(State::Starting, "a", "");
-                controller->reportStarted(controller->runId());
-                check(State::Stopping, "a", "b");
+                selection("", "");
+                QCOMPARE(state("a"), State::Idle);
                 QCOMPARE(actions, QStringList({"start a", "stop a"}));
-                controller->reportFinished(controller->runId());
-                check(State::Starting, "b", "b");
-                QCOMPARE(actions, QStringList({"start a", "stop a", "start b"}));
+                controller->requestApplication("b");
+                selection("b", "b");
+                controller->requestApplication("c");
+                selection("c", "c");
+                QCOMPARE(actions, QStringList({"start a", "stop a", "start b", "stop b", "start c"}));
         }
 
-        void reentrantFinishReplacesRunBeforeOldStopAction()
+        void reentrantFinishReplacesAttemptBeforeOldStop()
         {
                 controller->requestApplication("a");
-                const auto oldRun = controller->runId();
-                controller->reportStarted(oldRun);
-                connect(controller.get(), &ApplicationController::stateChanged, this, [this, oldRun] {
-                        if (controller->state() == State::Stopping && controller->runId() == oldRun) {
-                                controller->reportFinished(oldRun);
+                const auto a = run("a");
+                controller->reportStarted(a);
+                connect(controller.get(), &ApplicationController::stateChanged, this, [this, a] {
+                        if (state("a") == State::Stopping && run("a") == a) {
+                                controller->reportFinished(a);
                         }
                 });
                 controller->requestApplication("b");
-                check(State::Starting, "b", "b");
+                selection("b", "");
+                QCOMPARE(state("b"), State::Starting);
                 QCOMPARE(actions, QStringList({"start a", "start b"}));
         }
 
-        void synchronousExecutorReports()
+        void backgroundReentrantSelectionAndSynchronousReports()
         {
+                useBackgroundPolicy();
+                connect(controller.get(), &ApplicationController::stateChanged, this, [this] {
+                        if (controller->desiredApplicationId() == "a") {
+                                controller->requestApplication("b");
+                        }
+                });
                 connect(controller.get(), &ApplicationController::startRequested, this,
-                        [this](const ApplicationInfo &, quint64 run) { controller->reportStarted(run); });
+                        [this](const ApplicationInfo &, quint64 id) { controller->reportStarted(id); });
                 connect(controller.get(), &ApplicationController::stopRequested, this,
-                        [this](quint64 run) { controller->reportFinished(run); });
+                        [this](quint64 id) { controller->reportFinished(id); });
                 controller->requestApplication("a");
-                check(State::Running, "a", "a");
-                controller->requestApplication("b");
-                check(State::Running, "b", "b");
-                controller->requestStop();
-                check(State::Idle, "", "");
-                QCOMPARE(actions, QStringList({"start a", "stop a", "start b", "stop b"}));
+                selection("b", "b");
+                QCOMPARE(state("a"), State::Running);
+                QCOMPARE(state("b"), State::Running);
+                controller->requestStop("a");
+                selection("b", "b");
+                QCOMPARE(state("a"), State::Idle);
+                QCOMPARE(actions, QStringList({"start a", "start b", "stop a"}));
         }
 };
 

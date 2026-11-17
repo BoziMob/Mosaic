@@ -1,7 +1,9 @@
 #pragma once
 
 #include "ApplicationInfo.h"
+#include <QMap>
 #include <QObject>
+#include <optional>
 
 class ApplicationCatalog;
 
@@ -10,20 +12,33 @@ class ApplicationController : public QObject
         Q_OBJECT
 
 public:
+        enum class Policy { Terminate, Background };
+        Q_ENUM(Policy)
         enum class State { Idle, Starting, Running, Stopping };
         Q_ENUM(State)
+        struct ApplicationState {
+                State state = State::Idle;
+                quint64 runId = 0;
+        };
 
-        explicit ApplicationController(ApplicationCatalog &catalog, QObject *parent = nullptr);
+        explicit ApplicationController(
+                ApplicationCatalog &catalog, Policy policy = Policy::Terminate,
+                QObject *parent = nullptr);
 
         ApplicationCatalog *catalog() const;
-        State state() const;
-        QString activeApplicationId() const;
+        Policy policy() const;
+        // Unknown IDs return nullopt, registered idle applications return {Idle, 0}
+        std::optional<ApplicationState> applicationState(const QString &id) const;
         QString desiredApplicationId() const;
-        quint64 runId() const;
+        QString foregroundApplicationId() const;
 
+        // Requests and execution reports must run on the controller's owning thread
         bool requestApplication(const QString &id);
-        void requestStop();
+        void requestClose();
+        bool requestStop(const QString &id);
+        // Reports are accepted only after startRequested for the matching run
         void reportStarted(quint64 runId);
+        // Completion guarantees the attempt has terminated or can never start later
         void reportFinished(quint64 runId, const QString &errorMessage = {});
 
 signals:
@@ -33,15 +48,23 @@ signals:
         void errorOccurred(const QString &applicationId, const QString &message);
 
 private:
-        void beginStart(const ApplicationInfo &application);
+        struct Attempt {
+                State state = State::Starting;
+                quint64 runId = 0;
+                bool startIssued = false;
+                bool stopIssued = false;
+                bool terminationRequested = false;
+        };
+
+        bool validateApplication(const QString &id);
+        QString applicationIdForRun(quint64 runId) const;
+        void reconcile();
         void notifyStateChanged();
 
         ApplicationCatalog &applicationCatalog;
-        State lifecycleState = State::Idle;
-        ApplicationInfo activeApplication;
+        const Policy lifecyclePolicy;
+        QMap<QString, Attempt> attempts;
         QString desiredId;
-        quint64 currentRunId = 0;
+        QString foregroundId;
         quint64 lastRunId = 0;
-        bool startIssued = false;
-        bool stopIssued = false;
 };

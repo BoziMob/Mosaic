@@ -35,3 +35,9 @@ decisions using Qt Core.
 ``shell/src/ui/`` contains the Widgets presentation. It renders supplied state
 and emits user requests. ``src/main.cpp`` connects the window to the session
 controller and selects the PAM authentication backend.
+
+``MOSAIC_APP_LIFECYCLE`` selects the immutable policy used by
+``ApplicationController``. ``Terminate`` (default) waits for termination before switching, while
+``Background`` retains previously selected applications. Process state is
+separate from foreground selection. ``requestClose()`` returns home and follows
+the policy, while ``requestStop(id)`` always requests termination.

@@ -2,9 +2,11 @@
 #include "ApplicationCatalog.h"
 #include <QThread>
 
-ApplicationController::ApplicationController(ApplicationCatalog &catalog, QObject *parent)
+ApplicationController::ApplicationController(
+        ApplicationCatalog &catalog, Policy policy, QObject *parent)
         : QObject(parent)
         , applicationCatalog(catalog)
+        , lifecyclePolicy(policy)
 {}
 
 ApplicationCatalog *ApplicationController::catalog() const
@@ -12,14 +14,20 @@ ApplicationCatalog *ApplicationController::catalog() const
         return &applicationCatalog;
 }
 
-ApplicationController::State ApplicationController::state() const
+ApplicationController::Policy ApplicationController::policy() const
 {
-        return lifecycleState;
+        return lifecyclePolicy;
 }
 
-QString ApplicationController::activeApplicationId() const
+std::optional<ApplicationController::ApplicationState>
+ApplicationController::applicationState(const QString &id) const
 {
-        return activeApplication.id;
+        if (!applicationCatalog.findById(id)) {
+                return std::nullopt;
+        }
+        const auto attempt = attempts.constFind(id);
+        return attempt == attempts.cend() ? ApplicationState{}
+                                         : ApplicationState{attempt->state, attempt->runId};
 }
 
 QString ApplicationController::desiredApplicationId() const
@@ -27,98 +35,170 @@ QString ApplicationController::desiredApplicationId() const
         return desiredId;
 }
 
-quint64 ApplicationController::runId() const
+QString ApplicationController::foregroundApplicationId() const
 {
-        return currentRunId;
+        return foregroundId;
+}
+
+bool ApplicationController::validateApplication(const QString &id)
+{
+        if (id.isEmpty() || !applicationCatalog.findById(id)) {
+                emit errorOccurred(id, QStringLiteral("Unknown application ID: ") + id);
+                return false;
+        }
+        return true;
 }
 
 bool ApplicationController::requestApplication(const QString &id)
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        const auto application = applicationCatalog.findById(id);
-        if (id.isEmpty() || !application) {
-                emit errorOccurred(id, QStringLiteral("Unknown application ID: ") + id);
+        if (!validateApplication(id)) {
                 return false;
         }
         if (desiredId == id) {
                 return true;
         }
         desiredId = id;
-        if (lifecycleState == State::Idle) {
-                beginStart(*application);
-        } else if (lifecycleState == State::Running && activeApplication.id != desiredId) {
-                lifecycleState = State::Stopping;
-        }
+        reconcile();
         notifyStateChanged();
         return true;
 }
 
-void ApplicationController::requestStop()
+void ApplicationController::requestClose()
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        if (desiredId.isEmpty()) {
+        if (desiredId.isEmpty() && foregroundId.isEmpty()) {
                 return;
         }
         desiredId.clear();
-        if (lifecycleState == State::Running) {
-                lifecycleState = State::Stopping;
+        if (lifecyclePolicy == Policy::Terminate) {
+                for (auto &attempt : attempts) {
+                        attempt.terminationRequested = true;
+                }
         }
+        reconcile();
         notifyStateChanged();
+}
+
+bool ApplicationController::requestStop(const QString &id)
+{
+        Q_ASSERT(QThread::currentThread() == thread());
+        if (!validateApplication(id)) {
+                return false;
+        }
+        bool changed = false;
+        {
+                auto attempt = attempts.find(id);
+                if (attempt != attempts.end() && !attempt->terminationRequested) {
+                        attempt->terminationRequested = true;
+                        changed = true;
+                }
+        }
+        if (desiredId == id) {
+                desiredId.clear();
+                changed = true;
+        }
+        if (changed) {
+                reconcile();
+                notifyStateChanged();
+        }
+        return true;
+}
+
+QString ApplicationController::applicationIdForRun(quint64 runId) const
+{
+        for (auto attempt = attempts.cbegin(); attempt != attempts.cend(); ++attempt) {
+                if (attempt->runId == runId) {
+                        return attempt.key();
+                }
+        }
+        return {};
 }
 
 void ApplicationController::reportStarted(quint64 runId)
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        if (runId != currentRunId || !startIssued || lifecycleState != State::Starting) {
+        const QString id = applicationIdForRun(runId);
+        const auto attempt = attempts.value(id);
+        if (id.isEmpty() || !attempt.startIssued || attempt.state != State::Starting) {
                 return;
         }
-        lifecycleState = desiredId == activeApplication.id ? State::Running : State::Stopping;
+        attempts[id].state = State::Running;
+        reconcile();
         notifyStateChanged();
 }
 
 void ApplicationController::reportFinished(quint64 runId, const QString &errorMessage)
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        if (runId != currentRunId || !startIssued || lifecycleState == State::Idle) {
+        const QString id = applicationIdForRun(runId);
+        const auto attempt = attempts.value(id);
+        if (id.isEmpty() || !attempt.startIssued) {
                 return;
         }
-        const QString finishedId = activeApplication.id;
-        if (lifecycleState != State::Stopping && desiredId == finishedId) {
+        if (desiredId == id && !attempt.terminationRequested) {
                 desiredId.clear();
         }
-        lifecycleState = State::Idle;
-        activeApplication = {};
-        currentRunId = 0;
-        startIssued = false;
-        stopIssued = false;
-        if (!desiredId.isEmpty()) {
-                beginStart(*applicationCatalog.findById(desiredId));
-        }
+        attempts.remove(id);
+        reconcile();
         notifyStateChanged();
         if (!errorMessage.isEmpty()) {
-                emit errorOccurred(finishedId, errorMessage);
+                emit errorOccurred(id, errorMessage);
         }
 }
 
-void ApplicationController::beginStart(const ApplicationInfo &application)
+void ApplicationController::reconcile()
 {
-        activeApplication = application;
-        currentRunId = ++lastRunId;
-        lifecycleState = State::Starting;
-        startIssued = false;
-        stopIssued = false;
+        foregroundId.clear();
+        for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
+                if (attempt->state == State::Running) {
+                        if (lifecyclePolicy == Policy::Terminate && attempt.key() != desiredId) {
+                                attempt->terminationRequested = true;
+                        }
+                        if (attempt->terminationRequested) {
+                                attempt->state = State::Stopping;
+                        } else if (attempt.key() == desiredId) {
+                                foregroundId = desiredId;
+                        }
+                }
+        }
+        if (!desiredId.isEmpty() && !attempts.contains(desiredId)
+            && (lifecyclePolicy == Policy::Background || attempts.isEmpty())) {
+                Attempt attempt;
+                attempt.runId = ++lastRunId;
+                attempts.insert(desiredId, attempt);
+        }
 }
 
 void ApplicationController::notifyStateChanged()
 {
         emit stateChanged();
-        // A direct signal handler may have changed the run or dispatched its action
-        if (lifecycleState == State::Starting && !startIssued) {
-                startIssued = true;
-                const auto application = activeApplication;
-                emit startRequested(application, currentRunId);
-        } else if (lifecycleState == State::Stopping && !stopIssued) {
-                stopIssued = true;
-                emit stopRequested(currentRunId);
+        // Recheck after every signal because direct handlers can replace attempts
+        while (true) {
+                QString id;
+                quint64 runId = 0;
+                bool start = false;
+                for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
+                        if (attempt->state == State::Starting && !attempt->startIssued) {
+                                attempt->startIssued = true;
+                                start = true;
+                        } else if (attempt->state == State::Stopping && !attempt->stopIssued) {
+                                attempt->stopIssued = true;
+                        } else {
+                                continue;
+                        }
+                        id = attempt.key();
+                        runId = attempt->runId;
+                        break;
+                }
+                if (id.isEmpty()) {
+                        return;
+                }
+                if (start) {
+                        const auto application = *applicationCatalog.findById(id);
+                        emit startRequested(application, runId);
+                } else {
+                        emit stopRequested(runId);
+                }
         }
 }

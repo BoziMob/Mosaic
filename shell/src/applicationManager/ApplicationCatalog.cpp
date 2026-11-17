@@ -60,6 +60,16 @@ QHash<int, QByteArray> ApplicationCatalog::roleNames() const
         return roles;
 }
 
+std::optional<ApplicationInfo> ApplicationCatalog::findById(const QString &id) const
+{
+        for (const auto &application : applications) {
+                if (application.id == id) {
+                        return application;
+                }
+        }
+        return std::nullopt;
+}
+
 void ApplicationCatalog::loadApplicationList()
 {
         const QFileInfo directoryInfo(applicationDirectory);

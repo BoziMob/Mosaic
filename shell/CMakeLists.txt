@@ -49,6 +49,10 @@ if(BUILD_TESTING)
     target_link_libraries(application-catalog-test PRIVATE shell-core Qt6::Test)
     add_test(NAME application-catalog COMMAND application-catalog-test)
 
+    qt_add_executable(application-controller-test tests/applicationControllerTest.cpp)
+    target_link_libraries(application-controller-test PRIVATE shell-core Qt6::Test)
+    add_test(NAME application-controller COMMAND application-controller-test)
+
     qt_add_executable(shell-window-test tests/shellWindowTest.cpp)
     target_link_libraries(shell-window-test PRIVATE shell-ui Qt6::Test)
     add_test(NAME shell-window COMMAND shell-window-test -platform offscreen)

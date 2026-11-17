@@ -30,7 +30,8 @@ launcher integration. Systemd manages background services independently.
 Shell components
 ----------------
 
-``shell-core`` owns session state and authentication decisions using Qt Core.
+``shell-core`` owns application lifecycle, session state and authentication
+decisions using Qt Core.
 ``shell/src/ui/`` contains the Widgets presentation. It renders supplied state
 and emits user requests. ``src/main.cpp`` connects the window to the session
 controller and selects the PAM authentication backend.

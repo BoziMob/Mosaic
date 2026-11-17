@@ -5,6 +5,7 @@
 #include <QList>
 #include <QString>
 #include <QVariant>
+#include <optional>
 
 class ApplicationCatalog : public QAbstractListModel
 {
@@ -27,6 +28,7 @@ public:
         int rowCount(const QModelIndex &parent = QModelIndex()) const override;
         QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
         QHash<int, QByteArray> roleNames() const override;
+        std::optional<ApplicationInfo> findById(const QString &id) const;
 
 private:
         void loadApplicationList();

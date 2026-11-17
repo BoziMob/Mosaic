@@ -107,6 +107,18 @@ private slots:
                 ApplicationCatalog other(directory.path());
                 QVERIFY(!catalog.data(other.index(0)).isValid());
 
+                auto found = catalog.findById("example");
+                QVERIFY(found.has_value());
+                QCOMPARE(found->id, QString("example"));
+                QCOMPARE(found->name, QString("Example æøå"));
+                QCOMPARE(found->version, QString("1.2.3"));
+                QCOMPARE(found->executable, executable);
+                QCOMPARE(found->arguments, arguments);
+                found->name = "Changed copy";
+                QCOMPARE(catalog.findById("example")->name, QString("Example æøå"));
+                QVERIFY(!catalog.findById("").has_value());
+                QVERIFY(!catalog.findById("missing").has_value());
+
                 const auto roles = catalog.roleNames();
                 QCOMPARE(roles.value(Qt::DisplayRole), QByteArray("display"));
                 QCOMPARE(roles.value(ApplicationCatalog::IdRole), QByteArray("id"));

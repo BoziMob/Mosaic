@@ -12,7 +12,7 @@ jobs:
   dry-run:
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, ARM64, mosaic-yocto-dry-run]
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:

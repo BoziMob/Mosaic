@@ -106,6 +106,11 @@ current shell. You can also source it by absolute path from another directory:
 Use the same command to re-enter the environment. Existing ``build/conf/`` files
 are preserved.
 
+The build template enables BitBake disk monitoring with ``BB_DISKMON_DIRS``.
+BitBake stops scheduling tasks when free space or inodes run low and halts the
+build at critical thresholds. If the monitor stops a build, free space on the
+filesystem named in the message and retry.
+
 Build dev and prod images
 -------------------------
 

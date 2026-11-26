@@ -1,0 +1,33 @@
+name: Yocto dry run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, ARM64, mosaic-yocto-dry-run]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Dry-run Mosaic image profiles
+        shell: bash
+        env:
+          LANG: en_US.UTF-8
+          LC_ALL: en_US.UTF-8
+        run: |
+          source ./setup-build-env
+          printf '%s\n' 'BB_NUMBER_PARSE_THREADS = "2"' 'BB_NUMBER_THREADS = "2"' > conf/ci-dry-run.conf
+
+          for profile in qemu-dev qemu-prod stm32mp135f-dk-dev stm32mp135f-dk-prod; do
+            echo "Checking $profile"
+            mosaic-build --dry-run --skip-setscene -R conf/ci-dry-run.conf "mc:$profile:mosaic-image"
+          done

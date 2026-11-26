@@ -13,7 +13,9 @@ SRC_URI = " \
 "
 S = "${UNPACKDIR}/shell"
 
-inherit qt6-cmake
+inherit qt6-cmake features_check
+
+REQUIRED_DISTRO_FEATURES = "pam"
 
 EXTRA_OECMAKE += "-DBUILD_TESTING=OFF"
 

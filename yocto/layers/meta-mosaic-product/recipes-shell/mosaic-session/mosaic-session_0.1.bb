@@ -11,7 +11,9 @@ S = "${UNPACKDIR}"
 
 COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco)$"
 
-inherit systemd useradd
+inherit systemd useradd features_check
+
+REQUIRED_DISTRO_FEATURES = "systemd"
 
 RDEPENDS:${PN} = "shell qtbase-plugins ttf-dejavu-sans"
 

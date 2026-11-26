@@ -25,9 +25,10 @@ jobs:
           LC_ALL: en_US.UTF-8
         run: |
           source ./setup-build-env
-          printf '%s\n' 'BB_NUMBER_PARSE_THREADS = "2"' 'BB_NUMBER_THREADS = "2"' > conf/ci-dry-run.conf
+          cp "$GITHUB_WORKSPACE/yocto/ci/auto.conf" conf/auto.conf
 
-          for profile in qemu-dev qemu-prod stm32mp135f-dk-dev stm32mp135f-dk-prod; do
-            echo "Checking $profile"
-            mosaic-build --dry-run --skip-setscene -R conf/ci-dry-run.conf "mc:$profile:mosaic-image"
-          done
+          mosaic-build --dry-run --skip-setscene \
+            mc:qemu-dev:mosaic-image \
+            mc:qemu-prod:mosaic-image \
+            mc:stm32mp135f-dk-dev:mosaic-image \
+            mc:stm32mp135f-dk-prod:mosaic-image

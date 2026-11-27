@@ -12,7 +12,8 @@ int main(int argc, char *argv[])
         QApplication::setStyle("Fusion");
 
         ApplicationCatalog catalog;
-        ApplicationController applicationController(catalog);
+        ApplicationController
+                applicationController(catalog, ApplicationController::Policy::MOSAIC_APP_POLICY);
         ApplicationProcessRunner processRunner(applicationController);
 
         PamAuthenticationBackend backend;

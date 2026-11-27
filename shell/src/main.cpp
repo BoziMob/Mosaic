@@ -1,5 +1,6 @@
 #include "ApplicationCatalog.h"
 #include "ApplicationController.h"
+#include "ApplicationProcessRunner.h"
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
 #include "sessionController.h"
@@ -12,6 +13,7 @@ int main(int argc, char *argv[])
 
         ApplicationCatalog catalog;
         ApplicationController applicationController(catalog);
+        ApplicationProcessRunner processRunner(applicationController);
 
         PamAuthenticationBackend backend;
         SessionController session(backend);

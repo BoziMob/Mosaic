@@ -16,6 +16,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
 qt_standard_project_setup(REQUIRES 6.5)
 
 qt_add_library(shell-core STATIC
+    src/applicationManager/ApplicationProcessRunner.cpp src/applicationManager/ApplicationProcessRunner.h
     src/applicationManager/ApplicationController.cpp src/applicationManager/ApplicationController.h
     src/applicationManager/ApplicationCatalog.cpp src/applicationManager/ApplicationCatalog.h
     src/applicationManager/ApplicationInfo.h
@@ -56,4 +57,11 @@ if(BUILD_TESTING)
     qt_add_executable(shell-window-test tests/shellWindowTest.cpp)
     target_link_libraries(shell-window-test PRIVATE shell-ui Qt6::Test)
     add_test(NAME shell-window COMMAND shell-window-test -platform offscreen)
+
+    qt_add_executable(process-runner-child tests/processRunnerChild.cpp)
+    target_link_libraries(process-runner-child PRIVATE Qt6::Core)
+    qt_add_executable(application-process-runner-test tests/applicationProcessRunnerTest.cpp)
+    target_link_libraries(application-process-runner-test PRIVATE shell-core Qt6::Test)
+    add_dependencies(application-process-runner-test process-runner-child)
+    add_test(NAME application-process-runner COMMAND application-process-runner-test)
 endif()

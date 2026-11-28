@@ -22,8 +22,8 @@ if(NOT PAM_INCLUDE_DIR OR NOT PAM_LIBRARY)
     message(FATAL_ERROR "PAM development files not found")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Concurrent)
-qt_standard_project_setup(REQUIRES 6.5)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent)
+qt_standard_project_setup(REQUIRES 6.7)
 
 qt_add_library(shell-core STATIC
     src/applicationManager/ApplicationProcessRunner.cpp src/applicationManager/ApplicationProcessRunner.h
@@ -53,7 +53,7 @@ target_compile_options(app PRIVATE -Wall -Wextra)
 
 include(CTest)
 if(BUILD_TESTING)
-    find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.7 REQUIRED COMPONENTS Test)
     qt_add_executable(session-test tests/sessionTest.cpp)
     target_link_libraries(session-test PRIVATE shell-core Qt6::Test)
     add_test(NAME session COMMAND session-test)

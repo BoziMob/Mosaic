@@ -199,7 +199,7 @@ A missing environment file or failed display startup fails the service.
 Native shell development
 ------------------------
 
-With Qt 6.5 or newer, CMake, a C++17 compiler and PAM development files installed,
+With Qt 6.7 or newer, CMake, a C++17 compiler and PAM development files installed,
 build the shell independently of Yocto from the repository root:
 
 .. code-block:: bash

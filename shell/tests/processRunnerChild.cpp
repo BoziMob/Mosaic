@@ -1,5 +1,6 @@
 #include <QCoreApplication>
 #include <QFile>
+#include <QProcess>
 #include <QSaveFile>
 #include <QTimer>
 
@@ -16,14 +17,27 @@ int main(int argc, char *argv[])
                 return 2;
         }
 #ifdef Q_OS_UNIX
-        if (args.at(2) == "ignore-term") {
+        if (args.at(2) == "ignore-term" || args.at(2) == "helper") {
                 std::signal(SIGTERM, SIG_IGN);
         }
 #endif
+        QProcess helper;
+        if (args.at(2) == "run-with-helper") {
+                helper.start(QCoreApplication::applicationFilePath(),
+                             {args.at(1) + ".helper", "helper", "0"});
+                if (!helper.waitForStarted()) {
+                        return 5;
+                }
+        }
         QSaveFile ready(args.at(1));
         if (!ready.open(QIODevice::WriteOnly)) {
                 return 3;
         }
+#ifdef Q_OS_UNIX
+        if (args.at(2) == "helper") {
+                ready.write(QByteArray::number(::getpid()));
+        }
+#endif
         for (int i = 4; i < args.size(); ++i) {
                 ready.write(args.at(i).toUtf8() + '\n');
         }

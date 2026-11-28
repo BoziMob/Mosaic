@@ -4,6 +4,9 @@
 #include <QThread>
 #include <QTimer>
 
+#include <cerrno>
+#include <csignal>
+
 ApplicationProcessRunner::ApplicationProcessRunner(ApplicationController &controller)
         : controller(controller)
 {
@@ -18,6 +21,12 @@ ApplicationProcessRunner::ApplicationProcessRunner(ApplicationController &contro
                 &ApplicationProcessRunner::stop);
 }
 
+ApplicationProcessRunner::~ApplicationProcessRunner()
+{
+        for (auto &run : runs)
+                signalGroup(run, SIGKILL);
+}
+
 void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64 runId)
 {
         auto *process = new QProcess(this);
@@ -25,9 +34,11 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
         process->setArguments(application.arguments);
         process->setProcessChannelMode(QProcess::ForwardedChannels);
         process->setStandardInputFile(QProcess::nullDevice());
-        runs.insert(runId, {process, false});
+        process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+        runs.insert(runId, {.process = process});
 
-        connect(process, &QProcess::started, this, [this, runId] {
+        connect(process, &QProcess::started, this, [this, runId, process] {
+                runs[runId].processGroup = static_cast<pid_t>(process->processId());
                 controller.reportStarted(runId);
         });
         connect(process,
@@ -49,32 +60,79 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
 
 void ApplicationProcessRunner::stop(quint64 runId)
 {
-        constexpr int terminationGracePeriodMs = 1000;
-
         auto it = runs.find(runId);
         if (it == runs.end() || it->expectedStop) {
                 return;
         }
         it->expectedStop = true;
-        QProcess *process = it->process;
-        QTimer::singleShot(terminationGracePeriodMs, process, [process] {
-                if (process->state() != QProcess::NotRunning) {
-                        process->kill();
+        stopGroup(runId, *it);
+}
+
+bool ApplicationProcessRunner::signalGroup(Run &run, int signal)
+{
+        if (run.processGroup <= 1) {
+                return false;
+        }
+        if (kill(-run.processGroup, signal) == 0) {
+                return true;
+        }
+        const int error = errno;
+        if (error == ESRCH) {
+                run.processGroup = 0;
+                return false;
+        }
+        if (signal != 0) {
+                qWarning("Could not send signal %d to application process group %d (errno %d)",
+                         signal, static_cast<int>(run.processGroup), error);
+        }
+        return true;
+}
+
+void ApplicationProcessRunner::stopGroup(quint64 runId, Run &run)
+{
+        constexpr int terminationGracePeriodMs = 1000;
+        if (run.groupShutdownStarted || !signalGroup(run, SIGTERM)) {
+                return;
+        }
+        run.groupShutdownStarted = true;
+        QTimer::singleShot(terminationGracePeriodMs, run.process, [this, runId] {
+                if (const auto it = runs.find(runId); it != runs.end()) {
+                        signalGroup(*it, SIGKILL);
                 }
         });
-        process->terminate();
 }
 
 void ApplicationProcessRunner::handleProcessExit(
         quint64 runId, int exitCode, QProcess::ExitStatus status)
 {
+        auto it = runs.find(runId);
+        if (it == runs.end()) {
+                return;
+        }
         QString error;
-        if (!runs.value(runId).expectedStop) {
+        if (!it->expectedStop) {
                 if (status == QProcess::CrashExit) {
                         error = QStringLiteral("Application crashed");
                 } else if (exitCode != 0) {
                         error = QStringLiteral("Application exited with code %1").arg(exitCode);
                 }
+        }
+        stopGroup(runId, *it);
+        waitForGroupExit(runId, error);
+}
+
+void ApplicationProcessRunner::waitForGroupExit(quint64 runId, const QString &error)
+{
+        constexpr int groupPollIntervalMs = 25;
+        auto it = runs.find(runId);
+        if (it == runs.end()) {
+                return;
+        }
+        // QProcess reaps the leader before emitting finished, but helpers may still exist
+        if (signalGroup(*it, 0)) {
+                QTimer::singleShot(groupPollIntervalMs, it->process,
+                                   [this, runId, error] { waitForGroupExit(runId, error); });
+                return;
         }
         finish(runId, error);
 }

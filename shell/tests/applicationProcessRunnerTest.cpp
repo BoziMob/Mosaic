@@ -11,8 +11,12 @@
 #include <QSignalSpy>
 #include <QPointer>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <cerrno>
+#include <csignal>
 
 class ApplicationProcessRunnerTest : public QObject
 {
@@ -97,6 +101,49 @@ private slots:
                 QCOMPARE(controller.applicationState("a")->state, ApplicationController::State::Idle);
                 QCOMPARE(controller.applicationState("b")->state, ApplicationController::State::Running);
                 QVERIFY(exitedBeforeB);
+                controller.requestClose();
+                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state,
+                                          ApplicationController::State::Idle, 3000);
+        }
+
+        void terminateWaitsForHelperAfterMainExits()
+        {
+                const auto readyA = directory.filePath("group-a.ready");
+                const auto readyB = directory.filePath("group-b.ready");
+                QVERIFY(addApplication("a", "run-with-helper", readyA));
+                QVERIFY(addApplication("b", "run", readyB));
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController controller(catalog);
+                ApplicationProcessRunner runner(controller);
+                QVERIFY(controller.requestApplication("a"));
+                QVERIFY(waitForFile(readyA));
+                QFile helperReady(readyA + ".helper");
+                QVERIFY(waitForFile(helperReady.fileName()));
+                QVERIFY(helperReady.open(QIODevice::ReadOnly));
+                const auto helperPid = helperReady.readAll().toInt();
+                QVERIFY(helperPid > 0);
+                bool helperExitedBeforeB = false;
+                const auto cleanup = qScopeGuard([&] {
+                        if (!helperExitedBeforeB) {
+                                ::kill(helperPid, SIGKILL);
+                        }
+                });
+                QCOMPARE(::kill(helperPid, 0), 0);
+                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("a")->state,
+                                          ApplicationController::State::Running, 3000);
+                connect(&controller, &ApplicationController::startRequested, this,
+                        [&](const ApplicationInfo &application, quint64) {
+                                if (application.id == "b") {
+                                        helperExitedBeforeB = ::kill(helperPid, 0) == -1
+                                                               && errno == ESRCH;
+                                }
+                        });
+
+                QVERIFY(controller.requestApplication("b"));
+                QCOMPARE(controller.applicationState("a")->state, ApplicationController::State::Stopping);
+                QVERIFY(waitForFile(readyB, 5000));
+                QVERIFY(helperExitedBeforeB);
+                QCOMPARE(controller.applicationState("a")->state, ApplicationController::State::Idle);
                 controller.requestClose();
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state,
                                           ApplicationController::State::Idle, 3000);

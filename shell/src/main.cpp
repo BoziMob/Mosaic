@@ -26,7 +26,53 @@ int main(int argc, char *argv[])
                 &window,
                 &ShellWindow::applicationRequested,
                 &applicationController,
-                &ApplicationController::requestApplication);
+                [&](const QString &id) {
+                        window.setApplicationError({}, {});
+                        applicationController.requestApplication(id);
+                });
+
+        const auto refreshApplications = [&] {
+                QList<ApplicationPresentationState> states;
+                for (int row = 0; row < catalog.rowCount(); ++row) {
+                        const auto index = catalog.index(row);
+                        const QString id = index.data(ApplicationCatalog::IdRole).toString();
+                        const auto application = applicationController.applicationState(id);
+                        if (!application) {
+                                continue;
+                        }
+                        ApplicationPresentationState presentation;
+                        presentation.id = id;
+                        presentation.name = index.data(Qt::DisplayRole).toString();
+                        switch (application->state) {
+                        case ApplicationController::State::Starting:
+                                presentation.state = ApplicationPresentationState::State::Starting;
+                                break;
+                        case ApplicationController::State::Running:
+                                presentation.state = ApplicationPresentationState::State::Running;
+                                break;
+                        case ApplicationController::State::Stopping:
+                                presentation.state = ApplicationPresentationState::State::Stopping;
+                                break;
+                        case ApplicationController::State::Idle:
+                                break;
+                        }
+                        states.append(presentation);
+                }
+                window.setApplicationStates(states);
+        };
+        QObject::connect(
+                &applicationController,
+                &ApplicationController::stateChanged,
+                &window,
+                refreshApplications);
+        QObject::connect(
+                &applicationController,
+                &ApplicationController::errorOccurred,
+                &window,
+                [&](const QString &id, const QString &message) {
+                        const auto application = catalog.findById(id);
+                        window.setApplicationError(application ? application->name : id, message);
+                });
 
         const auto refreshSession = [&] {
                 window.setLocked(session.isLocked());
@@ -39,6 +85,7 @@ int main(int argc, char *argv[])
         });
 
         refreshSession();
+        refreshApplications();
 
         window.setErrorMessage(session.getErrorMsg());
         window.show();

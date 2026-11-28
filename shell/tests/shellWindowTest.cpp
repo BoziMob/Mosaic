@@ -36,6 +36,60 @@ class ShellWindowTest : public QObject
 {
         Q_OBJECT
 private slots:
+        void applicationPresentationSetters()
+        {
+                QStringListModel applications({"Example"});
+                ShellWindow window(applications);
+                window.show();
+                auto *status = window.findChild<QLabel *>("applicationStatus");
+                auto *applicationError = window.findChild<QLabel *>("applicationError");
+                auto *authenticationError = window.findChild<QLabel *>("authenticationError");
+                auto *list = window.findChild<QListView *>("applicationList");
+                QVERIFY(status);
+                QVERIFY(applicationError);
+                QVERIFY(authenticationError);
+                QVERIFY(list);
+                QVERIFY(status->isHidden());
+                QVERIFY(applicationError->isHidden());
+
+                window.setErrorMessage("Authentication rejected");
+                window.setApplicationStates(
+                        {{"example", "Example", ApplicationPresentationState::State::Starting}});
+                window.setApplicationError("Example", "<invalid executable>");
+                QVERIFY(!status->isVisible());
+                QVERIFY(!applicationError->isVisible());
+                QCOMPARE(authenticationError->text(), QString("Authentication rejected"));
+
+                window.setLocked(false);
+                QVERIFY(status->isVisible());
+                QVERIFY(applicationError->isVisible());
+                QCOMPARE(status->text(), QString("Example: Starting"));
+                QCOMPARE(applicationError->text(), QString("Example: <invalid executable>"));
+                QCOMPARE(status->textFormat(), Qt::PlainText);
+                QCOMPARE(applicationError->textFormat(), Qt::PlainText);
+                QTRY_VERIFY(list->hasFocus());
+                window.setApplicationStates(
+                        {{"example", "Example", ApplicationPresentationState::State::Running}});
+                QCOMPARE(status->text(), QString("Example: Running"));
+                QVERIFY(list->hasFocus());
+                QCOMPARE(applications.stringList(), QStringList({"Example"}));
+
+                window.setApplicationStates(
+                        {{"example", "Example", ApplicationPresentationState::State::Stopping},
+                         {"idle", "Idle app", ApplicationPresentationState::State::Idle}});
+                QCOMPARE(status->text(), QString("Example: Stopping"));
+                window.setApplicationStates(
+                        {{"example", "Example", ApplicationPresentationState::State::Idle}});
+                QVERIFY(status->isHidden());
+                window.setApplicationStates({});
+                window.setApplicationError({}, {});
+                QVERIFY(status->isHidden());
+                QVERIFY(applicationError->isHidden());
+                QCOMPARE(authenticationError->text(), QString("Authentication rejected"));
+                window.setLocked(true);
+                QVERIFY(authenticationError->isVisible());
+        }
+
         void uiTeardownPreservesBorrowedCatalog()
         {
                 QTemporaryDir directory;

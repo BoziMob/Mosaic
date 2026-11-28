@@ -87,6 +87,16 @@ void ShellWindow::setErrorMessage(const QString &message)
         error->setText(message);
 }
 
+void ShellWindow::setApplicationStates(const QList<ApplicationPresentationState> &states)
+{
+        launcher->setApplicationStates(states);
+}
+
+void ShellWindow::setApplicationError(const QString &applicationName, const QString &message)
+{
+        launcher->setApplicationError(applicationName, message);
+}
+
 void ShellWindow::refreshClock()
 {
         if (!isVisible() || !locked)

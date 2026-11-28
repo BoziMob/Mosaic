@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ApplicationPresentationState.h"
+#include <QList>
 #include <QTimer>
 #include <QWidget>
 
@@ -19,6 +21,8 @@ public:
         void setLocked(bool locked);
         void setUnlockEnabled(bool enabled);
         void setErrorMessage(const QString &message);
+        void setApplicationStates(const QList<ApplicationPresentationState> &states);
+        void setApplicationError(const QString &applicationName, const QString &message);
 
 signals:
         void unlockRequested(const QString &password);

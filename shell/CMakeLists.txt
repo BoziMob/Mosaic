@@ -37,6 +37,7 @@ target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
 qt_add_library(shell-ui STATIC
+    src/ui/ApplicationPresentationState.h
     src/ui/ShellWindow.cpp src/ui/ShellWindow.h
     src/ui/LauncherPage.cpp src/ui/LauncherPage.h
     src/ui/ApplicationListWidget.cpp src/ui/ApplicationListWidget.h)

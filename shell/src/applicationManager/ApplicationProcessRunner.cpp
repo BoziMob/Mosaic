@@ -50,13 +50,15 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
 
 void ApplicationProcessRunner::stop(quint64 runId)
 {
+        constexpr int terminationGracePeriodMs = 1000;
+
         auto it = runs.find(runId);
         if (it == runs.end() || it->expectedStop) {
                 return;
         }
         it->expectedStop = true;
         QProcess *process = it->process;
-        QTimer::singleShot(1000, process, [process] {
+        QTimer::singleShot(terminationGracePeriodMs, process, [process] {
                 if (process->state() != QProcess::NotRunning) {
                         process->kill();
                 }

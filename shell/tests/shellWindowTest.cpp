@@ -1,6 +1,7 @@
 #include "ShellWindow.h"
 #include "ApplicationListWidget.h"
 #include "LauncherPage.h"
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -153,22 +154,28 @@ private slots:
                 widget.show();
                 auto *list = widget.findChild<QListView *>("applicationList");
                 QVERIFY(list);
-                list->setCurrentIndex(applications.index(1, 0));
                 list->setFocus();
                 QTRY_VERIFY(list->hasFocus());
+                QCOMPARE(list->currentIndex(), applications.index(0, 0));
+                QTest::keyClick(list, Qt::Key_Down);
+                QCOMPARE(list->currentIndex(), applications.index(1, 0));
+                QTest::keyClick(list, Qt::Key_Up);
+                QCOMPARE(list->currentIndex(), applications.index(0, 0));
+                QTest::keyClick(list, Qt::Key_Down);
                 QCOMPARE(requests.count(), 0);
 
                 QTest::keyClick(list, Qt::Key_Return);
                 QCOMPARE(requests.count(), 1);
                 QCOMPARE(requests.takeFirst().at(0).toString(), QString("second-id"));
-                QTest::keyClick(list, Qt::Key_Return);
+                QTest::keyClick(list, Qt::Key_Enter);
                 QCOMPARE(requests.count(), 1);
                 QCOMPARE(requests.takeFirst().at(0).toString(), QString("second-id"));
 
-                list->activated(QModelIndex());
-                ApplicationListModel other;
-                other.appendRow(new QStandardItem("Other application"));
-                list->activated(other.index(0, 0));
+                QKeyEvent repeat(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, {}, true);
+                QApplication::sendEvent(list, &repeat);
+                QCOMPARE(requests.count(), 0);
+                list->setCurrentIndex(QModelIndex());
+                QTest::keyClick(list, Qt::Key_Return);
                 QCOMPARE(requests.count(), 0);
         }
 
@@ -192,7 +199,7 @@ private slots:
                 QSignalSpy requests(&widget, &ApplicationListWidget::applicationRequested);
                 auto *list = widget.findChild<QListView *>("applicationList");
                 QVERIFY(list);
-                list->activated(applications.index(0, 0));
+                QTest::keyClick(list, Qt::Key_Return);
                 QCOMPARE(requests.count(), 0);
         }
 
@@ -203,8 +210,36 @@ private slots:
                 QSignalSpy requests(&widget, &ApplicationListWidget::applicationRequested);
                 auto *list = widget.findChild<QListView *>("applicationList");
                 QVERIFY(list);
-                list->activated(applications.index(0, 0));
+                QTest::keyClick(list, Qt::Key_Return);
                 QCOMPARE(requests.count(), 0);
+        }
+
+        void mouseDoesNotSelectOrRequestApplications()
+        {
+                ApplicationListModel applications;
+                auto *first = new QStandardItem("First");
+                first->setData("first-id", ApplicationListModel::IdRole);
+                applications.appendRow(first);
+                auto *second = new QStandardItem("Second");
+                second->setData("second-id", ApplicationListModel::IdRole);
+                applications.appendRow(second);
+                ApplicationListWidget widget(applications);
+                QSignalSpy requests(&widget, &ApplicationListWidget::applicationRequested);
+                widget.show();
+                auto *list = widget.findChild<QListView *>("applicationList");
+                QVERIFY(list);
+                const auto firstIndex = applications.index(0, 0);
+                const auto secondIndex = applications.index(1, 0);
+                const auto position = list->visualRect(secondIndex).center();
+                QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+                QTest::mouseDClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+                QCOMPARE(list->currentIndex(), firstIndex);
+                QCOMPARE(requests.count(), 0);
+                QTest::keyClick(list, Qt::Key_Down);
+                QCOMPARE(list->currentIndex(), secondIndex);
+                QTest::keyClick(list, Qt::Key_Return);
+                QCOMPARE(requests.count(), 1);
+                QCOMPARE(requests.takeFirst().at(0).toString(), QString("second-id"));
         }
 };
 QTEST_MAIN(ShellWindowTest)

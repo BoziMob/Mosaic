@@ -20,7 +20,13 @@ public:
 signals:
         void applicationRequested(const QString &id);
 
+protected:
+        bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
+        void refreshApplicationError();
+
         QLabel *applicationStatus;
         QLabel *applicationError;
+        QString applicationErrorMessage;
 };

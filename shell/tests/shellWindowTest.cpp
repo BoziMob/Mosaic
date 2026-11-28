@@ -36,6 +36,106 @@ class ShellWindowTest : public QObject
 {
         Q_OBJECT
 private slots:
+        void runtimePresentationPreservesCatalog()
+        {
+                ApplicationListModel applications;
+                auto *first = new QStandardItem("First application");
+                first->setData("first-id", ApplicationListModel::IdRole);
+                first->setData("1.2.3", Qt::UserRole + 18);
+                first->setData("/usr/bin/first", Qt::UserRole + 19);
+                first->setData(QStringList{"--argument", "two words"}, Qt::UserRole + 20);
+                applications.appendRow(first);
+                auto *second = new QStandardItem("Second application");
+                second->setData("second-id", ApplicationListModel::IdRole);
+                applications.appendRow(second);
+                const auto firstMetadata = applications.itemData(applications.index(0, 0));
+                const auto secondMetadata = applications.itemData(applications.index(1, 0));
+                QSignalSpy changes(&applications, &QAbstractItemModel::dataChanged);
+                QSignalSpy resets(&applications, &QAbstractItemModel::modelReset);
+                ShellWindow window(applications);
+                window.show();
+                window.setLocked(false);
+                auto *list = window.findChild<QListView *>("applicationList");
+                auto *status = window.findChild<QLabel *>("applicationStatus");
+                QVERIFY(list);
+                QVERIFY(status);
+                QTest::keyClick(list, Qt::Key_Down);
+                const auto selected = list->currentIndex();
+                QCOMPARE(selected, applications.index(1, 0));
+
+                window.setApplicationStates(
+                        {{"first-id",
+                          "First application",
+                          ApplicationPresentationState::State::Starting},
+                         {"second-id",
+                          "Second application",
+                          ApplicationPresentationState::State::Running}});
+                QCOMPARE(
+                        status->text(),
+                        QString("First application: Starting\nSecond application: Running"));
+                window.setApplicationStates(
+                        {{"first-id",
+                          "First application",
+                          ApplicationPresentationState::State::Stopping},
+                         {"second-id",
+                          "Second application",
+                          ApplicationPresentationState::State::Running}});
+                QCOMPARE(
+                        status->text(),
+                        QString("First application: Stopping\nSecond application: Running"));
+                window.setApplicationStates(
+                        {{"first-id", "First application", ApplicationPresentationState::State::Idle},
+                         {"second-id",
+                          "Second application",
+                          ApplicationPresentationState::State::Running}});
+                QCOMPARE(status->text(), QString("Second application: Running"));
+                window.setApplicationError("First application", "Failed to start");
+                QCOMPARE(applications.rowCount(), 2);
+                QCOMPARE(applications.itemData(applications.index(0, 0)), firstMetadata);
+                QCOMPARE(applications.itemData(applications.index(1, 0)), secondMetadata);
+                QCOMPARE(changes.count(), 0);
+                QCOMPARE(resets.count(), 0);
+                QCOMPARE(list->model(), &applications);
+                QCOMPARE(list->currentIndex(), selected);
+                QTRY_VERIFY(list->hasFocus());
+        }
+
+        void conciseApplicationErrors()
+        {
+                QStringListModel applications({"Example"});
+                ShellWindow window(applications);
+                window.resize(320, 240);
+                window.show();
+                window.setLocked(false);
+                auto *error = window.findChild<QLabel *>("applicationError");
+                QVERIFY(error);
+                const QString detail = "Failed to start <program>\n  " + QString(240, 'x');
+                const QString fullMessage = "Example: " + detail;
+                window.setApplicationError("Example", detail);
+                QTRY_VERIFY(error->isVisible());
+                QTRY_VERIFY(!error->text().isEmpty());
+                const QString compact = error->text();
+                QVERIFY(compact.size() < fullMessage.size());
+                QVERIFY(!compact.contains('\n'));
+                QCOMPARE(error->textFormat(), Qt::PlainText);
+                QVERIFY(!error->wordWrap());
+                QCOMPARE(error->accessibleDescription(), fullMessage);
+                QVERIFY(error->toolTip().contains("&lt;program&gt;"));
+                window.resize(900, 240);
+                QTRY_VERIFY(error->text().size() > compact.size());
+                QCOMPARE(error->accessibleDescription(), fullMessage);
+
+                window.setApplicationError("Example", "Retry failed");
+                QTRY_COMPARE(error->text(), QString("Example: Retry failed"));
+                window.setApplicationError({}, {});
+                QVERIFY(error->isHidden());
+                QVERIFY(error->text().isEmpty());
+                QVERIFY(error->toolTip().isEmpty());
+                QVERIFY(error->accessibleDescription().isEmpty());
+                window.setApplicationError("Example", " \n ");
+                QVERIFY(error->isHidden());
+        }
+
         void applicationPresentationSetters()
         {
                 QStringListModel applications({"Example"});

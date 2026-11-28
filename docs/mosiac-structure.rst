@@ -58,6 +58,19 @@ executes them using QProcess. Widgets do not call controllers or processes.
 The ``shell-ui`` library depends on Qt Widgets without depending on ``shell-core``;
 the executable connects the two layers.
 
+Controller state and error signals also feed presentation setters through
+``main.cpp``. State is adapted into ``ApplicationPresentationState`` records,
+and the launcher formats and translates their visible text. Application errors
+are displayed separately from authentication errors. Widgets receive supplied
+data without querying the controller, and runtime feedback does not modify the
+installed application catalogue.
+
+The launcher shows starting, running and stopping process states above the app
+list. Running indicates process startup, not graphical window readiness. An
+application failure appears as a single-line notice sized to the available
+width; the full diagnostic remains in its tooltip, accessibility description
+and the shell service journal.
+
 ``MOSAIC_APP_LIFECYCLE`` selects the immutable policy used by
 ``ApplicationController``. ``Terminate`` (default) waits for termination before switching, while
 ``Background`` retains previously selected applications. Process state is

@@ -5,6 +5,7 @@
 #include "ShellWindow.h"
 #include "sessionController.h"
 #include <QApplication>
+#include <QDebug>
 
 int main(int argc, char *argv[])
 {
@@ -70,6 +71,7 @@ int main(int argc, char *argv[])
                 &ApplicationController::errorOccurred,
                 &window,
                 [&](const QString &id, const QString &message) {
+                        qWarning().noquote() << "Application" << id << "failed:" << message;
                         const auto application = catalog.findById(id);
                         window.setApplicationError(application ? application->name : id, message);
                 });

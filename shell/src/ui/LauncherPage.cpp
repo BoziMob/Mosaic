@@ -1,7 +1,9 @@
 #include "LauncherPage.h"
 #include "ApplicationListWidget.h"
+#include <QEvent>
 #include <QLabel>
 #include <QStringList>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 LauncherPage::LauncherPage(QAbstractItemModel &model, QWidget *parent)
@@ -26,7 +28,9 @@ LauncherPage::LauncherPage(QAbstractItemModel &model, QWidget *parent)
 
         applicationError->setObjectName("applicationError");
         applicationError->setTextFormat(Qt::PlainText);
-        applicationError->setWordWrap(true);
+        applicationError->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        applicationError->setAccessibleName(tr("Application error"));
+        applicationError->installEventFilter(this);
         applicationError->hide();
         layout->addWidget(applicationError);
 
@@ -68,7 +72,31 @@ void LauncherPage::setApplicationStates(const QList<ApplicationPresentationState
 
 void LauncherPage::setApplicationError(const QString &applicationName, const QString &message)
 {
-        applicationError->setText(
-                message.isEmpty() ? QString() : tr("%1: %2").arg(applicationName, message));
-        applicationError->setVisible(!message.isEmpty());
+        applicationErrorMessage = message.trimmed().isEmpty()
+                                          ? QString()
+                                          : tr("%1: %2").arg(applicationName, message);
+        applicationError->setToolTip(
+                applicationErrorMessage.isEmpty()
+                        ? QString()
+                        : Qt::convertFromPlainText(applicationErrorMessage));
+        applicationError->setAccessibleDescription(applicationErrorMessage);
+        refreshApplicationError();
+        applicationError->setVisible(!applicationErrorMessage.isEmpty());
+}
+
+bool LauncherPage::eventFilter(QObject *watched, QEvent *event)
+{
+        if (watched == applicationError
+            && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+                refreshApplicationError();
+        }
+        return QWidget::eventFilter(watched, event);
+}
+
+void LauncherPage::refreshApplicationError()
+{
+        applicationError->setText(applicationError->fontMetrics().elidedText(
+                applicationErrorMessage.simplified(),
+                Qt::ElideRight,
+                applicationError->contentsRect().width()));
 }

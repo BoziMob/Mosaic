@@ -1,6 +1,13 @@
 #include "ShellWindow.h"
+#include "ApplicationCatalog.h"
+#include "ApplicationController.h"
 #include "ApplicationListWidget.h"
 #include "LauncherPage.h"
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -8,6 +15,7 @@
 #include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QStringListModel>
+#include <QTemporaryDir>
 #include <QtTest>
 
 class ApplicationListModel : public QStandardItemModel
@@ -240,6 +248,82 @@ private slots:
                 QTest::keyClick(list, Qt::Key_Return);
                 QCOMPARE(requests.count(), 1);
                 QCOMPARE(requests.takeFirst().at(0).toString(), QString("second-id"));
+        }
+
+        void forwardsApplicationRequestsToController()
+        {
+                QTemporaryDir directory;
+                QVERIFY(directory.isValid());
+                const QString executablePath = directory.filePath("program");
+                QFile executable(executablePath);
+                QVERIFY(executable.open(QIODevice::WriteOnly));
+                QVERIFY(executable.write("fixture, never executed\n") > 0);
+                QVERIFY(executable.setPermissions(QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+                executable.close();
+
+                QVERIFY(QDir().mkpath(directory.filePath("example-id")));
+                QFile metadata(directory.filePath("example-id/info.json"));
+                QVERIFY(metadata.open(QIODevice::WriteOnly));
+                const QJsonObject
+                        object{{"id", "example-id"},
+                               {"name", QJsonObject{{"en", "Example display name"}}},
+                               {"version", "1"},
+                               {"applications",
+                                QJsonArray{QJsonObject{
+                                        {"id", "example-id"},
+                                        {"runtime", "native"},
+                                        {"code", executablePath},
+                                        {"runtimeParameters",
+                                         QJsonObject{{"arguments", QJsonArray{}}}}}}}};
+                QVERIFY(metadata.write(QJsonDocument(object).toJson()) > 0);
+                metadata.close();
+
+                ApplicationCatalog catalog(directory.path());
+                QCOMPARE(catalog.rowCount(), 1);
+                ApplicationController controller(catalog);
+                ShellWindow window(catalog);
+                connect(&window,
+                        &ShellWindow::applicationRequested,
+                        &controller,
+                        &ApplicationController::requestApplication);
+                auto *launcher = window.findChild<LauncherPage *>();
+                auto *list = window.findChild<QListView *>("applicationList");
+                auto *password = window.findChild<QLineEdit *>("password");
+                QVERIFY(launcher);
+                QVERIFY(list);
+                QVERIFY(password);
+                QSignalSpy pageRequests(launcher, &LauncherPage::applicationRequested);
+                QSignalSpy windowRequests(&window, &ShellWindow::applicationRequested);
+                QSignalSpy starts(&controller, &ApplicationController::startRequested);
+                QVERIFY(pageRequests.isValid());
+                QVERIFY(windowRequests.isValid());
+                QVERIFY(starts.isValid());
+
+                window.show();
+                QTest::keyClick(password, Qt::Key_Return);
+                QCOMPARE(windowRequests.count(), 0);
+                QCOMPARE(starts.count(), 0);
+                window.setLocked(false);
+                QTRY_VERIFY(list->hasFocus());
+                QTest::keyClick(list, Qt::Key_Return);
+                QCOMPARE(pageRequests.count(), 1);
+                QCOMPARE(windowRequests.count(), 1);
+                QCOMPARE(pageRequests.first().at(0).toString(), QString("example-id"));
+                QCOMPARE(windowRequests.first().at(0).toString(), QString("example-id"));
+                QCOMPARE(controller.desiredApplicationId(), QString("example-id"));
+                QCOMPARE(
+                        controller.applicationState("example-id")->state,
+                        ApplicationController::State::Starting);
+                QCOMPARE(starts.count(), 1);
+
+                QTest::keyClick(list, Qt::Key_Return);
+                QCOMPARE(pageRequests.count(), 2);
+                QCOMPARE(windowRequests.count(), 2);
+                QCOMPARE(starts.count(), 1);
+                window.setLocked(true);
+                QTest::keyClick(password, Qt::Key_Return);
+                QCOMPARE(windowRequests.count(), 2);
+                QCOMPARE(starts.count(), 1);
         }
 };
 QTEST_MAIN(ShellWindowTest)

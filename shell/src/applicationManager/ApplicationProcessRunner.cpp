@@ -35,7 +35,7 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
         process->setProcessChannelMode(QProcess::ForwardedChannels);
         process->setStandardInputFile(QProcess::nullDevice());
         process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
-        runs.insert(runId, {.process = process});
+        runs.insert(runId, {process});
 
         connect(process, &QProcess::started, this, [this, runId, process] {
                 runs[runId].processGroup = static_cast<pid_t>(process->processId());
@@ -44,7 +44,7 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
         connect(process,
                 &QProcess::errorOccurred,
                 this,
-                [this, runId, process](QProcess::ProcessError error) {
+                [this, runId, process](const QProcess::ProcessError error) {
                         if (error == QProcess::FailedToStart) {
                                 finish(runId, process->errorString());
                         }
@@ -52,15 +52,15 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
         connect(process,
                 qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
                 this,
-                [this, runId](int exitCode, QProcess::ExitStatus status) {
+                [this, runId](const int exitCode, const QProcess::ExitStatus status) {
                         handleProcessExit(runId, exitCode, status);
                 });
         process->start();
 }
 
-void ApplicationProcessRunner::stop(quint64 runId)
+void ApplicationProcessRunner::stop(const quint64 runId)
 {
-        auto it = runs.find(runId);
+        const auto it = runs.find(runId);
         if (it == runs.end() || it->expectedStop) {
                 return;
         }
@@ -68,7 +68,7 @@ void ApplicationProcessRunner::stop(quint64 runId)
         stopGroup(runId, *it);
 }
 
-bool ApplicationProcessRunner::signalGroup(Run &run, int signal)
+bool ApplicationProcessRunner::signalGroup(Run &run, const int signal)
 {
         if (run.processGroup <= 1) {
                 return false;
@@ -103,9 +103,9 @@ void ApplicationProcessRunner::stopGroup(quint64 runId, Run &run)
 }
 
 void ApplicationProcessRunner::handleProcessExit(
-        quint64 runId, int exitCode, QProcess::ExitStatus status)
+        const quint64 runId, const int exitCode, const QProcess::ExitStatus status)
 {
-        auto it = runs.find(runId);
+        const auto it = runs.find(runId);
         if (it == runs.end()) {
                 return;
         }
@@ -123,13 +123,13 @@ void ApplicationProcessRunner::handleProcessExit(
 
 void ApplicationProcessRunner::waitForGroupExit(quint64 runId, const QString &error)
 {
-        constexpr int groupPollIntervalMs = 25;
-        auto it = runs.find(runId);
+        const auto it = runs.find(runId);
         if (it == runs.end()) {
                 return;
         }
         // QProcess reaps the leader before emitting finished, but helpers may still exist
         if (signalGroup(*it, 0)) {
+                constexpr int groupPollIntervalMs = 25;
                 QTimer::singleShot(groupPollIntervalMs, it->process,
                                    [this, runId, error] { waitForGroupExit(runId, error); });
                 return;
@@ -137,13 +137,13 @@ void ApplicationProcessRunner::waitForGroupExit(quint64 runId, const QString &er
         finish(runId, error);
 }
 
-void ApplicationProcessRunner::finish(quint64 runId, const QString &error)
+void ApplicationProcessRunner::finish(const quint64 runId, const QString &error)
 {
-        auto it = runs.find(runId);
+        const auto it = runs.find(runId);
         if (it == runs.end()) {
                 return;
         }
-        auto run = it.value();
+        const auto run = it.value();
         runs.erase(it);
         run.process->deleteLater();
         controller.reportFinished(runId, error);

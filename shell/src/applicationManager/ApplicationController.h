@@ -27,12 +27,12 @@ public:
                 Policy policy = Policy::Terminate,
                 QObject *parent = nullptr);
 
-        ApplicationCatalog *catalog() const;
-        Policy policy() const;
+        [[nodiscard]] ApplicationCatalog *catalog() const;
+        [[nodiscard]] Policy policy() const;
         // Unknown IDs return nullopt, registered idle applications return {Idle, 0}
-        std::optional<ApplicationState> applicationState(const QString &id) const;
-        QString desiredApplicationId() const;
-        QString foregroundApplicationId() const;
+        [[nodiscard]] std::optional<ApplicationState> applicationState(const QString &id) const;
+        [[nodiscard]] QString desiredApplicationId() const;
+        [[nodiscard]] QString foregroundApplicationId() const;
 
         // Requests and execution reports must run on the controller's owning thread
         bool requestApplication(const QString &id);

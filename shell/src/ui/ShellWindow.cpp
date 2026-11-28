@@ -83,7 +83,7 @@ void ShellWindow::setLocked(bool locked)
         }
 }
 
-void ShellWindow::setUnlockEnabled(bool enabled)
+void ShellWindow::setUnlockEnabled(const bool enabled)
 {
         password->setEnabled(enabled);
         if (enabled && locked)

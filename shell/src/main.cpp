@@ -102,5 +102,5 @@ int main(int argc, char *argv[])
         window.setErrorMessage(session.getErrorMsg());
         window.show();
 
-        return app.exec();
+        return QApplication::exec();
 }

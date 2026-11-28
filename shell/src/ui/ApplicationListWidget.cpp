@@ -62,7 +62,7 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
                 return QWidget::eventFilter(watched, event);
         }
 
-        const auto *keyEvent = static_cast<QKeyEvent *>(event);
+        const auto *keyEvent = static_cast<const QKeyEvent *>(event);
         const int key = keyEvent->key();
         if (key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Delete) {
                 return QWidget::eventFilter(watched, event);

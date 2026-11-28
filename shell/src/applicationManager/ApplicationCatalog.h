@@ -22,13 +22,13 @@ public:
         Q_ENUM(Roles)
 
         explicit ApplicationCatalog(
-                const QString &directory = QStringLiteral("/usr/share/mosaic/apps"),
+                QString directory = QStringLiteral("/usr/share/mosaic/apps"),
                 QObject *parent = nullptr);
 
-        int rowCount(const QModelIndex &parent = QModelIndex()) const override;
-        QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
-        QHash<int, QByteArray> roleNames() const override;
-        std::optional<ApplicationInfo> findById(const QString &id) const;
+        [[nodiscard]] int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+        [[nodiscard]] QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+        [[nodiscard]] QHash<int, QByteArray> roleNames() const override;
+        [[nodiscard]] std::optional<ApplicationInfo> findById(const QString &id) const;
 
 private:
         void loadApplicationList();

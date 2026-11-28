@@ -22,7 +22,7 @@ protected:
         bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-        QString currentApplicationId() const;
+        [[nodiscard]] QString currentApplicationId() const;
         void refreshEmptyState();
 
         QAbstractItemModel &applicationModel;

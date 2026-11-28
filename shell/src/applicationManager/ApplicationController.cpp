@@ -3,7 +3,7 @@
 #include <QThread>
 
 ApplicationController::ApplicationController(
-        ApplicationCatalog &catalog, Policy policy, QObject *parent)
+        ApplicationCatalog &catalog, const Policy policy, QObject *parent)
         : QObject(parent)
         , applicationCatalog(catalog)
         , lifecyclePolicy(policy)
@@ -100,8 +100,8 @@ bool ApplicationController::requestStop(const QString &id)
         return true;
 }
 
-QMap<QString, ApplicationController::Attempt>::iterator
-ApplicationController::findAttemptByRunId(quint64 runId)
+QMap<QString, ApplicationController::Attempt>::iterator ApplicationController::findAttemptByRunId(
+        const quint64 runId)
 {
         for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
                 if (attempt->runId == runId) {
@@ -111,7 +111,7 @@ ApplicationController::findAttemptByRunId(quint64 runId)
         return attempts.end();
 }
 
-void ApplicationController::reportStarted(quint64 runId)
+void ApplicationController::reportStarted(const quint64 runId)
 {
         Q_ASSERT(QThread::currentThread() == thread());
         const auto attempt = findAttemptByRunId(runId);
@@ -123,13 +123,14 @@ void ApplicationController::reportStarted(quint64 runId)
         reconcileAndNotify();
 }
 
-void ApplicationController::reportFinished(quint64 runId, const QString &errorMessage)
+void ApplicationController::reportFinished(const quint64 runId, const QString &errorMessage)
 {
         Q_ASSERT(QThread::currentThread() == thread());
         const auto attempt = findAttemptByRunId(runId);
         if (attempt == attempts.end() || !attempt->startIssued) {
                 return;
         }
+        // Keep the ID after erasing the attempt
         const QString id = attempt.key();
         if (desiredId == id && !attempt->terminationRequested) {
                 desiredId.clear();
@@ -177,8 +178,7 @@ void ApplicationController::reconcileAndNotify()
 
         // Recheck after every signal because direct handlers can replace attempts
         while (true) {
-                const bool dispatched = dispatchNextProcessRequest();
-                if (!dispatched) {
+                if (const bool dispatched = dispatchNextProcessRequest(); !dispatched) {
                         return;
                 }
         }

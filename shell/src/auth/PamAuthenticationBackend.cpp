@@ -29,7 +29,7 @@ int PamAuthenticationBackend::conversationCallback(
         if (replies == nullptr)
                 return PAM_BUF_ERR;
 
-        const auto fail = [replies, messageCount](int status) {
+        const auto fail = [replies, messageCount](const int status) {
                 for (int i = 0; i < messageCount; ++i)
                         std::free(replies[i].resp);
                 std::free(replies);
@@ -92,14 +92,8 @@ void PamAuthenticationBackend::authenticate(quint64 request_id, QString password
 
 AuthenticationBackend::Result PamAuthenticationBackend::authenticateBlocking(QString password)
 {
-        const QByteArray username = getCurrentUsername();
-
-        struct ConversationContext context
-        {
-                username, password.toUtf8()
-        };
-
-        pam_conv conversation{conversationCallback, &context};
+        ConversationContext context{getCurrentUsername(), password.toUtf8()};
+        const pam_conv conversation{conversationCallback, &context};
 
         pam_handle_t *handle = nullptr;
 
@@ -142,10 +136,10 @@ QByteArray PamAuthenticationBackend::getCurrentUsername()
         if (status != 0 || result == nullptr)
                 throw std::runtime_error("Unable to resolve current user");
 
-        return QByteArray(entry.pw_name);
+        return {entry.pw_name};
 }
 
-AuthenticationBackend::Result PamAuthenticationBackend::resolveResultFromPamStatus(int status)
+AuthenticationBackend::Result PamAuthenticationBackend::resolveResultFromPamStatus(const int status)
 {
         switch (status) {
         case PAM_AUTH_ERR:

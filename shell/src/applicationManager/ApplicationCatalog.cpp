@@ -10,10 +10,11 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QSet>
+#include <utility>
 
-ApplicationCatalog::ApplicationCatalog(const QString &directory, QObject *parent)
+ApplicationCatalog::ApplicationCatalog(QString directory, QObject *parent)
         : QAbstractListModel(parent)
-        , applicationDirectory(directory)
+        , applicationDirectory(std::move(directory))
 {
         loadApplicationList();
 }
@@ -23,7 +24,7 @@ int ApplicationCatalog::rowCount(const QModelIndex &parent) const
         return parent.isValid() ? 0 : static_cast<int>(applications.size());
 }
 
-QVariant ApplicationCatalog::data(const QModelIndex &index, int role) const
+QVariant ApplicationCatalog::data(const QModelIndex &index, const int role) const
 {
         if (!index.isValid() || index.model() != this || index.column() != 0 || index.row() < 0
             || index.row() >= applications.size()) {
@@ -161,8 +162,8 @@ std::optional<ApplicationInfo> ApplicationCatalog::loadApplicationMetadata(const
                 return std::nullopt;
         }
 
-        const QFileInfo executable(application.executable);
-        if (application.executable.contains(QChar::Null) || !executable.isAbsolute()
+        if (const QFileInfo executable(application.executable);
+            application.executable.contains(QChar::Null) || !executable.isAbsolute()
             || !executable.isFile() || !executable.isExecutable()) {
                 reportError(
                         "code must reference an existing executable using an absolute "

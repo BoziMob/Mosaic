@@ -47,23 +47,6 @@ ApplicationListWidget::ApplicationListWidget(QAbstractItemModel &model, QWidget 
 
 bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
 {
-        if (watched == list && event->type() == QEvent::KeyPress) {
-                const auto *key = static_cast<QKeyEvent *>(event);
-                if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter
-                    || key->key() == Qt::Key_Delete) {
-                        if (!key->isAutoRepeat()) {
-                                const QString id = currentApplicationId();
-                                if (!id.isEmpty()) {
-                                        if (key->key() == Qt::Key_Delete) {
-                                                emit applicationStopRequested(id);
-                                        } else {
-                                                emit applicationRequested(id);
-                                        }
-                                }
-                        }
-                        return true;
-                }
-        }
         if (watched == list->viewport()) {
                 switch (event->type()) {
                 case QEvent::MouseButtonPress:
@@ -75,7 +58,30 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
                         break;
                 }
         }
-        return QWidget::eventFilter(watched, event);
+        if (watched != list || event->type() != QEvent::KeyPress) {
+                return QWidget::eventFilter(watched, event);
+        }
+
+        const auto *keyEvent = static_cast<QKeyEvent *>(event);
+        const int key = keyEvent->key();
+        if (key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Delete) {
+                return QWidget::eventFilter(watched, event);
+        }
+        if (keyEvent->isAutoRepeat()) {
+                return true;
+        }
+
+        const QString id = currentApplicationId();
+        if (id.isEmpty()) {
+                return true;
+        }
+
+        if (key == Qt::Key_Delete) {
+                emit applicationStopRequested(id);
+        } else {
+                emit applicationRequested(id);
+        }
+        return true;
 }
 
 QString ApplicationListWidget::currentApplicationId() const

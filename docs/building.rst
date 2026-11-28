@@ -215,6 +215,23 @@ backend and does not provide a development password or bypass. Native UI checks
 do not require changing the host's PAM configuration and do not establish target
 authentication or graphics behavior.
 
+The ``application-request`` test exercises keyboard requests through the UI,
+catalogue, controller and real process runner. It covers invalid selections,
+duplicate activation under both policies, and graphical child-window readiness.
+CTest runs it offscreen. To repeat the graphical smoke test on your desktop:
+
+.. code-block:: bash
+
+   ./shell/build/application-request-test graphicalLaunch
+
+Use the native desktop platform, without the LinuxFB session environment. On
+Linux, append ``-platform xcb`` or ``-platform wayland`` to select the desktop
+backend explicitly. This test uses a temporary catalogue and its own test
+window; it does not authenticate through PAM or launch the production example
+application. Success confirms a child window was exposed and its process stopped.
+Target display ownership, Home/Lock behavior and compositor integration require
+separate QEMU/STM32 validation.
+
 Target resource verification
 ----------------------------
 

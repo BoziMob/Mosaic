@@ -88,89 +88,18 @@ void ApplicationCatalog::loadApplicationList()
         QSet<QString> loadedIds;
         for (const auto &entry : entries) {
                 const QString path = directory.filePath(entry + "/info.json");
-                const auto reportError = [&path](const QString &reason) {
-                        qWarning().noquote() << "Skipping application metadata:" << path << reason;
-                };
-
-                QFile file(path);
-                if (!file.open(QIODevice::ReadOnly)) {
-                        reportError(file.errorString());
+                const auto application = loadApplicationMetadata(path);
+                if (!application) {
                         continue;
                 }
-                const QByteArray contents = file.readAll();
-                if (file.error() != QFileDevice::NoError) {
-                        reportError(file.errorString());
-                        continue;
-                }
-                QJsonParseError parseError;
-                const auto document = QJsonDocument::fromJson(contents, &parseError);
-                if (parseError.error != QJsonParseError::NoError) {
-                        reportError(parseError.errorString());
-                        continue;
-                }
-                if (!document.isObject()) {
-                        reportError("Expected a JSON object");
+                if (loadedIds.contains(application->id)) {
+                        qWarning().noquote() << "Skipping application metadata:" << path
+                                             << "Duplicate application ID:" << application->id;
                         continue;
                 }
 
-                const auto metadata = document.object();
-                const auto launchEntries = metadata.value("applications").toArray();
-                if (launchEntries.size() != 1 || !launchEntries.first().isObject()) {
-                        reportError("Expected exactly one object in applications");
-                        continue;
-                }
-                const auto launch = launchEntries.first().toObject();
-
-                ApplicationInfo application;
-                application.id = metadata.value("id").toString();
-                application.name = metadata.value("name").toObject().value("en").toString();
-                application.version = metadata.value("version").toString();
-                application.executable = launch.value("code").toString();
-                if (application.id.trimmed().isEmpty() || application.name.trimmed().isEmpty()
-                    || application.version.trimmed().isEmpty()) {
-                        reportError("id, name.en and version must be nonempty strings");
-                        continue;
-                }
-                if (launch.value("id").toString() != application.id
-                    || launch.value("runtime").toString() != "native") {
-                        reportError(
-                                "Application ID must match package ID and runtime must be native");
-                        continue;
-                }
-
-                const QFileInfo executable(application.executable);
-                if (application.executable.contains(QChar::Null) || !executable.isAbsolute()
-                    || !executable.isFile() || !executable.isExecutable()) {
-                        reportError("code must reference an existing executable using an absolute "
-                                    "path");
-                        continue;
-                }
-
-                const auto arguments
-                        = launch.value("runtimeParameters").toObject().value("arguments");
-                if (!arguments.isArray()) {
-                        reportError("runtimeParameters.arguments must be an array of strings");
-                        continue;
-                }
-                bool validArguments = true;
-                for (const auto &argument : arguments.toArray()) {
-                        if (!argument.isString() || argument.toString().contains(QChar::Null)) {
-                                validArguments = false;
-                                break;
-                        }
-                        application.arguments.append(argument.toString());
-                }
-                if (!validArguments) {
-                        reportError("Arguments must be strings without NUL characters");
-                        continue;
-                }
-                if (loadedIds.contains(application.id)) {
-                        reportError("Duplicate application ID: " + application.id);
-                        continue;
-                }
-
-                loadedIds.insert(application.id);
-                applications.append(application);
+                loadedIds.insert(application->id);
+                applications.append(*application);
         }
 
         std::sort(applications.begin(), applications.end(), [](const auto &left, const auto &right) {
@@ -179,4 +108,85 @@ void ApplicationCatalog::loadApplicationList()
                 }
                 return left.name < right.name;
         });
+}
+
+std::optional<ApplicationInfo> ApplicationCatalog::loadApplicationMetadata(const QString &path)
+{
+        const auto reportError = [&path](const QString &reason) {
+                qWarning().noquote() << "Skipping application metadata:" << path << reason;
+        };
+
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+                reportError(file.errorString());
+                return std::nullopt;
+        }
+        const QByteArray contents = file.readAll();
+        if (file.error() != QFileDevice::NoError) {
+                reportError(file.errorString());
+                return std::nullopt;
+        }
+        QJsonParseError parseError;
+        const auto document = QJsonDocument::fromJson(contents, &parseError);
+        if (parseError.error != QJsonParseError::NoError) {
+                reportError(parseError.errorString());
+                return std::nullopt;
+        }
+        if (!document.isObject()) {
+                reportError("Expected a JSON object");
+                return std::nullopt;
+        }
+
+        const auto metadata = document.object();
+        const auto launchEntries = metadata.value("applications").toArray();
+        if (launchEntries.size() != 1 || !launchEntries.first().isObject()) {
+                reportError("Expected exactly one object in applications");
+                return std::nullopt;
+        }
+        const auto launch = launchEntries.first().toObject();
+
+        ApplicationInfo application;
+        application.id = metadata.value("id").toString();
+        application.name = metadata.value("name").toObject().value("en").toString();
+        application.version = metadata.value("version").toString();
+        application.executable = launch.value("code").toString();
+        if (application.id.trimmed().isEmpty() || application.name.trimmed().isEmpty()
+            || application.version.trimmed().isEmpty()) {
+                reportError("id, name.en and version must be nonempty strings");
+                return std::nullopt;
+        }
+        if (launch.value("id").toString() != application.id
+            || launch.value("runtime").toString() != "native") {
+                reportError("Application ID must match package ID and runtime must be native");
+                return std::nullopt;
+        }
+
+        const QFileInfo executable(application.executable);
+        if (application.executable.contains(QChar::Null) || !executable.isAbsolute()
+            || !executable.isFile() || !executable.isExecutable()) {
+                reportError(
+                        "code must reference an existing executable using an absolute "
+                        "path");
+                return std::nullopt;
+        }
+
+        const auto arguments = launch.value("runtimeParameters").toObject().value("arguments");
+        if (!arguments.isArray()) {
+                reportError("runtimeParameters.arguments must be an array of strings");
+                return std::nullopt;
+        }
+        bool validArguments = true;
+        for (const auto &argument : arguments.toArray()) {
+                if (!argument.isString() || argument.toString().contains(QChar::Null)) {
+                        validArguments = false;
+                        break;
+                }
+                application.arguments.append(argument.toString());
+        }
+        if (!validArguments) {
+                reportError("Arguments must be strings without NUL characters");
+                return std::nullopt;
+        }
+
+        return application;
 }

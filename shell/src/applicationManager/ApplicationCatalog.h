@@ -1,11 +1,11 @@
 #pragma once
 
 #include "ApplicationInfo.h"
+#include <optional>
 #include <QAbstractListModel>
 #include <QList>
 #include <QString>
 #include <QVariant>
-#include <optional>
 
 class ApplicationCatalog : public QAbstractListModel
 {
@@ -32,6 +32,7 @@ public:
 
 private:
         void loadApplicationList();
+        static std::optional<ApplicationInfo> loadApplicationMetadata(const QString &path);
 
         QString applicationDirectory;
         QList<ApplicationInfo> applications;

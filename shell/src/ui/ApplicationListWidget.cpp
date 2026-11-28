@@ -26,6 +26,24 @@ ApplicationListWidget::ApplicationListWidget(QAbstractItemModel &model, QWidget 
         emptyState->setWordWrap(true);
         layout->addWidget(emptyState);
 
+        connect(list, &QListView::activated, this, [this](const QModelIndex &index) {
+                if (!index.isValid() || index.model() != &applicationModel) {
+                        return;
+                }
+                const int idRole = applicationModel.roleNames().key("id", -1);
+                if (idRole < 0) {
+                        return;
+                }
+                const auto value = index.data(idRole);
+                if (value.metaType().id() != QMetaType::QString) {
+                        return;
+                }
+                const QString id = value.toString();
+                if (!id.trimmed().isEmpty()) {
+                        emit applicationRequested(id);
+                }
+        });
+
         connect(&model,
                 &QAbstractItemModel::modelReset,
                 this,

@@ -5,8 +5,22 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QStackedWidget>
+#include <QStandardItemModel>
 #include <QStringListModel>
 #include <QtTest>
+
+class ApplicationListModel : public QStandardItemModel
+{
+public:
+        static constexpr int IdRole = Qt::UserRole + 17;
+
+        QHash<int, QByteArray> roleNames() const override
+        {
+                auto roles = QStandardItemModel::roleNames();
+                roles.insert(IdRole, "id");
+                return roles;
+        }
+};
 
 class ShellWindowTest : public QObject
 {
@@ -122,6 +136,75 @@ private slots:
                 applications.setStringList({});
                 QVERIFY(!list->isVisible());
                 QVERIFY(empty->isVisible());
+        }
+
+        void applicationRequestsUseId()
+        {
+                ApplicationListModel applications;
+                auto *first = new QStandardItem("Shared display name");
+                first->setData("first-id", ApplicationListModel::IdRole);
+                applications.appendRow(first);
+                auto *second = new QStandardItem("Shared display name");
+                second->setData("second-id", ApplicationListModel::IdRole);
+                applications.appendRow(second);
+                ApplicationListWidget widget(applications);
+                QSignalSpy requests(&widget, &ApplicationListWidget::applicationRequested);
+                QVERIFY(requests.isValid());
+                widget.show();
+                auto *list = widget.findChild<QListView *>("applicationList");
+                QVERIFY(list);
+                list->setCurrentIndex(applications.index(1, 0));
+                list->setFocus();
+                QTRY_VERIFY(list->hasFocus());
+                QCOMPARE(requests.count(), 0);
+
+                QTest::keyClick(list, Qt::Key_Return);
+                QCOMPARE(requests.count(), 1);
+                QCOMPARE(requests.takeFirst().at(0).toString(), QString("second-id"));
+                QTest::keyClick(list, Qt::Key_Return);
+                QCOMPARE(requests.count(), 1);
+                QCOMPARE(requests.takeFirst().at(0).toString(), QString("second-id"));
+
+                list->activated(QModelIndex());
+                ApplicationListModel other;
+                other.appendRow(new QStandardItem("Other application"));
+                list->activated(other.index(0, 0));
+                QCOMPARE(requests.count(), 0);
+        }
+
+        void invalidApplicationIds_data()
+        {
+                QTest::addColumn<QVariant>("id");
+                QTest::newRow("missing") << QVariant();
+                QTest::newRow("empty") << QVariant(QString());
+                QTest::newRow("blank") << QVariant(QString(" "));
+                QTest::newRow("number") << QVariant(42);
+        }
+
+        void invalidApplicationIds()
+        {
+                QFETCH(QVariant, id);
+                ApplicationListModel applications;
+                auto *item = new QStandardItem("Display name is not an ID");
+                item->setData(id, ApplicationListModel::IdRole);
+                applications.appendRow(item);
+                ApplicationListWidget widget(applications);
+                QSignalSpy requests(&widget, &ApplicationListWidget::applicationRequested);
+                auto *list = widget.findChild<QListView *>("applicationList");
+                QVERIFY(list);
+                list->activated(applications.index(0, 0));
+                QCOMPARE(requests.count(), 0);
+        }
+
+        void modelWithoutIdRole()
+        {
+                QStringListModel applications({"Display name is not an ID"});
+                ApplicationListWidget widget(applications);
+                QSignalSpy requests(&widget, &ApplicationListWidget::applicationRequested);
+                auto *list = widget.findChild<QListView *>("applicationList");
+                QVERIFY(list);
+                list->activated(applications.index(0, 0));
+                QCOMPARE(requests.count(), 0);
         }
 };
 QTEST_MAIN(ShellWindowTest)

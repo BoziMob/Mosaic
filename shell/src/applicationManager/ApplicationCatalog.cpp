@@ -175,17 +175,13 @@ std::optional<ApplicationInfo> ApplicationCatalog::loadApplicationMetadata(const
                 reportError("runtimeParameters.arguments must be an array of strings");
                 return std::nullopt;
         }
-        bool validArguments = true;
         for (const auto &argument : arguments.toArray()) {
-                if (!argument.isString() || argument.toString().contains(QChar::Null)) {
-                        validArguments = false;
-                        break;
+                const QString value = argument.toString();
+                if (!argument.isString() || value.contains(QChar::Null)) {
+                        reportError("Arguments must be strings without NUL characters");
+                        return std::nullopt;
                 }
-                application.arguments.append(argument.toString());
-        }
-        if (!validArguments) {
-                reportError("Arguments must be strings without NUL characters");
-                return std::nullopt;
+                application.arguments.append(value);
         }
 
         return application;

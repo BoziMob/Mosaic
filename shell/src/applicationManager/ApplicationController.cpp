@@ -59,8 +59,7 @@ bool ApplicationController::requestApplication(const QString &id)
                 return true;
         }
         desiredId = id;
-        reconcile();
-        notifyStateChanged();
+        reconcileAndNotify();
         return true;
 }
 
@@ -76,8 +75,7 @@ void ApplicationController::requestClose()
                         attempt.terminationRequested = true;
                 }
         }
-        reconcile();
-        notifyStateChanged();
+        reconcileAndNotify();
 }
 
 bool ApplicationController::requestStop(const QString &id)
@@ -86,62 +84,58 @@ bool ApplicationController::requestStop(const QString &id)
         if (!validateApplication(id)) {
                 return false;
         }
-        bool changed = false;
-        {
-                auto attempt = attempts.find(id);
-                if (attempt != attempts.end() && !attempt->terminationRequested) {
-                        attempt->terminationRequested = true;
-                        changed = true;
-                }
+        const auto attempt = attempts.find(id);
+        const bool shouldRequestTermination = attempt != attempts.end()
+                                              && !attempt->terminationRequested;
+        const bool shouldClearSelection = desiredId == id;
+        if (shouldRequestTermination) {
+                attempt->terminationRequested = true;
         }
-        if (desiredId == id) {
+        if (shouldClearSelection) {
                 desiredId.clear();
-                changed = true;
         }
-        if (changed) {
-                reconcile();
-                notifyStateChanged();
+        if (shouldRequestTermination || shouldClearSelection) {
+                reconcileAndNotify();
         }
         return true;
 }
 
-QString ApplicationController::applicationIdForRun(quint64 runId) const
+QMap<QString, ApplicationController::Attempt>::iterator
+ApplicationController::findAttemptByRunId(quint64 runId)
 {
-        for (auto attempt = attempts.cbegin(); attempt != attempts.cend(); ++attempt) {
+        for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
                 if (attempt->runId == runId) {
-                        return attempt.key();
+                        return attempt;
                 }
         }
-        return {};
+        return attempts.end();
 }
 
 void ApplicationController::reportStarted(quint64 runId)
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        const QString id = applicationIdForRun(runId);
-        const auto attempt = attempts.value(id);
-        if (id.isEmpty() || !attempt.startIssued || attempt.state != State::Starting) {
+        const auto attempt = findAttemptByRunId(runId);
+        if (attempt == attempts.end() || !attempt->startIssued
+            || attempt->state != State::Starting) {
                 return;
         }
-        attempts[id].state = State::Running;
-        reconcile();
-        notifyStateChanged();
+        attempt->state = State::Running;
+        reconcileAndNotify();
 }
 
 void ApplicationController::reportFinished(quint64 runId, const QString &errorMessage)
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        const QString id = applicationIdForRun(runId);
-        const auto attempt = attempts.value(id);
-        if (id.isEmpty() || !attempt.startIssued) {
+        const auto attempt = findAttemptByRunId(runId);
+        if (attempt == attempts.end() || !attempt->startIssued) {
                 return;
         }
-        if (desiredId == id && !attempt.terminationRequested) {
+        const QString id = attempt.key();
+        if (desiredId == id && !attempt->terminationRequested) {
                 desiredId.clear();
         }
-        attempts.remove(id);
-        reconcile();
-        notifyStateChanged();
+        attempts.erase(attempt);
+        reconcileAndNotify();
         if (!errorMessage.isEmpty()) {
                 emit errorOccurred(id, errorMessage);
         }
@@ -176,35 +170,35 @@ void ApplicationController::reconcile()
         attempts.insert(desiredId, attempt);
 }
 
-void ApplicationController::notifyStateChanged()
+void ApplicationController::reconcileAndNotify()
 {
+        reconcile();
         emit stateChanged();
+
         // Recheck after every signal because direct handlers can replace attempts
         while (true) {
-                QString id;
-                quint64 runId = 0;
-                bool start = false;
-                for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
-                        if (attempt->state == State::Starting && !attempt->startIssued) {
-                                attempt->startIssued = true;
-                                start = true;
-                        } else if (attempt->state == State::Stopping && !attempt->stopIssued) {
-                                attempt->stopIssued = true;
-                        } else {
-                                continue;
-                        }
-                        id = attempt.key();
-                        runId = attempt->runId;
-                        break;
-                }
-                if (id.isEmpty()) {
+                const bool dispatched = dispatchNextProcessRequest();
+                if (!dispatched) {
                         return;
                 }
-                if (start) {
-                        const auto application = *applicationCatalog.findById(id);
+        }
+}
+
+bool ApplicationController::dispatchNextProcessRequest()
+{
+        for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
+                const quint64 runId = attempt->runId;
+                if (attempt->state == State::Starting && !attempt->startIssued) {
+                        attempt->startIssued = true;
+                        const auto application = *applicationCatalog.findById(attempt.key());
                         emit startRequested(application, runId);
-                } else {
+                        return true;
+                }
+                if (attempt->state == State::Stopping && !attempt->stopIssued) {
+                        attempt->stopIssued = true;
                         emit stopRequested(runId);
+                        return true;
                 }
         }
+        return false;
 }

@@ -60,9 +60,10 @@ private:
         };
 
         bool validateApplication(const QString &id);
-        QString applicationIdForRun(quint64 runId) const;
+        QMap<QString, Attempt>::iterator findAttemptByRunId(quint64 runId);
+        void reconcileAndNotify();
         void reconcile();
-        void notifyStateChanged();
+        bool dispatchNextProcessRequest();
 
         ApplicationCatalog &applicationCatalog;
         const Policy lifecyclePolicy;

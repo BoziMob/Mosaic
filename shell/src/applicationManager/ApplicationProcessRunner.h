@@ -2,10 +2,10 @@
 
 #include <QHash>
 #include <QObject>
+#include <QProcess>
 
 class ApplicationController;
 struct ApplicationInfo;
-class QProcess;
 
 class ApplicationProcessRunner : public QObject
 {
@@ -15,7 +15,8 @@ public:
         explicit ApplicationProcessRunner(ApplicationController &controller);
 
 private:
-        struct Run {
+        struct Run
+        {
                 QProcess *process = nullptr;
                 bool expectedStop = false;
         };
@@ -25,6 +26,7 @@ private slots:
         void stop(quint64 runId);
 
 private:
+        void handleProcessExit(quint64 runId, int exitCode, QProcess::ExitStatus status);
         void finish(quint64 runId, const QString &error = {});
 
         ApplicationController &controller;

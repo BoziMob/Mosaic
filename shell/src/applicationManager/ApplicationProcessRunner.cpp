@@ -1,17 +1,20 @@
 #include "ApplicationProcessRunner.h"
 
 #include "ApplicationController.h"
-#include <QProcess>
-#include <QTimer>
 #include <QThread>
+#include <QTimer>
 
 ApplicationProcessRunner::ApplicationProcessRunner(ApplicationController &controller)
         : controller(controller)
 {
         Q_ASSERT(QThread::currentThread() == controller.thread());
-        connect(&controller, &ApplicationController::startRequested, this,
+        connect(&controller,
+                &ApplicationController::startRequested,
+                this,
                 &ApplicationProcessRunner::start);
-        connect(&controller, &ApplicationController::stopRequested, this,
+        connect(&controller,
+                &ApplicationController::stopRequested,
+                this,
                 &ApplicationProcessRunner::stop);
 }
 
@@ -24,26 +27,22 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
         process->setStandardInputFile(QProcess::nullDevice());
         runs.insert(runId, {process, false});
 
-        connect(process, &QProcess::started, this,
-                [this, runId] { controller.reportStarted(runId); });
-        connect(process, &QProcess::errorOccurred, this,
+        connect(process, &QProcess::started, this, [this, runId] {
+                controller.reportStarted(runId);
+        });
+        connect(process,
+                &QProcess::errorOccurred,
+                this,
                 [this, runId, process](QProcess::ProcessError error) {
                         if (error == QProcess::FailedToStart) {
                                 finish(runId, process->errorString());
                         }
                 });
-        connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+        connect(process,
+                qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
+                this,
                 [this, runId](int exitCode, QProcess::ExitStatus status) {
-                        const auto run = runs.value(runId);
-                        QString error;
-                        if (!run.expectedStop
-                            && (status == QProcess::CrashExit || exitCode != 0)) {
-                                error = status == QProcess::CrashExit
-                                                ? QStringLiteral("Application crashed")
-                                                : QStringLiteral("Application exited with code %1")
-                                                          .arg(exitCode);
-                        }
-                        finish(runId, error);
+                        handleProcessExit(runId, exitCode, status);
                 });
         process->start();
 }
@@ -64,6 +63,20 @@ void ApplicationProcessRunner::stop(quint64 runId)
                 }
         });
         process->terminate();
+}
+
+void ApplicationProcessRunner::handleProcessExit(
+        quint64 runId, int exitCode, QProcess::ExitStatus status)
+{
+        QString error;
+        if (!runs.value(runId).expectedStop) {
+                if (status == QProcess::CrashExit) {
+                        error = QStringLiteral("Application crashed");
+                } else if (exitCode != 0) {
+                        error = QStringLiteral("Application exited with code %1").arg(exitCode);
+                }
+        }
+        finish(runId, error);
 }
 
 void ApplicationProcessRunner::finish(quint64 runId, const QString &error)

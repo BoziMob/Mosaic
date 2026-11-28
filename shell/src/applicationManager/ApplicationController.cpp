@@ -19,15 +19,15 @@ ApplicationController::Policy ApplicationController::policy() const
         return lifecyclePolicy;
 }
 
-std::optional<ApplicationController::ApplicationState>
-ApplicationController::applicationState(const QString &id) const
+std::optional<ApplicationController::ApplicationState> ApplicationController::applicationState(
+        const QString &id) const
 {
         if (!applicationCatalog.findById(id)) {
                 return std::nullopt;
         }
         const auto attempt = attempts.constFind(id);
         return attempt == attempts.cend() ? ApplicationState{}
-                                         : ApplicationState{attempt->state, attempt->runId};
+                                          : ApplicationState{attempt->state, attempt->runId};
 }
 
 QString ApplicationController::desiredApplicationId() const
@@ -151,23 +151,29 @@ void ApplicationController::reconcile()
 {
         foregroundId.clear();
         for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
-                if (attempt->state == State::Running) {
-                        if (lifecyclePolicy == Policy::Terminate && attempt.key() != desiredId) {
-                                attempt->terminationRequested = true;
-                        }
-                        if (attempt->terminationRequested) {
-                                attempt->state = State::Stopping;
-                        } else if (attempt.key() == desiredId) {
-                                foregroundId = desiredId;
-                        }
+                if (attempt->state != State::Running) {
+                        continue;
+                }
+
+                const bool isDesired = attempt.key() == desiredId;
+                if (lifecyclePolicy == Policy::Terminate && !isDesired) {
+                        attempt->terminationRequested = true;
+                }
+                if (attempt->terminationRequested) {
+                        attempt->state = State::Stopping;
+                } else if (isDesired) {
+                        foregroundId = desiredId;
                 }
         }
-        if (!desiredId.isEmpty() && !attempts.contains(desiredId)
-            && (lifecyclePolicy == Policy::Background || attempts.isEmpty())) {
-                Attempt attempt;
-                attempt.runId = ++lastRunId;
-                attempts.insert(desiredId, attempt);
+        const bool canStartAnotherAttempt = lifecyclePolicy == Policy::Background
+                                            || attempts.isEmpty();
+        if (!canStartAnotherAttempt || desiredId.isEmpty() || attempts.contains(desiredId)) {
+                return;
         }
+
+        Attempt attempt;
+        attempt.runId = ++lastRunId;
+        attempts.insert(desiredId, attempt);
 }
 
 void ApplicationController::notifyStateChanged()

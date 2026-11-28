@@ -9,7 +9,7 @@
 ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         : QWidget(parent)
         , pages(new QStackedWidget(this))
-        , launcher(new LauncherPage(applications))
+        , launcher(new LauncherPage(applications, pages))
         , password(new QLineEdit)
         , clock(new QLabel)
         , error(new QLabel)

@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QPointer>
 #include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QStringListModel>
@@ -35,6 +36,50 @@ class ShellWindowTest : public QObject
 {
         Q_OBJECT
 private slots:
+        void uiTeardownPreservesBorrowedCatalog()
+        {
+                QTemporaryDir directory;
+                QVERIFY(directory.isValid());
+                ApplicationCatalog catalog(directory.path());
+                QPointer<ApplicationCatalog> catalogGuard(&catalog);
+                QPointer<LauncherPage> launcher;
+                QPointer<ApplicationListWidget> widget;
+                QPointer<QListView> list;
+                {
+                        ApplicationController controller(catalog);
+                        {
+                                ShellWindow window(catalog);
+                                auto *pages = window.findChild<QStackedWidget *>();
+                                launcher = window.findChild<LauncherPage *>();
+                                widget = window.findChild<ApplicationListWidget *>();
+                                list = window.findChild<QListView *>("applicationList");
+                                QVERIFY(pages);
+                                QVERIFY(launcher);
+                                QVERIFY(widget);
+                                QVERIFY(list);
+                                QCOMPARE(launcher->parentWidget(), pages);
+                                QCOMPARE(widget->parentWidget(), launcher.data());
+                                QCOMPARE(list->parentWidget(), widget.data());
+                                QCOMPARE(list->model(), &catalog);
+                                QVERIFY(!catalog.parent());
+                        }
+                        QVERIFY(launcher.isNull());
+                        QVERIFY(widget.isNull());
+                        QVERIFY(list.isNull());
+                        QVERIFY(!catalogGuard.isNull());
+                        QCOMPARE(controller.catalog(), &catalog);
+                        QCOMPARE(controller.catalog()->rowCount(), 0);
+
+                        ShellWindow replacement(catalog);
+                        auto *replacementList = replacement.findChild<QListView *>(
+                                "applicationList");
+                        QVERIFY(replacementList);
+                        QCOMPARE(replacementList->model(), &catalog);
+                }
+                QVERIFY(!catalogGuard.isNull());
+                QVERIFY(!catalog.parent());
+        }
+
         void submission()
         {
                 QStringListModel applications;

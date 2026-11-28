@@ -36,6 +36,28 @@ decisions using Qt Core.
 and emits user requests. ``src/main.cpp`` connects the window to the session
 controller and selects the PAM authentication backend.
 
+Application ownership and request flow
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``main.cpp`` owns the application catalogue, controller, process runner and shell
+window. It constructs the catalogue first so that it outlives the controller and
+the UI. The controller stores a non-owning reference to the catalogue, and the UI
+borrows it through ``QAbstractItemModel``. Neither reparents or deletes it.
+
+Qt widget parenting owns the presentation hierarchy: ``ShellWindow`` owns its
+page stack, which owns ``LauncherPage``; the launcher owns
+``ApplicationListWidget``, which owns its list view and empty-state label.
+Destroying the window destroys these child widgets while leaving the shared
+catalogue available to the controller and replacement windows.
+
+Widgets display model data and emit ``applicationRequested(id)``. The list widget
+forwards requests through the launcher and shell window. ``main.cpp`` connects
+the window signal to ``ApplicationController::requestApplication()``. The
+controller decides the lifecycle actions, and ``ApplicationProcessRunner``
+executes them using QProcess. Widgets do not call controllers or processes.
+The ``shell-ui`` library depends on Qt Widgets without depending on ``shell-core``;
+the executable connects the two layers.
+
 ``MOSAIC_APP_LIFECYCLE`` selects the immutable policy used by
 ``ApplicationController``. ``Terminate`` (default) waits for termination before switching, while
 ``Background`` retains previously selected applications. Process state is

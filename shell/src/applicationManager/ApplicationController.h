@@ -1,9 +1,9 @@
 #pragma once
 
 #include "ApplicationInfo.h"
+#include <optional>
 #include <QMap>
 #include <QObject>
-#include <optional>
 
 class ApplicationCatalog;
 
@@ -16,13 +16,15 @@ public:
         Q_ENUM(Policy)
         enum class State { Idle, Starting, Running, Stopping };
         Q_ENUM(State)
-        struct ApplicationState {
+        struct ApplicationState
+        {
                 State state = State::Idle;
                 quint64 runId = 0;
         };
 
         explicit ApplicationController(
-                ApplicationCatalog &catalog, Policy policy = Policy::Terminate,
+                ApplicationCatalog &catalog,
+                Policy policy = Policy::Terminate,
                 QObject *parent = nullptr);
 
         ApplicationCatalog *catalog() const;
@@ -48,7 +50,8 @@ signals:
         void errorOccurred(const QString &applicationId, const QString &message);
 
 private:
-        struct Attempt {
+        struct Attempt
+        {
                 State state = State::Starting;
                 quint64 runId = 0;
                 bool startIssued = false;

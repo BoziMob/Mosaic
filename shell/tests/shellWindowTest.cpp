@@ -36,6 +36,78 @@ class ShellWindowTest : public QObject
 {
         Q_OBJECT
 private slots:
+        void homeAndStopRequests()
+        {
+                ApplicationListModel applications;
+                auto *first = new QStandardItem("Shared name");
+                first->setData("first-id", ApplicationListModel::IdRole);
+                applications.appendRow(first);
+                auto *second = new QStandardItem("Shared name");
+                second->setData("second-id", ApplicationListModel::IdRole);
+                applications.appendRow(second);
+                ShellWindow window(applications);
+                QSignalSpy homes(&window, &ShellWindow::homeRequested);
+                QSignalSpy stops(&window, &ShellWindow::applicationStopRequested);
+                QSignalSpy opens(&window, &ShellWindow::applicationRequested);
+                window.show();
+                auto *password = window.findChild<QLineEdit *>("password");
+                auto *list = window.findChild<QListView *>("applicationList");
+                auto *launcher = window.findChild<LauncherPage *>();
+                QVERIFY(password);
+                QVERIFY(list);
+                QVERIFY(launcher);
+                QSignalSpy pageHomes(launcher, &LauncherPage::homeRequested);
+                QSignalSpy pageStops(launcher, &LauncherPage::applicationStopRequested);
+                QTest::keyClick(password, Qt::Key_Escape);
+                QTest::keyClick(password, Qt::Key_Delete);
+                QCOMPARE(homes.count(), 0);
+                QCOMPARE(stops.count(), 0);
+
+                window.setLocked(false);
+                QTRY_VERIFY(list->hasFocus());
+                QTest::keyClick(list, Qt::Key_Down);
+                QTest::keyClick(list, Qt::Key_Delete);
+                QCOMPARE(stops.count(), 1);
+                QCOMPARE(pageStops.count(), 1);
+                QCOMPARE(stops.first().at(0).toString(), QString("second-id"));
+                QCOMPARE(pageStops.first().at(0).toString(), QString("second-id"));
+                QCOMPARE(opens.count(), 0);
+                QTest::keyClick(list, Qt::Key_Escape);
+                QCOMPARE(homes.count(), 1);
+                QCOMPARE(pageHomes.count(), 1);
+                QVERIFY(launcher->isVisible());
+                QVERIFY(list->hasFocus());
+
+                QTest::keyClick(list, Qt::Key_Home);
+                QCOMPARE(list->currentIndex(), applications.index(0, 0));
+                QCOMPARE(homes.count(), 1);
+                list->setCurrentIndex(QModelIndex());
+                QTest::keyClick(list, Qt::Key_Delete);
+                QCOMPARE(stops.count(), 1);
+                window.setLocked(true);
+                QTest::keyClick(password, Qt::Key_Escape);
+                QTest::keyClick(password, Qt::Key_Delete);
+                QCOMPARE(homes.count(), 1);
+                QCOMPARE(stops.count(), 1);
+        }
+
+        void homeWithEmptyCatalog()
+        {
+                QStringListModel applications;
+                ShellWindow window(applications);
+                QSignalSpy homes(&window, &ShellWindow::homeRequested);
+                QSignalSpy stops(&window, &ShellWindow::applicationStopRequested);
+                window.show();
+                window.setLocked(false);
+                auto *widget = window.findChild<ApplicationListWidget *>();
+                QVERIFY(widget);
+                QTRY_VERIFY(widget->hasFocus());
+                QTest::keyClick(widget, Qt::Key_Escape);
+                QCOMPARE(homes.count(), 1);
+                QTest::keyClick(widget, Qt::Key_Delete);
+                QCOMPARE(stops.count(), 0);
+        }
+
         void runtimePresentationPreservesCatalog()
         {
                 ApplicationListModel applications;

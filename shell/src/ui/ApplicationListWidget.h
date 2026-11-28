@@ -16,12 +16,13 @@ public:
 
 signals:
         void applicationRequested(const QString &id);
+        void applicationStopRequested(const QString &id);
 
 protected:
         bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-        void requestCurrentApplication();
+        QString currentApplicationId() const;
         void refreshEmptyState();
 
         QAbstractItemModel &applicationModel;

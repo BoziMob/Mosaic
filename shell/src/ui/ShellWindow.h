@@ -27,6 +27,8 @@ public:
 signals:
         void unlockRequested(const QString &password);
         void applicationRequested(const QString &id);
+        void applicationStopRequested(const QString &id);
+        void homeRequested();
 
 protected:
         void showEvent(QShowEvent *event) override;

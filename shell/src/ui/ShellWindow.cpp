@@ -49,6 +49,14 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
                 &LauncherPage::applicationRequested,
                 this,
                 &ShellWindow::applicationRequested);
+        connect(launcher,
+                &LauncherPage::applicationStopRequested,
+                this,
+                &ShellWindow::applicationStopRequested);
+        connect(launcher, &LauncherPage::homeRequested, this, [this] {
+                launcher->setFocus();
+                emit homeRequested();
+        });
         clockTimer.setSingleShot(true);
         clockTimer.setTimerType(Qt::PreciseTimer);
         connect(&clockTimer, &QTimer::timeout, this, &ShellWindow::refreshClock);

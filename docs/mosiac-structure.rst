@@ -76,3 +76,11 @@ and the shell service journal.
 ``Background`` retains previously selected applications. Process state is
 separate from foreground selection. ``requestClose()`` returns home and follows
 the policy, while ``requestStop(id)`` always requests termination.
+
+Launcher keyboard actions are Enter to open the selected application, Esc to
+request Home, and Delete to request Stop for the selected application ID.
+Home follows the lifecycle policy; Stop also terminates background applications.
+These requests are forwarded through the UI hierarchy and connected to the
+controller in ``main.cpp``. The shortcuts apply while the shell has focus;
+returning from a separate application's fullscreen window requires the planned
+compositor integration. The Home key retains its normal list-navigation behavior.

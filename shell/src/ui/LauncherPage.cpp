@@ -2,6 +2,7 @@
 #include "ApplicationListWidget.h"
 #include <QEvent>
 #include <QLabel>
+#include <QShortcut>
 #include <QStringList>
 #include <QTextDocument>
 #include <QVBoxLayout>
@@ -39,7 +40,21 @@ LauncherPage::LauncherPage(QAbstractItemModel &model, QWidget *parent)
                 &ApplicationListWidget::applicationRequested,
                 this,
                 &LauncherPage::applicationRequested);
+        connect(applications,
+                &ApplicationListWidget::applicationStopRequested,
+                this,
+                &LauncherPage::applicationStopRequested);
         layout->addWidget(applications, 1);
+
+        auto *actions = new QLabel(tr("Enter: Open    Esc: Home    Delete: Stop selected"), this);
+        actions->setObjectName("applicationActions");
+        actions->setWordWrap(true);
+        layout->addWidget(actions);
+
+        auto *home = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+        home->setContext(Qt::WidgetWithChildrenShortcut);
+        home->setAutoRepeat(false);
+        connect(home, &QShortcut::activated, this, &LauncherPage::homeRequested);
         setFocusProxy(applications);
 }
 

@@ -31,6 +31,16 @@ int main(int argc, char *argv[])
                         window.setApplicationError({}, {});
                         applicationController.requestApplication(id);
                 });
+        QObject::connect(
+                &window,
+                &ShellWindow::homeRequested,
+                &applicationController,
+                &ApplicationController::requestClose);
+        QObject::connect(
+                &window,
+                &ShellWindow::applicationStopRequested,
+                &applicationController,
+                &ApplicationController::requestStop);
 
         const auto refreshApplications = [&] {
                 QList<ApplicationPresentationState> states;

@@ -49,9 +49,17 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
 {
         if (watched == list && event->type() == QEvent::KeyPress) {
                 const auto *key = static_cast<QKeyEvent *>(event);
-                if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) {
+                if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter
+                    || key->key() == Qt::Key_Delete) {
                         if (!key->isAutoRepeat()) {
-                                requestCurrentApplication();
+                                const QString id = currentApplicationId();
+                                if (!id.isEmpty()) {
+                                        if (key->key() == Qt::Key_Delete) {
+                                                emit applicationStopRequested(id);
+                                        } else {
+                                                emit applicationRequested(id);
+                                        }
+                                }
                         }
                         return true;
                 }
@@ -70,24 +78,22 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
         return QWidget::eventFilter(watched, event);
 }
 
-void ApplicationListWidget::requestCurrentApplication()
+QString ApplicationListWidget::currentApplicationId() const
 {
         const auto index = list->currentIndex();
         if (!index.isValid() || index.model() != &applicationModel) {
-                return;
+                return {};
         }
         const int idRole = applicationModel.roleNames().key("id", -1);
         if (idRole < 0) {
-                return;
+                return {};
         }
         const auto value = index.data(idRole);
         if (value.metaType().id() != QMetaType::QString) {
-                return;
+                return {};
         }
         const QString id = value.toString();
-        if (!id.trimmed().isEmpty()) {
-                emit applicationRequested(id);
-        }
+        return id.trimmed().isEmpty() ? QString() : id;
 }
 
 void ApplicationListWidget::refreshEmptyState()

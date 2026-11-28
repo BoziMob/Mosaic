@@ -10,4 +10,7 @@ class LauncherPage : public QWidget
 
 public:
         explicit LauncherPage(QAbstractItemModel &model, QWidget *parent = nullptr);
+
+signals:
+        void applicationRequested(const QString &id);
 };

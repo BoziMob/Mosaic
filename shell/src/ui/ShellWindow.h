@@ -22,6 +22,7 @@ public:
 
 signals:
         void unlockRequested(const QString &password);
+        void applicationRequested(const QString &id);
 
 protected:
         void showEvent(QShowEvent *event) override;

@@ -22,6 +22,11 @@ int main(int argc, char *argv[])
         ShellWindow window(catalog);
         QObject::connect(
                 &window, &ShellWindow::unlockRequested, &session, &SessionController::requestUnlock);
+        QObject::connect(
+                &window,
+                &ShellWindow::applicationRequested,
+                &applicationController,
+                &ApplicationController::requestApplication);
 
         const auto refreshSession = [&] {
                 window.setLocked(session.isLocked());

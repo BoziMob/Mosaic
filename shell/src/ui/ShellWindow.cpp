@@ -45,6 +45,10 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         lockLayout->addStretch();
         pages->addWidget(lock);
         pages->addWidget(launcher);
+        connect(launcher,
+                &LauncherPage::applicationRequested,
+                this,
+                &ShellWindow::applicationRequested);
         clockTimer.setSingleShot(true);
         clockTimer.setTimerType(Qt::PreciseTimer);
         connect(&clockTimer, &QTimer::timeout, this, &ShellWindow::refreshClock);

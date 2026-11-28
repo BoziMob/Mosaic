@@ -16,6 +16,10 @@ LauncherPage::LauncherPage(QAbstractItemModel &model, QWidget *parent)
         layout->addWidget(heading);
 
         auto *applications = new ApplicationListWidget(model, this);
+        connect(applications,
+                &ApplicationListWidget::applicationRequested,
+                this,
+                &LauncherPage::applicationRequested);
         layout->addWidget(applications, 1);
         setFocusProxy(applications);
 }

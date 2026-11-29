@@ -25,9 +25,6 @@ Each application starts in its own process group. Keep application helpers in
 that group so Mosaic can stop them with the application. Use a systemd service
 for work that must continue after the application closes.
 
-In terminate mode, Mosaic waits for the outgoing application's process group
-to exit before starting the selected application.
-
 UI toolkit and display compatibility
 ------------------------------------
 

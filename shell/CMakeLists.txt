@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+set(MOSAIC_APP_METADATA_DIR "/usr/share/mosaic/apps" CACHE PATH "Installed application metadata directory")
 set(MOSAIC_APP_LIFECYCLE "terminate" CACHE STRING "Application lifecycle policy")
 set_property(CACHE MOSAIC_APP_LIFECYCLE PROPERTY STRINGS terminate background)
 if(MOSAIC_APP_LIFECYCLE STREQUAL "terminate")
@@ -48,7 +49,9 @@ target_compile_options(shell-ui PRIVATE -Wall -Wextra)
 qt_add_executable(app src/main.cpp src/auth/PamAuthenticationBackend.cpp src/auth/PamAuthenticationBackend.h)
 target_include_directories(app PRIVATE ${PAM_INCLUDE_DIR})
 target_link_libraries(app PRIVATE shell-ui shell-core Qt6::Concurrent ${PAM_LIBRARY})
-target_compile_definitions(app PRIVATE "MOSAIC_APP_POLICY=${lifecycle_policy}")
+target_compile_definitions(app PRIVATE
+    "MOSAIC_APP_METADATA_DIR=\"${MOSAIC_APP_METADATA_DIR}\""
+    "MOSAIC_APP_POLICY=${lifecycle_policy}")
 target_compile_options(app PRIVATE -Wall -Wextra)
 
 include(CTest)

@@ -12,7 +12,7 @@ int main(int argc, char *argv[])
         QApplication app(argc, argv);
         QApplication::setStyle("Fusion");
 
-        ApplicationCatalog catalog;
+        ApplicationCatalog catalog(QStringLiteral(MOSAIC_APP_METADATA_DIR));
         ApplicationController
                 applicationController(catalog, ApplicationController::Policy::MOSAIC_APP_POLICY);
         ApplicationProcessRunner processRunner(applicationController);

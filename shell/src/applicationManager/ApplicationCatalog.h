@@ -21,9 +21,7 @@ public:
         };
         Q_ENUM(Roles)
 
-        explicit ApplicationCatalog(
-                QString directory = QStringLiteral("/usr/share/mosaic/apps"),
-                QObject *parent = nullptr);
+        explicit ApplicationCatalog(QString directory, QObject *parent = nullptr);
 
         [[nodiscard]] int rowCount(const QModelIndex &parent = QModelIndex()) const override;
         [[nodiscard]] QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;

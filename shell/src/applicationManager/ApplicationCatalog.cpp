@@ -27,9 +27,8 @@ int ApplicationCatalog::rowCount(const QModelIndex &parent) const
 QVariant ApplicationCatalog::data(const QModelIndex &index, const int role) const
 {
         if (!index.isValid() || index.model() != this || index.column() != 0 || index.row() < 0
-            || index.row() >= applications.size()) {
+            || index.row() >= applications.size())
                 return {};
-        }
 
         const auto &application = applications.at(index.row());
 
@@ -64,9 +63,8 @@ QHash<int, QByteArray> ApplicationCatalog::roleNames() const
 std::optional<ApplicationInfo> ApplicationCatalog::findById(const QString &id) const
 {
         for (const auto &application : applications) {
-                if (application.id == id) {
+                if (application.id == id)
                         return application;
-                }
         }
         return std::nullopt;
 }
@@ -74,9 +72,8 @@ std::optional<ApplicationInfo> ApplicationCatalog::findById(const QString &id) c
 void ApplicationCatalog::loadApplicationList()
 {
         const QFileInfo directoryInfo(applicationDirectory);
-        if (!directoryInfo.exists()) {
+        if (!directoryInfo.exists())
                 return;
-        }
 
         if (!directoryInfo.isDir() || !directoryInfo.isReadable()) {
                 qWarning().noquote()
@@ -90,9 +87,8 @@ void ApplicationCatalog::loadApplicationList()
         for (const auto &entry : entries) {
                 const QString path = directory.filePath(entry + "/info.json");
                 const auto application = loadApplicationMetadata(path);
-                if (!application) {
+                if (!application)
                         continue;
-                }
                 if (loadedIds.contains(application->id)) {
                         qWarning().noquote() << "Skipping application metadata:" << path
                                              << "Duplicate application ID:" << application->id;
@@ -104,9 +100,8 @@ void ApplicationCatalog::loadApplicationList()
         }
 
         std::sort(applications.begin(), applications.end(), [](const auto &left, const auto &right) {
-                if (left.name == right.name) {
+                if (left.name == right.name)
                         return left.id < right.id;
-                }
                 return left.name < right.name;
         });
 }

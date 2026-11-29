@@ -58,23 +58,19 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
                         break;
                 }
         }
-        if (watched != list || event->type() != QEvent::KeyPress) {
+        if (watched != list || event->type() != QEvent::KeyPress)
                 return QWidget::eventFilter(watched, event);
-        }
 
         const auto *keyEvent = static_cast<const QKeyEvent *>(event);
         const int key = keyEvent->key();
-        if (key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Delete) {
+        if (key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Delete)
                 return QWidget::eventFilter(watched, event);
-        }
-        if (keyEvent->isAutoRepeat()) {
+        if (keyEvent->isAutoRepeat())
                 return true;
-        }
 
         const QString id = currentApplicationId();
-        if (id.isEmpty()) {
+        if (id.isEmpty())
                 return true;
-        }
 
         if (key == Qt::Key_Delete) {
                 emit applicationStopRequested(id);
@@ -87,17 +83,14 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
 QString ApplicationListWidget::currentApplicationId() const
 {
         const auto index = list->currentIndex();
-        if (!index.isValid() || index.model() != &applicationModel) {
+        if (!index.isValid() || index.model() != &applicationModel)
                 return {};
-        }
         const int idRole = applicationModel.roleNames().key("id", -1);
-        if (idRole < 0) {
+        if (idRole < 0)
                 return {};
-        }
         const auto value = index.data(idRole);
-        if (value.metaType().id() != QMetaType::QString) {
+        if (value.metaType().id() != QMetaType::QString)
                 return {};
-        }
         const QString id = value.toString();
         return id.trimmed().isEmpty() ? QString() : id;
 }
@@ -108,7 +101,6 @@ void ApplicationListWidget::refreshEmptyState()
         list->setVisible(!empty);
         emptyState->setVisible(empty);
         setFocusProxy(empty ? nullptr : list);
-        if (!empty && !list->currentIndex().isValid()) {
+        if (!empty && !list->currentIndex().isValid())
                 list->setCurrentIndex(applicationModel.index(0, 0));
-        }
 }

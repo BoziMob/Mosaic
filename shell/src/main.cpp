@@ -48,9 +48,8 @@ int main(int argc, char *argv[])
                         const auto index = catalog.index(row);
                         const QString id = index.data(ApplicationCatalog::IdRole).toString();
                         const auto application = applicationController.applicationState(id);
-                        if (!application) {
+                        if (!application)
                                 continue;
-                        }
                         ApplicationPresentationState presentation;
                         presentation.id = id;
                         presentation.name = index.data(Qt::DisplayRole).toString();

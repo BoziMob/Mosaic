@@ -19,9 +19,8 @@ class ApplicationCatalogTest : public QObject
                 if (!file.open(QIODevice::WriteOnly) || file.write("#!/bin/sh\nexit 0\n") < 0
                     || !file.setPermissions(
                             QFileDevice::ReadOwner | QFileDevice::WriteOwner
-                            | QFileDevice::ExeOwner)) {
+                            | QFileDevice::ExeOwner))
                         return {};
-                }
                 return path;
         }
 
@@ -172,9 +171,8 @@ private slots:
                       "directory-executable",
                       "arguments",
                       "argument-type",
-                      "argument-nul"}) {
+                      "argument-nul"})
                         QTest::newRow(qPrintable(kind)) << kind;
-                }
         }
 
         void rejectsInvalidMetadata()

@@ -22,9 +22,8 @@ ApplicationController::Policy ApplicationController::policy() const
 std::optional<ApplicationController::ApplicationState> ApplicationController::applicationState(
         const QString &id) const
 {
-        if (!applicationCatalog.findById(id)) {
+        if (!applicationCatalog.findById(id))
                 return std::nullopt;
-        }
         const auto attempt = attempts.constFind(id);
         return attempt == attempts.cend() ? ApplicationState{}
                                           : ApplicationState{attempt->state, attempt->runId};
@@ -52,12 +51,10 @@ bool ApplicationController::validateApplication(const QString &id)
 bool ApplicationController::requestApplication(const QString &id)
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        if (!validateApplication(id)) {
+        if (!validateApplication(id))
                 return false;
-        }
-        if (desiredId == id) {
+        if (desiredId == id)
                 return true;
-        }
         desiredId = id;
         reconcileAndNotify();
         return true;
@@ -71,9 +68,8 @@ void ApplicationController::requestClose()
         }
         desiredId.clear();
         if (lifecyclePolicy == Policy::Terminate) {
-                for (auto &attempt : attempts) {
+                for (auto &attempt : attempts)
                         attempt.terminationRequested = true;
-                }
         }
         reconcileAndNotify();
 }
@@ -81,22 +77,18 @@ void ApplicationController::requestClose()
 bool ApplicationController::requestStop(const QString &id)
 {
         Q_ASSERT(QThread::currentThread() == thread());
-        if (!validateApplication(id)) {
+        if (!validateApplication(id))
                 return false;
-        }
         const auto attempt = attempts.find(id);
         const bool shouldRequestTermination = attempt != attempts.end()
                                               && !attempt->terminationRequested;
         const bool shouldClearSelection = desiredId == id;
-        if (shouldRequestTermination) {
+        if (shouldRequestTermination)
                 attempt->terminationRequested = true;
-        }
-        if (shouldClearSelection) {
+        if (shouldClearSelection)
                 desiredId.clear();
-        }
-        if (shouldRequestTermination || shouldClearSelection) {
+        if (shouldRequestTermination || shouldClearSelection)
                 reconcileAndNotify();
-        }
         return true;
 }
 
@@ -104,9 +96,8 @@ QMap<QString, ApplicationController::Attempt>::iterator ApplicationController::f
         const quint64 runId)
 {
         for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
-                if (attempt->runId == runId) {
+                if (attempt->runId == runId)
                         return attempt;
-                }
         }
         return attempts.end();
 }
@@ -127,33 +118,28 @@ void ApplicationController::reportFinished(const quint64 runId, const QString &e
 {
         Q_ASSERT(QThread::currentThread() == thread());
         const auto attempt = findAttemptByRunId(runId);
-        if (attempt == attempts.end() || !attempt->startIssued) {
+        if (attempt == attempts.end() || !attempt->startIssued)
                 return;
-        }
         // Keep the ID after erasing the attempt
         const QString id = attempt.key();
-        if (desiredId == id && !attempt->terminationRequested) {
+        if (desiredId == id && !attempt->terminationRequested)
                 desiredId.clear();
-        }
         attempts.erase(attempt);
         reconcileAndNotify();
-        if (!errorMessage.isEmpty()) {
+        if (!errorMessage.isEmpty())
                 emit errorOccurred(id, errorMessage);
-        }
 }
 
 void ApplicationController::reconcile()
 {
         foregroundId.clear();
         for (auto attempt = attempts.begin(); attempt != attempts.end(); ++attempt) {
-                if (attempt->state != State::Running) {
+                if (attempt->state != State::Running)
                         continue;
-                }
 
                 const bool isDesired = attempt.key() == desiredId;
-                if (lifecyclePolicy == Policy::Terminate && !isDesired) {
+                if (lifecyclePolicy == Policy::Terminate && !isDesired)
                         attempt->terminationRequested = true;
-                }
                 if (attempt->terminationRequested) {
                         attempt->state = State::Stopping;
                 } else if (isDesired) {
@@ -162,9 +148,8 @@ void ApplicationController::reconcile()
         }
         const bool canStartAnotherAttempt = lifecyclePolicy == Policy::Background
                                             || attempts.isEmpty();
-        if (!canStartAnotherAttempt || desiredId.isEmpty() || attempts.contains(desiredId)) {
+        if (!canStartAnotherAttempt || desiredId.isEmpty() || attempts.contains(desiredId))
                 return;
-        }
 
         Attempt attempt;
         attempt.runId = ++lastRunId;
@@ -178,9 +163,8 @@ void ApplicationController::reconcileAndNotify()
 
         // Recheck after every signal because direct handlers can replace attempts
         while (true) {
-                if (const bool dispatched = dispatchNextProcessRequest(); !dispatched) {
+                if (const bool dispatched = dispatchNextProcessRequest(); !dispatched)
                         return;
-                }
         }
 }
 

@@ -47,9 +47,8 @@ class ApplicationRequestTest : public QObject
                 const QString &id = QStringLiteral("example-id"))
         {
                 const QString path = directory + '/' + id;
-                if (!QDir().mkpath(path)) {
+                if (!QDir().mkpath(path))
                         return false;
-                }
                 const QJsonObject
                         launch{{"id", id},
                                {"runtime", "native"},
@@ -101,9 +100,8 @@ class ApplicationRequestTest : public QObject
         {
                 for (auto *process : runner.findChildren<QProcess *>()) {
                         if (process->arguments().value(0) == readyPath
-                            && process->state() != QProcess::NotRunning) {
+                            && process->state() != QProcess::NotRunning)
                                 return process;
-                        }
                 }
                 return nullptr;
         }
@@ -323,9 +321,8 @@ private slots:
                         [&](const ApplicationInfo &application, quint64) {
                                 started.append(application.id);
                                 if (!background && application.id != "a" && processA
-                                    && processA->state() != QProcess::NotRunning) {
+                                    && processA->state() != QProcess::NotRunning)
                                         overlappingStart = true;
-                                }
                         });
                 window.show();
                 window.setLocked(false);
@@ -341,9 +338,8 @@ private slots:
                 int ticksWhileStopping = 0;
                 QTimer heartbeat;
                 connect(&heartbeat, &QTimer::timeout, &window, [&] {
-                        if (controller.applicationState("a")->state == State::Stopping) {
+                        if (controller.applicationState("a")->state == State::Stopping)
                                 ++ticksWhileStopping;
-                        }
                 });
                 heartbeat.start(10);
 

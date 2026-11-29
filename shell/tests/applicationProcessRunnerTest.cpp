@@ -31,13 +31,11 @@ private:
                                const QStringList &extra = {}, const QString &executable = {})
         {
                 const auto path = directory.filePath(id);
-                if (!QDir().mkpath(path)) {
+                if (!QDir().mkpath(path))
                         return false;
-                }
                 QJsonArray arguments{readyFile, mode, QString::number(exitCode)};
-                for (const auto &argument : extra) {
+                for (const auto &argument : extra)
                         arguments.append(argument);
-                }
                 const QJsonObject launch{{"id", id}, {"runtime", "native"},
                                          {"code", executable.isEmpty() ? childPath : executable},
                                          {"runtimeParameters", QJsonObject{{"arguments", arguments}}}};
@@ -45,9 +43,8 @@ private:
                                            {"version", "1"},
                                            {"applications", QJsonArray{launch}}};
                 QFile file(path + "/info.json");
-                if (!file.open(QIODevice::WriteOnly)) {
+                if (!file.open(QIODevice::WriteOnly))
                         return false;
-                }
                 file.write(QJsonDocument(metadata).toJson());
                 return file.error() == QFileDevice::NoError;
         }
@@ -56,9 +53,8 @@ private:
         {
                 QElapsedTimer timer;
                 timer.start();
-                while (!QFile::exists(path) && timer.elapsed() < timeout) {
+                while (!QFile::exists(path) && timer.elapsed() < timeout)
                         QTest::qWait(10);
-                }
                 return QFile::exists(path);
         }
 
@@ -84,13 +80,11 @@ private slots:
                 connect(&controller, &ApplicationController::startRequested, this,
                         [&runner, &processA, &exitedBeforeB](const ApplicationInfo &application,
                                                              quint64) {
-                                if (application.id == "a") {
+                                if (application.id == "a")
                                         processA = runner.findChild<QProcess *>();
-                                }
-                                if (application.id == "b") {
+                                if (application.id == "b")
                                         exitedBeforeB = !processA
                                                         || processA->state() == QProcess::NotRunning;
-                                }
                         });
                 QVERIFY(controller.requestApplication("a"));
                 QVERIFY(waitForFile(readyA));
@@ -124,19 +118,17 @@ private slots:
                 QVERIFY(helperPid > 0);
                 bool helperExitedBeforeB = false;
                 const auto cleanup = qScopeGuard([&] {
-                        if (!helperExitedBeforeB) {
+                        if (!helperExitedBeforeB)
                                 ::kill(helperPid, SIGKILL);
-                        }
                 });
                 QCOMPARE(::kill(helperPid, 0), 0);
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("a")->state,
                                           ApplicationController::State::Running, 3000);
                 connect(&controller, &ApplicationController::startRequested, this,
                         [&](const ApplicationInfo &application, quint64) {
-                                if (application.id == "b") {
+                                if (application.id == "b")
                                         helperExitedBeforeB = ::kill(helperPid, 0) == -1
                                                                && errno == ESRCH;
-                                }
                         });
 
                 QVERIFY(controller.requestApplication("b"));

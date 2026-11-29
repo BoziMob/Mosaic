@@ -54,9 +54,8 @@ class ApplicationControllerTest : public QObject
                         [this](quint64 id) {
                                 QString applicationId;
                                 for (const QString &candidate : {"a", "b", "c"}) {
-                                        if (run(candidate) == id) {
+                                        if (run(candidate) == id)
                                                 applicationId = candidate;
-                                        }
                                 }
                                 QVERIFY(!applicationId.isEmpty());
                                 QCOMPARE(state(applicationId), State::Stopping);
@@ -243,14 +242,12 @@ private slots:
         {
                 QFETCH(bool, background);
                 QFETCH(bool, started);
-                if (background) {
+                if (background)
                         useBackgroundPolicy();
-                }
                 controller->requestApplication("a");
                 const auto a = run("a");
-                if (started) {
+                if (started)
                         controller->reportStarted(a);
-                }
                 controller->requestStop("a");
                 controller->requestApplication("a");
                 selection("a", "");
@@ -271,15 +268,13 @@ private slots:
         {
                 QFETCH(bool, background);
                 QFETCH(bool, started);
-                if (background) {
+                if (background)
                         useBackgroundPolicy();
-                }
                 QSignalSpy errors(controller.get(), &ApplicationController::errorOccurred);
                 controller->requestApplication("a");
                 const auto a = run("a");
-                if (started) {
+                if (started)
                         controller->reportStarted(a);
-                }
                 controller->reportFinished(a, "failure");
                 selection("", "");
                 QCOMPARE(state("a"), State::Idle);
@@ -468,9 +463,8 @@ private slots:
                 const auto a = run("a");
                 controller->reportStarted(a);
                 connect(controller.get(), &ApplicationController::stateChanged, this, [this, a] {
-                        if (state("a") == State::Stopping && run("a") == a) {
+                        if (state("a") == State::Stopping && run("a") == a)
                                 controller->reportFinished(a);
-                        }
                 });
                 controller->requestApplication("b");
                 selection("b", "");
@@ -482,9 +476,8 @@ private slots:
         {
                 useBackgroundPolicy();
                 connect(controller.get(), &ApplicationController::stateChanged, this, [this] {
-                        if (controller->desiredApplicationId() == "a") {
+                        if (controller->desiredApplicationId() == "a")
                                 controller->requestApplication("b");
-                        }
                 });
                 connect(controller.get(), &ApplicationController::startRequested, this,
                         [this](const ApplicationInfo &, quint64 id) { controller->reportStarted(id); });

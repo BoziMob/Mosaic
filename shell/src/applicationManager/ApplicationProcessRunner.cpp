@@ -45,9 +45,8 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
                 &QProcess::errorOccurred,
                 this,
                 [this, runId, process](const QProcess::ProcessError error) {
-                        if (error == QProcess::FailedToStart) {
+                        if (error == QProcess::FailedToStart)
                                 finish(runId, process->errorString());
-                        }
                 });
         connect(process,
                 qOverload<int, QProcess::ExitStatus>(&QProcess::finished),
@@ -61,44 +60,38 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
 void ApplicationProcessRunner::stop(const quint64 runId)
 {
         const auto it = runs.find(runId);
-        if (it == runs.end() || it->expectedStop) {
+        if (it == runs.end() || it->expectedStop)
                 return;
-        }
         it->expectedStop = true;
         stopGroup(runId, *it);
 }
 
 bool ApplicationProcessRunner::signalGroup(Run &run, const int signal)
 {
-        if (run.processGroup <= 1) {
+        if (run.processGroup <= 1)
                 return false;
-        }
-        if (kill(-run.processGroup, signal) == 0) {
+        if (kill(-run.processGroup, signal) == 0)
                 return true;
-        }
         const int error = errno;
         if (error == ESRCH) {
                 run.processGroup = 0;
                 return false;
         }
-        if (signal != 0) {
+        if (signal != 0)
                 qWarning("Could not send signal %d to application process group %d (errno %d)",
                          signal, static_cast<int>(run.processGroup), error);
-        }
         return true;
 }
 
 void ApplicationProcessRunner::stopGroup(quint64 runId, Run &run)
 {
         constexpr int terminationGracePeriodMs = 1000;
-        if (run.groupShutdownStarted || !signalGroup(run, SIGTERM)) {
+        if (run.groupShutdownStarted || !signalGroup(run, SIGTERM))
                 return;
-        }
         run.groupShutdownStarted = true;
         QTimer::singleShot(terminationGracePeriodMs, run.process, [this, runId] {
-                if (const auto it = runs.find(runId); it != runs.end()) {
+                if (const auto it = runs.find(runId); it != runs.end())
                         signalGroup(*it, SIGKILL);
-                }
         });
 }
 
@@ -106,9 +99,8 @@ void ApplicationProcessRunner::handleProcessExit(
         const quint64 runId, const int exitCode, const QProcess::ExitStatus status)
 {
         const auto it = runs.find(runId);
-        if (it == runs.end()) {
+        if (it == runs.end())
                 return;
-        }
         QString error;
         if (!it->expectedStop) {
                 if (status == QProcess::CrashExit) {
@@ -124,9 +116,8 @@ void ApplicationProcessRunner::handleProcessExit(
 void ApplicationProcessRunner::waitForGroupExit(quint64 runId, const QString &error)
 {
         const auto it = runs.find(runId);
-        if (it == runs.end()) {
+        if (it == runs.end())
                 return;
-        }
         // QProcess reaps the leader before emitting finished, but helpers may still exist
         if (signalGroup(*it, 0)) {
                 constexpr int groupPollIntervalMs = 25;
@@ -140,9 +131,8 @@ void ApplicationProcessRunner::waitForGroupExit(quint64 runId, const QString &er
 void ApplicationProcessRunner::finish(const quint64 runId, const QString &error)
 {
         const auto it = runs.find(runId);
-        if (it == runs.end()) {
+        if (it == runs.end())
                 return;
-        }
         const auto run = it.value();
         runs.erase(it);
         run.process->deleteLater();

@@ -102,9 +102,8 @@ void LauncherPage::setApplicationError(const QString &applicationName, const QSt
 bool LauncherPage::eventFilter(QObject *watched, QEvent *event)
 {
         if (watched == applicationError
-            && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+            && (event->type() == QEvent::Resize || event->type() == QEvent::Show))
                 refreshApplicationError();
-        }
         return QWidget::eventFilter(watched, event);
 }
 

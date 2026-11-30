@@ -6,11 +6,10 @@ SessionController::SessionController(AuthenticationBackend &backend, QObject *pa
         connect(&authenticationBackend, 
                 &AuthenticationBackend::authenticationFinished, 
                 this,
-                [this](quint64 requestId, AuthenticationBackend::Result result) {
-                if (requestId != m_requestId || m_state != State::AUTHENTICATING) {
+                [this](const quint64 requestId, AuthenticationBackend::Result result) {
+                if (requestId != m_requestId || m_state != State::AUTHENTICATING)
                         return;
-                }
-                
+
                 switch(result) {
                 case AuthenticationBackend::Result::SUCCESS:
                         setErrorMsg("");
@@ -47,10 +46,9 @@ void SessionController::lock()
 
 void SessionController::requestUnlock(const QString &password)
 {
-        if (m_state != State::LOCKED) {
+        if (m_state != State::LOCKED)
                 return;
-        }  
-        
+
         setErrorMsg("");
 
         if (password.isEmpty()) {

@@ -17,31 +17,17 @@ inherit qt6-cmake features_check
 
 REQUIRED_DISTRO_FEATURES = "pam"
 
-EXTRA_OECMAKE += "-DBUILD_TESTING=OFF"
+EXTRA_OECMAKE += " \
+    -DBUILD_TESTING=OFF \
+    -DMOSAIC_APP_LIFECYCLE:STRING=${MOSAIC_APP_LIFECYCLE} \
+    -DMOSAIC_APP_METADATA_DIR:PATH=${datadir}/mosaic/apps \
+"
 
 DEPENDS += "qtbase libpam"
 
 RDEPENDS:${PN} += "qtbase-plugins libpam-runtime"
 
 CONFFILES:${PN} += "${sysconfdir}/pam.d/mosaic-shell"
-
-do_compile() {
-    case "${MOSAIC_APP_LIFECYCLE}" in
-        terminate)
-            # TODO: Add compilation settings for terminating inactive applications
-            :
-            ;;
-        background)
-            # TODO: Add compilation settings for keeping inactive applications running
-            :
-            ;;
-        *)
-            bbfatal "Invalid MOSAIC_APP_LIFECYCLE '${MOSAIC_APP_LIFECYCLE}': expected terminate or background"
-            ;;
-    esac
-
-    cmake_do_compile
-}
 
 do_install() {
     install -d ${D}${bindir} ${D}${sysconfdir}/pam.d

@@ -17,9 +17,9 @@ public:
 
         explicit SessionController(AuthenticationBackend &backend, QObject *parent = nullptr);
 
-        QString getErrorMsg() const;
-        bool isLocked() const;
-        State state() const { return m_state; }
+        [[nodiscard]] QString getErrorMsg() const;
+        [[nodiscard]] bool isLocked() const;
+        [[nodiscard]] State state() const { return m_state; }
 
         void lock();
         void requestUnlock(const QString &password);
@@ -35,6 +35,6 @@ private:
         State m_state = State::LOCKED;
         QString error_msg;
 
-        void setState(const State state);
+        void setState(State state);
         void setErrorMsg(const QString &msg);
 };

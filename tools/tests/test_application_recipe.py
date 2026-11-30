@@ -1,4 +1,4 @@
-"""Application recipe rendering and staged CMake/QAM installation"""
+"""Application recipe rendering and staged CMake/metadata installation"""
 
 import hashlib
 import json
@@ -59,14 +59,11 @@ def install_metadata(recipe: str, stage: Path, bindir: str = "/usr/bin",
         "d": SimpleNamespace(getVar=values.__getitem__),
         "bb": SimpleNamespace(fatal=fatal),
     })
-    return stage / datadir.lstrip("/") / "mosaic/apps/example/info.yaml"
+    return stage / datadir.lstrip("/") / "mosaic/apps/example/info.json"
 
 
 def read_metadata(path: Path) -> dict:
-    content = path.read_text(encoding="utf-8")
-    header = "%YAML 1.2\n---\nformatVersion: 1\nformatType: am-package\n---\n"
-    assert content.startswith(header)
-    return json.loads(content.removeprefix(header))
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("toolkit", ["widgets", "quick"])
@@ -157,6 +154,7 @@ def test_metadata_round_trip(manifest: Manifest, tmp_path: Path, arguments: list
     executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     executable.chmod(0o755)
     metadata_path = install_metadata(recipe, stage, "/opt/bin", "/opt/share")
+    assert sorted(path.name for path in metadata_path.parent.iterdir()) == ["info.json"]
     assert read_metadata(metadata_path) == {
         "id": "example", "name": {"en": data["name"]}, "version": "1.2.3",
         "applications": [{

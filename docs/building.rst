@@ -204,7 +204,7 @@ A missing environment file or failed display startup fails the service.
 Native shell development
 ------------------------
 
-With Qt 6.5 or newer, CMake, a C++17 compiler and PAM development files installed,
+With Qt 6.7 or newer, CMake, a C++17 compiler and PAM development files installed,
 build the shell independently of Yocto from the repository root:
 
 .. code-block:: bash
@@ -275,7 +275,9 @@ Distribution policy
 dev and prod policy. Mosaic uses Poky with glibc, systemd for init and device
 management, and journald for logging.
 
-``MOSAIC_APP_LIFECYCLE`` reserves the lifecycle policy values ``terminate``
-(default) and ``background``. The shell recipe validates this setting, but it
-does not implement launching, switching or retaining applications. The intended
-normal policy is to terminate the active application before starting another.
+``MOSAIC_APP_LIFECYCLE`` selects the application lifecycle policy:
+
+- ``terminate`` (default) terminates applications when closed and waits for
+  termination before starting another application.
+- ``background`` retains applications when closed or switched away from, so
+  selecting them again reuses their running processes.

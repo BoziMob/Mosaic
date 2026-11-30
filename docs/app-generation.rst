@@ -60,13 +60,8 @@ bundles are excluded. Enabled bundles with ``include_in_prod: true`` are include
 in both profiles, while the remaining enabled bundles are included only in dev.
 Selecting an application also includes its required service packages.
 
-Each application recipe generates Qt Application Manager (QAM) metadata during
-installation at ``${datadir}/mosaic/apps/<id>/info.yaml`` (normally
-``/usr/share/mosaic/apps/<id>/info.yaml``). The application package includes this
-directory. See :doc:`applications` for the application authoring contract.
-Generating this metadata does not install or start QAM. Multi-process display
-integration requires a compositor, its client platform plugins, and a launcher
-that discovers the installed application metadata.
+Each application package installs ``/usr/share/mosaic/apps/<id>/info.json``. 
+The launcher reads this file to discover the application and its launch command.
 
 Tool files
 ----------

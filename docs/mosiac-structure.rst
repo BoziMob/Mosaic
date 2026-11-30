@@ -23,14 +23,14 @@ Project layout
 ``docs/``
     Project documentation.
 
-Application packaging supports Widgets and Quick. The direct display session
-owns the screen, while independent application surfaces require compositor and
-launcher integration. Systemd manages background services independently.
+Application packaging supports Widgets and Quick. Displaying independent
+application windows alongside the shell requires a compositor. Systemd manages
+background services independently.
 
 Shell components
 ----------------
 
-``shell-core`` owns session state and authentication decisions using Qt Core.
-``shell/src/ui/`` contains the Widgets presentation. It renders supplied state
-and emits user requests. ``src/main.cpp`` connects the window to the session
-controller and selects the PAM authentication backend.
+``shell-core`` manages the application catalogue, application processes and
+session state. ``shell-ui`` presents the lock screen and application launcher
+with Qt Widgets. ``src/main.cpp`` connects the two and selects the PAM
+authentication backend.

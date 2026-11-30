@@ -1,22 +1,23 @@
 #include "ShellWindow.h"
+#include "LauncherPage.h"
 #include <QDateTime>
 #include <QLabel>
 #include <QLineEdit>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
-ShellWindow::ShellWindow(QWidget *parent)
+ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         : QWidget(parent)
         , pages(new QStackedWidget(this))
+        , launcher(new LauncherPage(applications, pages))
         , password(new QLineEdit)
         , clock(new QLabel)
         , error(new QLabel)
 {
         setWindowTitle(tr("Mosaic"));
         resize(640, 480);
-        setStyleSheet(
-                "QWidget { background: white; color: black; }"
-                "QLineEdit { border: 2px solid gainsboro; padding: 12px; }");
+        setStyleSheet("QWidget { background: white; color: black; }"
+                      "QLineEdit { border: 2px solid gainsboro; padding: 12px; }");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(pages);
@@ -43,10 +44,19 @@ ShellWindow::ShellWindow(QWidget *parent)
         lockLayout->addWidget(error);
         lockLayout->addStretch();
         pages->addWidget(lock);
-        auto *home = new QLabel(tr("HOME"));
-        home->setAlignment(Qt::AlignCenter);
-        home->setStyleSheet("font-size: 44px;");
-        pages->addWidget(home);
+        pages->addWidget(launcher);
+        connect(launcher,
+                &LauncherPage::applicationRequested,
+                this,
+                &ShellWindow::applicationRequested);
+        connect(launcher,
+                &LauncherPage::applicationStopRequested,
+                this,
+                &ShellWindow::applicationStopRequested);
+        connect(launcher, &LauncherPage::homeRequested, this, [this] {
+                launcher->setFocus();
+                emit homeRequested();
+        });
         clockTimer.setSingleShot(true);
         clockTimer.setTimerType(Qt::PreciseTimer);
         connect(&clockTimer, &QTimer::timeout, this, &ShellWindow::refreshClock);
@@ -69,10 +79,11 @@ void ShellWindow::setLocked(bool locked)
                 refreshClock();
         } else {
                 clockTimer.stop();
+                launcher->setFocus();
         }
 }
 
-void ShellWindow::setUnlockEnabled(bool enabled)
+void ShellWindow::setUnlockEnabled(const bool enabled)
 {
         password->setEnabled(enabled);
         if (enabled && locked)
@@ -82,6 +93,16 @@ void ShellWindow::setUnlockEnabled(bool enabled)
 void ShellWindow::setErrorMessage(const QString &message)
 {
         error->setText(message);
+}
+
+void ShellWindow::setApplicationStates(const QList<ApplicationPresentationState> &states)
+{
+        launcher->setApplicationStates(states);
+}
+
+void ShellWindow::setApplicationError(const QString &applicationName, const QString &message)
+{
+        launcher->setApplicationError(applicationName, message);
 }
 
 void ShellWindow::refreshClock()

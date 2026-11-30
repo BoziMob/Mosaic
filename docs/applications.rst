@@ -18,6 +18,13 @@ Build selection uses the manifest:
 
 Selection includes the bundle's required services. Services run independently.
 
+Application lifecycle
+---------------------
+
+Each application starts in its own process group. Keep application helpers in
+that group so Mosaic can stop them with the application. Use a systemd service
+for work that must continue after the application closes.
+
 UI toolkit and display compatibility
 ------------------------------------
 

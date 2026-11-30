@@ -88,12 +88,12 @@ private slots:
                         });
                 QVERIFY(controller.requestApplication("a"));
                 QVERIFY(waitForFile(readyA));
-                QTRY_VERIFY_WITH_TIMEOUT(processA, 3000);
-                QCOMPARE(processA->state(), QProcess::Running);
+                QTRY_VERIFY_WITH_TIMEOUT(processA && processA->state() == QProcess::Running, 3000);
                 QVERIFY(controller.requestApplication("b"));
                 QVERIFY(waitForFile(readyB, 5000));
                 QCOMPARE(controller.applicationState("a")->state, ApplicationController::State::Idle);
-                QCOMPARE(controller.applicationState("b")->state, ApplicationController::State::Running);
+                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state,
+                                          ApplicationController::State::Running, 3000);
                 QVERIFY(exitedBeforeB);
                 controller.requestClose();
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state,

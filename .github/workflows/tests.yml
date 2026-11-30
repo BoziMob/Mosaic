@@ -1,0 +1,49 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tools:
+    name: Python tooling tests
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, ARM64, mosaic-tests]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Initialize OpenEmbedded Core
+        run: git submodule update --init --depth 1 -- yocto/sources/openembedded-core
+
+      - name: Run pytest
+        run: |
+          type cargo cmake zsh
+          python3 -m venv "$RUNNER_TEMP/mosaic-tools-venv"
+          "$RUNNER_TEMP/mosaic-tools-venv/bin/python" -m pip install -r tools/requirements-dev.txt
+          "$RUNNER_TEMP/mosaic-tools-venv/bin/python" -m pytest tools/tests
+
+  shell:
+    name: Qt shell tests
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, ARM64, mosaic-yocto-dry-run]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the shell and run CTest
+        run: |
+          build_dir="$RUNNER_TEMP/mosaic-shell-build"
+          cmake -S shell -B "$build_dir" -DBUILD_TESTING=ON
+          cmake --build "$build_dir" --parallel 2
+          ctest --test-dir "$build_dir" --output-on-failure --no-tests=error

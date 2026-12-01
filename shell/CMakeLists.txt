@@ -31,9 +31,10 @@ qt_add_library(shell-core STATIC
     src/applicationManager/ApplicationController.cpp src/applicationManager/ApplicationController.h
     src/applicationManager/ApplicationCatalog.cpp src/applicationManager/ApplicationCatalog.h
     src/applicationManager/ApplicationInfo.h
+    src/notifications/NotificationController.cpp src/notifications/NotificationController.h
     src/session/sessionController.cpp src/session/sessionController.h
     src/auth/AuthenticationBackend.h)
-target_include_directories(shell-core PUBLIC src/applicationManager src/session src/auth)
+target_include_directories(shell-core PUBLIC src/applicationManager src/notifications src/session src/auth)
 target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
@@ -60,6 +61,10 @@ if(BUILD_TESTING)
     qt_add_executable(session-test tests/sessionTest.cpp)
     target_link_libraries(session-test PRIVATE shell-core Qt6::Test)
     add_test(NAME session COMMAND session-test)
+
+    qt_add_executable(notification-controller-test tests/notificationControllerTest.cpp)
+    target_link_libraries(notification-controller-test PRIVATE shell-core Qt6::Test)
+    add_test(NAME notification-controller COMMAND notification-controller-test)
 
     qt_add_executable(application-catalog-test tests/applicationCatalogTest.cpp)
     target_link_libraries(application-catalog-test PRIVATE shell-core Qt6::Test)

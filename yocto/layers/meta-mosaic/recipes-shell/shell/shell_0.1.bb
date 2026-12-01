@@ -10,10 +10,11 @@ SRC_URI = " \
     file://shell/src \
     file://LICENSE \
     file://mosaic-shell.pam \
+    file://org.mosaic.Notifications.conf \
 "
 S = "${UNPACKDIR}/shell"
 
-inherit qt6-cmake features_check
+inherit qt6-cmake features_check useradd
 
 REQUIRED_DISTRO_FEATURES = "pam"
 
@@ -25,12 +26,19 @@ EXTRA_OECMAKE += " \
 
 DEPENDS += "qtbase libpam"
 
-RDEPENDS:${PN} += "qtbase-plugins libpam-runtime"
+RDEPENDS:${PN} += "qtbase-plugins libpam-runtime ${VIRTUAL-RUNTIME_dbus}"
+
+USERADD_PACKAGES = "${PN}"
+GROUPADD_PARAM:${PN} = "--system mosaic-notifications"
 
 CONFFILES:${PN} += "${sysconfdir}/pam.d/mosaic-shell"
 
 do_install() {
-    install -d ${D}${bindir} ${D}${sysconfdir}/pam.d
+    install -d ${D}${bindir} ${D}${sysconfdir}/pam.d ${D}${datadir}/dbus-1/system.d
     install -m 0755 ${B}/app ${D}${bindir}/mosaic-shell
     install -m 0644 ${UNPACKDIR}/mosaic-shell.pam ${D}${sysconfdir}/pam.d/mosaic-shell
+    install -m 0644 ${UNPACKDIR}/org.mosaic.Notifications.conf \
+        ${D}${datadir}/dbus-1/system.d/org.mosaic.Notifications.conf
 }
+
+FILES:${PN} += "${datadir}/dbus-1/system.d/org.mosaic.Notifications.conf"

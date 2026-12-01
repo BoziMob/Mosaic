@@ -1,7 +1,8 @@
 [Unit]
 Description=Mosaic graphical shell
 Requires=dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
-After=dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
+Wants=dbus.socket
+After=dbus.socket dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
 Conflicts=getty@tty1.service
 Before=getty@tty1.service graphical.target
 StartLimitIntervalSec=60

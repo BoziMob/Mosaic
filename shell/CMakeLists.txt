@@ -23,7 +23,7 @@ if(NOT PAM_INCLUDE_DIR OR NOT PAM_LIBRARY)
     message(FATAL_ERROR "PAM development files not found")
 endif()
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent DBus)
 qt_standard_project_setup(REQUIRES 6.7)
 
 qt_add_library(shell-core STATIC
@@ -48,9 +48,14 @@ target_include_directories(shell-ui PUBLIC src/ui)
 target_link_libraries(shell-ui PUBLIC Qt6::Widgets)
 target_compile_options(shell-ui PRIVATE -Wall -Wextra)
 
+qt_add_library(shell-notification-service STATIC
+    src/notifications/NotificationService.cpp src/notifications/NotificationService.h)
+target_link_libraries(shell-notification-service PUBLIC shell-core Qt6::DBus)
+target_compile_options(shell-notification-service PRIVATE -Wall -Wextra)
+
 qt_add_executable(app src/main.cpp src/auth/PamAuthenticationBackend.cpp src/auth/PamAuthenticationBackend.h)
 target_include_directories(app PRIVATE ${PAM_INCLUDE_DIR})
-target_link_libraries(app PRIVATE shell-ui shell-core Qt6::Concurrent ${PAM_LIBRARY})
+target_link_libraries(app PRIVATE shell-ui shell-notification-service Qt6::Concurrent ${PAM_LIBRARY})
 target_compile_definitions(app PRIVATE
     "MOSAIC_APP_METADATA_DIR=\"${MOSAIC_APP_METADATA_DIR}\""
     "MOSAIC_APP_POLICY=${lifecycle_policy}")
@@ -66,6 +71,17 @@ if(BUILD_TESTING)
     qt_add_executable(notification-controller-test tests/notificationControllerTest.cpp)
     target_link_libraries(notification-controller-test PRIVATE shell-core Qt6::Test)
     add_test(NAME notification-controller COMMAND notification-controller-test)
+
+    find_program(DBUS_DAEMON_EXECUTABLE dbus-daemon)
+    if(DBUS_DAEMON_EXECUTABLE)
+        qt_add_executable(notification-service-test tests/notificationServiceTest.cpp)
+        target_link_libraries(notification-service-test PRIVATE shell-notification-service Qt6::Test)
+        target_compile_definitions(notification-service-test PRIVATE
+            "DBUS_DAEMON_EXECUTABLE=\"${DBUS_DAEMON_EXECUTABLE}\""
+            "NOTIFICATION_POLICY_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/../yocto/layers/meta-mosaic/recipes-shell/shell/files/org.mosaic.Notifications.conf\"")
+        add_test(NAME notification-service COMMAND notification-service-test)
+        set_tests_properties(notification-service PROPERTIES TIMEOUT 30)
+    endif()
 
     qt_add_executable(application-catalog-test tests/applicationCatalogTest.cpp)
     target_link_libraries(application-catalog-test PRIVATE shell-core Qt6::Test)

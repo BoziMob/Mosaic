@@ -2,10 +2,12 @@
 #include "ApplicationController.h"
 #include "ApplicationProcessRunner.h"
 #include "NotificationController.h"
+#include "NotificationService.h"
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
 #include "sessionController.h"
 #include <QApplication>
+#include <QDBusConnection>
 #include <QDebug>
 
 int main(int argc, char *argv[])
@@ -119,6 +121,10 @@ int main(int argc, char *argv[])
 
         window.setErrorMessage(session.getErrorMsg());
         window.show();
+
+        NotificationService notificationService(catalog, notifications);
+        if (!notificationService.registerOnBus(QDBusConnection::systemBus()))
+                qWarning("Could not register org.mosaic.Notifications on the system bus");
 
         return QApplication::exec();
 }

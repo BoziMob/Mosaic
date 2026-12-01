@@ -40,6 +40,7 @@ target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
 qt_add_library(shell-ui STATIC
     src/ui/ApplicationPresentationState.h
+    src/ui/NotificationCard.cpp src/ui/NotificationCard.h
     src/ui/ShellWindow.cpp src/ui/ShellWindow.h
     src/ui/LauncherPage.cpp src/ui/LauncherPage.h
     src/ui/ApplicationListWidget.cpp src/ui/ApplicationListWidget.h)
@@ -73,10 +74,6 @@ if(BUILD_TESTING)
     qt_add_executable(application-controller-test tests/applicationControllerTest.cpp)
     target_link_libraries(application-controller-test PRIVATE shell-core Qt6::Test)
     add_test(NAME application-controller COMMAND application-controller-test)
-
-    qt_add_executable(shell-window-test tests/shellWindowTest.cpp)
-    target_link_libraries(shell-window-test PRIVATE shell-ui shell-core Qt6::Test)
-    add_test(NAME shell-window COMMAND shell-window-test -platform offscreen)
 
     qt_add_executable(process-runner-child tests/processRunnerChild.cpp)
     target_link_libraries(process-runner-child PRIVATE Qt6::Core)

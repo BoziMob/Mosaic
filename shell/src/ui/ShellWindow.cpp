@@ -1,5 +1,6 @@
 #include "ShellWindow.h"
 #include "LauncherPage.h"
+#include "NotificationCard.h"
 #include <QDateTime>
 #include <QLabel>
 #include <QLineEdit>
@@ -13,6 +14,8 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         , password(new QLineEdit)
         , clock(new QLabel)
         , error(new QLabel)
+        , lockLayout(new QVBoxLayout)
+        , notification(new NotificationCard(this))
 {
         setWindowTitle(tr("Mosaic"));
         resize(640, 480);
@@ -22,10 +25,10 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(pages);
         auto *lock = new QWidget;
-        auto *lockLayout = new QVBoxLayout(lock);
+        lock->setLayout(lockLayout);
         lockLayout->setContentsMargins(20, 20, 20, 20);
         lockLayout->setSpacing(16);
-        lockLayout->addStretch();
+        lockLayout->addStretch(1);
         clock->setAlignment(Qt::AlignCenter);
         clock->setStyleSheet("font-size: 64px;");
         lockLayout->addWidget(clock);
@@ -42,7 +45,7 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         error->setWordWrap(true);
         error->setAlignment(Qt::AlignCenter);
         lockLayout->addWidget(error);
-        lockLayout->addStretch();
+        lockLayout->addStretch(1);
         pages->addWidget(lock);
         pages->addWidget(launcher);
         connect(launcher,
@@ -57,6 +60,10 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
                 launcher->setFocus();
                 emit homeRequested();
         });
+        connect(notification, &NotificationCard::closeRequested, this,
+                &ShellWindow::notificationCloseRequested);
+        connect(notification, &NotificationCard::handleRequested, this,
+                &ShellWindow::notificationHandleRequested);
         clockTimer.setSingleShot(true);
         clockTimer.setTimerType(Qt::PreciseTimer);
         connect(&clockTimer, &QTimer::timeout, this, &ShellWindow::refreshClock);
@@ -81,6 +88,7 @@ void ShellWindow::setLocked(bool locked)
                 clockTimer.stop();
                 launcher->setFocus();
         }
+        layoutNotification();
 }
 
 void ShellWindow::setUnlockEnabled(const bool enabled)
@@ -93,6 +101,7 @@ void ShellWindow::setUnlockEnabled(const bool enabled)
 void ShellWindow::setErrorMessage(const QString &message)
 {
         error->setText(message);
+        layoutNotification();
 }
 
 void ShellWindow::setApplicationStates(const QList<ApplicationPresentationState> &states)
@@ -103,6 +112,50 @@ void ShellWindow::setApplicationStates(const QList<ApplicationPresentationState>
 void ShellWindow::setApplicationError(const QString &applicationName, const QString &message)
 {
         launcher->setApplicationError(applicationName, message);
+}
+
+void ShellWindow::showNotification(const QString &title, const QString &description, const bool critical)
+{
+        notification->setContent(title, description, critical);
+        notification->show();
+        notification->raise();
+        layoutNotification();
+}
+
+void ShellWindow::clearNotification()
+{
+        notification->hide();
+        layoutNotification();
+}
+
+void ShellWindow::focusPassword()
+{
+        password->setFocus();
+}
+
+void ShellWindow::layoutNotification()
+{
+        const bool showing = !notification->isHidden();
+        const bool showPasswordAboveCard = showing && locked;
+        if (showPasswordAboveCard != clock->isHidden()) {
+                clock->setVisible(!showPasswordAboveCard);
+                password->setStyleSheet(showPasswordAboveCard ? "font-size: 22px; padding: 4px;"
+                                                               : "font-size: 34px;");
+                lockLayout->setStretch(0, showPasswordAboveCard ? 0 : 1);
+                lockLayout->setContentsMargins(20, showPasswordAboveCard ? 8 : 20, 20, 20);
+                lockLayout->setSpacing(showPasswordAboveCard ? 4 : 16);
+        }
+        if (!showing)
+                return;
+
+        int verticalMargin = 12;
+        if (showPasswordAboveCard)
+                verticalMargin += password->sizeHint().height() + error->sizeHint().height();
+        const int cardWidth = qBound(1, width() - 24, 400);
+        const int cardHeight = qMin(notification->preferredHeight(cardWidth),
+                                    qMax(1, height() - 2 * verticalMargin));
+        notification->setGeometry((width() - cardWidth) / 2, (height() - cardHeight) / 2,
+                                  cardWidth, cardHeight);
 }
 
 void ShellWindow::refreshClock()
@@ -124,4 +177,10 @@ void ShellWindow::hideEvent(QHideEvent *event)
 {
         clockTimer.stop();
         QWidget::hideEvent(event);
+}
+
+void ShellWindow::resizeEvent(QResizeEvent *event)
+{
+        QWidget::resizeEvent(event);
+        layoutNotification();
 }

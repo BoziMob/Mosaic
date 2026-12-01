@@ -17,6 +17,7 @@ Build selection uses the manifest:
 - ``include_in_prod``: also include the enabled bundle in PROD.
 
 Selection includes the bundle's required services. Services run independently.
+See :doc:`notifications` to post alerts from an application service.
 
 Application lifecycle
 ---------------------

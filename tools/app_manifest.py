@@ -106,7 +106,7 @@ def _cargo_crates(lockfile: Path) -> tuple[Crate, ...]:
     if not isinstance(packages, list) or not packages:
         raise ValueError("Cargo.lock: expected a nonempty package array")
 
-    records: dict[tuple[str, str, str | None], str | None] = {}
+    checksums_by_package: dict[tuple[str, str, str | None], str | None] = {}
     crates: set[Crate] = set()
 
     for index, package in enumerate(packages):
@@ -139,12 +139,15 @@ def _cargo_crates(lockfile: Path) -> tuple[Crate, ...]:
         elif "checksum" in package:
             raise ValueError(f"{field}.checksum: local packages must not have a registry checksum")
 
-        key = (name, version, source)
+        package_key = (name, version, source)
 
-        if key in records and records[key] != checksum:
+        if (
+            package_key in checksums_by_package
+            and checksums_by_package[package_key] != checksum
+        ):
             raise ValueError(f"{field}: conflicting duplicate package")
 
-        records[key] = checksum
+        checksums_by_package[package_key] = checksum
 
     return tuple(sorted(crates))
 
@@ -180,9 +183,11 @@ class Service(Component):
             if self.qt and self.build_system != "cmake":
                 raise ValueError("qt: requires a CMake service")
 
-            files = [cmake] if self.build_system == "cmake" else [cargo, self.source_dir / "Cargo.lock"]
+            required_build_files = (
+                [cmake] if self.build_system == "cmake" else [cargo, self.source_dir / "Cargo.lock"]
+            )
 
-            for path in files:
+            for path in required_build_files:
                 if not path.resolve().is_relative_to(bundle):
                     raise ValueError(f"{path.name}: path must stay inside the application bundle")
                 if not path.is_file():
@@ -264,16 +269,19 @@ def load_manifest(path: Path) -> Manifest:
     """Return a validated model with absolute paths and its manifest location"""
     try:
         path = path.resolve()
-        raw = cast(object, json.loads(path.read_text(encoding="utf-8"),
-                                      object_pairs_hook=_unique_keys, parse_constant=_invalid_constant))
+        manifest_data = cast(object, json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_keys,
+            parse_constant=_invalid_constant,
+        ))
 
-        return Manifest.model_validate(raw, context=path)
+        return Manifest.model_validate(manifest_data, context=path)
     except ValidationError as error:
-        detail = error.errors(include_url=False, include_input=False, include_context=False)[0]
+        first_error = error.errors(include_url=False, include_input=False, include_context=False)[0]
         field = "manifest" + "".join(
-            f"[{part}]" if isinstance(part, int) else f".{part}" for part in detail["loc"]
+            f"[{part}]" if isinstance(part, int) else f".{part}" for part in first_error["loc"]
         )
-        raise ManifestError(f"{path}: {field}: {detail['msg']}") from error
+        raise ManifestError(f"{path}: {field}: {first_error['msg']}") from error
     except (OSError, RuntimeError, UnicodeError, ValueError) as error:
         raise ManifestError(f"{path}: {error}") from error
 

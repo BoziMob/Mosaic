@@ -13,10 +13,12 @@ else:
     from app_manifest import Manifest, Service
 
 
-def _recipe_path(manifest: Manifest, field: str, path: Path, *, unit: bool = False) -> str:
-    pattern = r"[A-Za-z0-9_./@:+-]+" if unit else r"[A-Za-z0-9_./+-]+"
+def _recipe_path(
+    manifest: Manifest, field: str, path: Path, *, is_unit_path: bool = False,
+) -> str:
+    allowed_path_pattern = r"[A-Za-z0-9_./@:+-]+" if is_unit_path else r"[A-Za-z0-9_./+-]+"
 
-    if not re.fullmatch(pattern, path.as_posix()):
+    if not re.fullmatch(allowed_path_pattern, path.as_posix()):
         raise ValueError(
             f"{manifest.manifest_path}: {field}: cannot serialize path in BitBake "
             "(use ASCII letters, digits, underscores, dots, slashes, + or -)"
@@ -48,17 +50,17 @@ def render_application_files(manifest: Manifest) -> list[tuple[Path, str]]:
     checksum = _recipe_license(manifest)
 
     package = f"mosaic-app-{manifest.id}"
-    unpacked = "${UNPACKDIR}/" + bundle.name
-    quick = manifest.app.ui_toolkit == "quick"
+    unpacked_bundle = "${UNPACKDIR}/" + bundle.name
+    uses_qt_quick = manifest.app.ui_toolkit == "quick"
 
     build_dependencies = sorted({
         "qtbase",
-        *(["qtdeclarative", "qtdeclarative-native"] if quick else []),
+        *(["qtdeclarative", "qtdeclarative-native"] if uses_qt_quick else []),
         *manifest.app.build_dependencies,
     })
     runtime_dependencies = sorted({
         "qtbase-plugins",
-        *(["qtdeclarative-qmlplugins"] if quick else []),
+        *(["qtdeclarative-qmlplugins"] if uses_qt_quick else []),
         *manifest.app.runtime_dependencies,
         *(f"mosaic-service-{manifest.id}-{service.id}" for service in manifest.services),
     })
@@ -81,11 +83,11 @@ def render_application_files(manifest: Manifest) -> list[tuple[Path, str]]:
 
     recipe = f'''SUMMARY = "Mosaic application {manifest.id}"
 LICENSE = "{manifest.license}"
-LIC_FILES_CHKSUM = "file://{unpacked}/{license_file.as_posix()};md5={checksum}"
+LIC_FILES_CHKSUM = "file://{unpacked_bundle}/{license_file.as_posix()};md5={checksum}"
 
 FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
 SRC_URI = "file://{bundle.name};unpack=0"
-S = "{unpacked}/{source.as_posix()}"
+S = "{unpacked_bundle}/{source.as_posix()}"
 
 inherit qt6-cmake
 
@@ -123,30 +125,32 @@ FILES:${{PN}} += "${{datadir}}/mosaic/apps/{manifest.id}"
 def render_service_files(manifest: Manifest, service: Service) -> list[tuple[Path, str]]:
     """Render one CMake or Cargo service recipe without writing files"""
     bundle = manifest.manifest_path.parent
-    field = f"services[{service.id}]"
+    service_field = f"services[{service.id}]"
 
     _recipe_path(manifest, "bundle", bundle)
-    source = _recipe_path(manifest, f"{field}.source_dir", service.source_dir.relative_to(bundle))
+    source = _recipe_path(
+        manifest, f"{service_field}.source_dir", service.source_dir.relative_to(bundle),
+    )
     license_file = _recipe_path(manifest, "license_file", manifest.license_file.relative_to(bundle))
     checksum = _recipe_license(manifest)
 
     units = sorted(service.unit, key=lambda unit: unit.name)
     unit_paths = [
-        _recipe_path(manifest, f"{field}.unit", unit.relative_to(bundle), unit=True)
+        _recipe_path(manifest, f"{service_field}.unit", unit.relative_to(bundle), is_unit_path=True)
         for unit in units
     ]
 
     package = f"mosaic-service-{manifest.id}-{service.id}"
-    unpacked = "${UNPACKDIR}/" + bundle.name
+    unpacked_bundle = "${UNPACKDIR}/" + bundle.name
     build_class = "qt6-cmake" if service.qt else service.build_system
 
     recipe = f'''SUMMARY = "Mosaic service {manifest.id}-{service.id}"
 LICENSE = "{manifest.license}"
-LIC_FILES_CHKSUM = "file://{unpacked}/{license_file};md5={checksum}"
+LIC_FILES_CHKSUM = "file://{unpacked_bundle}/{license_file};md5={checksum}"
 
 FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
 SRC_URI = "file://{bundle.name};unpack=0"
-S = "{unpacked}/{source}"
+S = "{unpacked_bundle}/{source}"
 
 inherit {build_class} pkgconfig systemd
 '''
@@ -167,7 +171,7 @@ inherit {build_class} pkgconfig systemd
     recipe += '\ndo_install:append() {\n    install -d "${D}${systemd_system_unitdir}"\n'
 
     for unit, path in zip(units, unit_paths):
-        recipe += (f'    install -m 0644 "{unpacked}/{path}" '
+        recipe += (f'    install -m 0644 "{unpacked_bundle}/{path}" '
                    f'"${{D}}${{systemd_system_unitdir}}/{unit.name}"\n')
     recipe += '}\n\n'
 
@@ -182,15 +186,15 @@ inherit {build_class} pkgconfig systemd
 
 def render_layer_config(manifests: list[Manifest]) -> str:
     """Render layer registration and profile package lists without writing files"""
-    enabled = sorted(
+    enabled_manifests = sorted(
         (manifest for manifest in manifests if manifest.enabled),
         key=lambda manifest: manifest.id,
     )
 
-    common = " ".join(f"mosaic-app-{manifest.id}"
-        for manifest in enabled if manifest.include_in_prod)
-    dev_only = " ".join(f"mosaic-app-{manifest.id}"
-        for manifest in enabled if not manifest.include_in_prod)
+    common_packages = " ".join(f"mosaic-app-{manifest.id}"
+        for manifest in enabled_manifests if manifest.include_in_prod)
+    dev_only_packages = " ".join(f"mosaic-app-{manifest.id}"
+        for manifest in enabled_manifests if not manifest.include_in_prod)
 
     return f'''BBPATH .= ":${{LAYERDIR}}"
 
@@ -204,26 +208,26 @@ BBFILE_PATTERN_IGNORE_EMPTY_mosaic-apps = "1"
 LAYERDEPENDS_mosaic-apps = "core qt6-layer"
 LAYERSERIES_COMPAT_mosaic-apps = "wrynose"
 
-MOSAIC_APPS_COMMON = "{common}"
-MOSAIC_APPS_DEV_ONLY = "{dev_only}"
+MOSAIC_APPS_COMMON = "{common_packages}"
+MOSAIC_APPS_DEV_ONLY = "{dev_only_packages}"
 '''
 
 
 def generate_layers(manifests: list[Manifest], output: Path) -> None:
     """Build the generated layer from validated manifests, rendering everything before writes"""
-    enabled = sorted(
+    enabled_manifests = sorted(
         (manifest for manifest in manifests if manifest.enabled),
         key=lambda manifest: manifest.id,
     )
     files: list[tuple[Path, str]] = []
 
-    for manifest in enabled:
+    for manifest in enabled_manifests:
         files.extend(render_application_files(manifest))
 
         for service in sorted(manifest.services, key=lambda service: service.id):
             files.extend(render_service_files(manifest, service))
 
-    files.append((Path("conf/layer.conf"), render_layer_config(enabled)))
+    files.append((Path("conf/layer.conf"), render_layer_config(enabled_manifests)))
 
     validate_layer_output(output, manifests)
     replace_layer(output, files)
@@ -232,7 +236,7 @@ def generate_layers(manifests: list[Manifest], output: Path) -> None:
 def validate_layer_output(output: Path, manifests: list[Manifest]) -> None:
     """Prevent package collisions and output overlapping source bundles"""
     destination = output.resolve()
-    packages: set[str] = set()
+    seen_package_names: set[str] = set()
 
     for manifest in manifests:
         bundle = manifest.manifest_path.parent.resolve()
@@ -244,15 +248,17 @@ def validate_layer_output(output: Path, manifests: list[Manifest]) -> None:
         if not manifest.enabled:
             continue
 
-        components = [f"mosaic-app-{manifest.id}"]
-        components.extend(f"mosaic-service-{manifest.id}-{service.id}"
+        package_names = [f"mosaic-app-{manifest.id}"]
+        package_names.extend(f"mosaic-service-{manifest.id}-{service.id}"
                           for service in manifest.services)
 
-        for package in components:
-            if package in packages:
-                raise ValueError(f"{manifest.manifest_path}: duplicate generated package {package}")
+        for package_name in package_names:
+            if package_name in seen_package_names:
+                raise ValueError(
+                    f"{manifest.manifest_path}: duplicate generated package {package_name}"
+                )
 
-            packages.add(package)
+            seen_package_names.add(package_name)
 
 
 def replace_layer(output: Path, files: list[tuple[Path, str]]) -> None:
@@ -267,35 +273,35 @@ def replace_layer(output: Path, files: list[tuple[Path, str]]) -> None:
 
     output.parent.mkdir(parents=True, exist_ok=True)
     workspace = Path(tempfile.mkdtemp(prefix=f".{output.name}-", dir=output.parent))
-    staged = workspace / "new"
-    backup = workspace / "old"
+    staged_layer = workspace / "new"
+    backup_layer = workspace / "old"
     installed = False
 
     try:
-        staged.mkdir()
+        staged_layer.mkdir()
 
-        for relative, text in files:
-            if relative.is_absolute() or ".." in relative.parts:
-                raise ValueError(f"{relative}: expected layer-relative path")
+        for relative_path, content in files:
+            if relative_path.is_absolute() or ".." in relative_path.parts:
+                raise ValueError(f"{relative_path}: expected layer-relative path")
 
-            destination = staged / relative
+            destination = staged_layer / relative_path
             destination.parent.mkdir(parents=True, exist_ok=True)
 
             with destination.open("x", encoding="utf-8", newline="\n") as stream:
-                _ = stream.write(text)
+                _ = stream.write(content)
 
         if output.exists():
-            _ = output.rename(backup)
+            _ = output.rename(backup_layer)
 
         try:
-            _ = staged.rename(output)
+            _ = staged_layer.rename(output)
         except OSError:
-            if backup.exists():
-                _ = backup.rename(output)
+            if backup_layer.exists():
+                _ = backup_layer.rename(output)
 
             raise
 
         installed = True
     finally:
-        if installed or not backup.exists():
+        if installed or not backup_layer.exists():
             shutil.rmtree(workspace)

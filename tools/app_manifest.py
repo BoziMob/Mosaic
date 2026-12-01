@@ -100,27 +100,37 @@ class Crate:
 def _cargo_crates(lockfile: Path) -> tuple[Crate, ...]:
     with lockfile.open("rb") as stream:
         lock = tomllib.load(stream)
+
     packages = lock.get("package")
+
     if not isinstance(packages, list) or not packages:
         raise ValueError("Cargo.lock: expected a nonempty package array")
 
     records: dict[tuple[str, str, str | None], str | None] = {}
     crates: set[Crate] = set()
+
     for index, package in enumerate(packages):
         field = f"Cargo.lock: package[{index}]"
+
         if not isinstance(package, dict):
             raise ValueError(f"{field}: expected a package table")
+
         name, version = package.get("name"), package.get("version")
+
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
             raise ValueError(f"{field}.name: invalid crate name for recipe serialization")
         if not isinstance(version, str) or not re.fullmatch(
             r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?", version
         ):
             raise ValueError(f"{field}.version: invalid crate version for recipe serialization")
+
         source = package.get("source")
+
         if "source" in package and source != "registry+https://github.com/rust-lang/crates.io-index":
             raise ValueError(f"{field}.source: only crates.io registry dependencies are supported")
+
         checksum = package.get("checksum")
+
         if source is not None:
             if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
                 raise ValueError(f"{field}.checksum: expected a SHA-256 checksum")
@@ -128,10 +138,14 @@ def _cargo_crates(lockfile: Path) -> tuple[Crate, ...]:
             crates.add(Crate(name, version, checksum))
         elif "checksum" in package:
             raise ValueError(f"{field}.checksum: local packages must not have a registry checksum")
+
         key = (name, version, source)
+
         if key in records and records[key] != checksum:
             raise ValueError(f"{field}: conflicting duplicate package")
+
         records[key] = checksum
+
     return tuple(sorted(crates))
 
 
@@ -156,22 +170,29 @@ class Service(Component):
         bundle = cast(Path, info.context).parent
         cmake = self.source_dir / "CMakeLists.txt"
         cargo = self.source_dir / "Cargo.toml"
+
         try:
             if cmake.is_file() == cargo.is_file():
                 raise ValueError("require exactly one of CMakeLists.txt or Cargo.toml")
+
             self._build_system = "cmake" if cmake.is_file() else "cargo"
+
             if self.qt and self.build_system != "cmake":
                 raise ValueError("qt: requires a CMake service")
+
             files = [cmake] if self.build_system == "cmake" else [cargo, self.source_dir / "Cargo.lock"]
+
             for path in files:
                 if not path.resolve().is_relative_to(bundle):
                     raise ValueError(f"{path.name}: path must stay inside the application bundle")
                 if not path.is_file():
                     raise ValueError(f"missing {path.name}")
+
             if self.build_system == "cargo":
                 self._crates = _cargo_crates(self.source_dir / "Cargo.lock")
         except (OSError, RuntimeError, UnicodeError, ValueError) as error:
             raise ValueError(f"source_dir: {error}") from error
+
         return self
 
     @field_validator("unit", mode="before")
@@ -217,6 +238,7 @@ class Manifest(ManifestModel):
             for unit in service.unit:
                 if unit.name in unit_names:
                     raise ValueError(f"services[{index}].unit: duplicate unit filename")
+
                 unit_names.add(unit.name)
 
         return self
@@ -228,6 +250,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     for key, value in pairs:
         if key in result:
             raise ValueError(f"duplicate JSON key {key!r}")
+
         result[key] = value
 
     return result
@@ -243,6 +266,7 @@ def load_manifest(path: Path) -> Manifest:
         path = path.resolve()
         raw = cast(object, json.loads(path.read_text(encoding="utf-8"),
                                       object_pairs_hook=_unique_keys, parse_constant=_invalid_constant))
+
         return Manifest.model_validate(raw, context=path)
     except ValidationError as error:
         detail = error.errors(include_url=False, include_input=False, include_context=False)[0]
@@ -260,6 +284,7 @@ def load_manifests(apps_dir: Path) -> list[Manifest]:
         apps_dir = apps_dir.resolve()
     except (OSError, RuntimeError, UnicodeError) as error:
         raise ManifestError(f"{apps_dir}: apps_dir: {error}") from error
+
     if not apps_dir.is_dir():
         raise ManifestError(f"{apps_dir}: apps_dir: directory does not exist")
 
@@ -282,7 +307,9 @@ def load_manifests(apps_dir: Path) -> list[Manifest]:
                         f"{path}: services[{index}].unit: {unit.name!r} "
                         + f"is already declared in {unit_names[unit.name]}"
                     )
+
                 unit_names[unit.name] = path
+
         manifests.append(manifest)
 
     return manifests

@@ -10,6 +10,7 @@
 int main(int argc, char *argv[])
 {
         QApplication app(argc, argv);
+        QApplication::setDesktopFileName(QStringLiteral("org.mosaic.shell"));
         QApplication::setStyle("Fusion");
 
         ApplicationCatalog catalog(QStringLiteral(MOSAIC_APP_METADATA_DIR));

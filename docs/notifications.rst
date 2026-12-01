@@ -1,36 +1,19 @@
 Application notifications
 =========================
 
-An application service can ask Mosaic to show an alert for an installed app.
-The centered card displays the title and description. Critical alerts also
-display **CRITICAL** and take precedence over the current alert. Pending
-critical alerts appear newest first, followed by normal alerts in arrival
-order.
-
-While Mosaic is locked, critical alerts remain visible and normal alerts
-wait. Press **Handle** on a locked device to select the alert and focus the
-password field. Mosaic opens the selected app after successful authentication.
-Closing the selected alert cancels that request.
-
-Qt service client
------------------
-
-Set ``"notifications": true`` on the service in ``mosaic-app.json``.
-The generated recipe creates a dedicated system account, adds it to
-``mosaic-notifications``, and runs the service under that account. Group
-members can post for installed apps. See :doc:`applications` for the service
-manifest fields.
-
-For a Qt CMake service, set ``"qt": true`` and link the client to your target.
-The notification opt-in makes the client available to the generated recipe.
+Use ``Mosaic::NotificationClient`` to post alerts from a Qt application
+service. In the service entry in
+``mosaic-app.json``, set ``"notifications": true`` and ``"qt": true``,
+and include ``"qtbase"`` in ``build_dependencies``. Link the client to
+the service target in CMake.
 
 .. code-block:: cmake
 
    find_package(MosaicNotifications REQUIRED)
-   target_link_libraries(your_service PRIVATE Mosaic::Notifications)
+   target_link_libraries(service_target PRIVATE Mosaic::Notifications)
 
-Create one client with the application ID from the manifest and reuse it to post
-notifications.
+Create one client with the application's top-level manifest ID and reuse it
+whenever the service has an alert to post.
 
 .. code-block:: cpp
 
@@ -40,69 +23,26 @@ notifications.
    auto reply = notifications.post("Inspection required", "Review the latest reading.",
                                    Mosaic::Priority::Critical);
 
-``post()`` returns a ``QDBusPendingReply<>`` immediately. Keep the reply or
-attach a ``QDBusPendingCallWatcher`` to check whether Mosaic accepted the
-notification. The client uses the system bus and accepts ``Mosaic::Priority::Normal``
-and ``Mosaic::Priority::Critical``.
+Use a nonblank, single-line title of up to 80 characters and a nonblank
+description of up to 240 characters. Both are plain text. Descriptions may
+contain line breaks. Use ``Mosaic::Priority::Normal`` for alerts that can
+wait until unlock. Critical alerts take precedence and can appear while locked.
 
-D-Bus protocol
---------------
+``post()`` returns a ``QDBusPendingReply<>``. Use a
+``QDBusPendingCallWatcher`` to detect completion, then check the reply with
+``isError()`` and ``error()``. A successful reply means Mosaic accepted the alert.
 
-Call ``PostNotification`` on the system D-Bus with these identifiers.
+Native editor setup
+-------------------
 
-.. list-table::
-
-   * - Bus name
-     - ``org.mosaic.Notifications``
-   * - Object path
-     - ``/org/mosaic/Notifications``
-   * - Interface
-     - ``org.mosaic.Notifications1``
-   * - Method signature
-     - ``ssss``
-
-Supply all four string arguments in order.
-
-.. list-table::
-   :header-rows: 1
-
-   * - Argument
-     - Accepted value
-   * - ``appId``
-     - An installed application's manifest ID
-   * - ``title``
-     - A nonblank line of plain text, at most 80 Unicode characters
-   * - ``description``
-     - Nonblank plain text, at most 240 Unicode characters. Line breaks are allowed.
-   * - ``priority``
-     - ``normal`` or ``critical``
-
-An empty reply confirms that Mosaic accepted the alert. It retains the next
-alert and up to 16 additional alerts per priority in memory. The bus returns
-``org.freedesktop.DBus.Error.AccessDenied`` for unauthorized callers.
-Mosaic returns ``org.freedesktop.DBus.Error.InvalidArgs`` for invalid
-arguments and ``org.mosaic.Notifications1.QueueFull`` when the requested
-priority is at capacity. A call made before the shell registers its bus name
-can be retried when the name becomes available.
-
-Example Application check
--------------------------
-
-In a Mosaic DEV image that includes Example Application, leave the app stopped
-and run the following command from the privileged serial console. systemd
-runs the sender as the example notification service user.
+Use the Yocto service build configuration in the editor to resolve the client
+from the build sysroot. For native CMake configuration, install the header-only
+client from the Mosaic checkout. This requires Qt and PAM development files.
 
 .. code-block:: sh
 
-   service_user="$(systemctl show -p User --value example-application-telemetry.service)"
-   test -n "$service_user" &&
-       systemd-run --wait --pipe --collect --uid="$service_user" \
-           /usr/bin/busctl --system call org.mosaic.Notifications \
-           /org/mosaic/Notifications org.mosaic.Notifications1 PostNotification ssss \
-           example-application "Inspection required" "Review the latest reading." critical
+   qt-cmake -S shell -B build/notification-client -DBUILD_TESTING=OFF
+   cmake --install build/notification-client --prefix "$PWD/build/notification-sdk"
 
-The centered card displays the example text and the **CRITICAL** label.
-Press **Close** and verify the app stays stopped. Run the command again,
-press **Handle**, and verify Mosaic selects the app. Repeat with ``normal``
-after unlocking to check a normal alert, then post a critical alert while the
-normal alert is visible to verify preemption.
+Set ``CMAKE_PREFIX_PATH`` in the service's CMake configuration to the
+installed prefix, then reload the project in the editor.

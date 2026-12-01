@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(Mosaic LANGUAGES CXX)
 
+include(GNUInstallDirs)
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +27,22 @@ endif()
 
 find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent DBus)
 qt_standard_project_setup(REQUIRES 6.7)
+
+add_library(mosaic-notifications INTERFACE)
+add_library(Mosaic::Notifications ALIAS mosaic-notifications)
+set_target_properties(mosaic-notifications PROPERTIES EXPORT_NAME Notifications)
+target_compile_features(mosaic-notifications INTERFACE cxx_std_17)
+target_include_directories(mosaic-notifications INTERFACE
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_link_libraries(mosaic-notifications INTERFACE Qt6::DBus)
+
+install(TARGETS mosaic-notifications EXPORT MosaicNotificationsTargets)
+install(EXPORT MosaicNotificationsTargets NAMESPACE Mosaic::
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/MosaicNotifications")
+install(FILES cmake/MosaicNotificationsConfig.cmake
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/MosaicNotifications")
+install(FILES include/mosaic/NotificationClient.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/mosaic")
 
 qt_add_library(shell-core STATIC
     src/applicationManager/ApplicationProcessRunner.cpp src/applicationManager/ApplicationProcessRunner.h
@@ -75,7 +93,8 @@ if(BUILD_TESTING)
     find_program(DBUS_DAEMON_EXECUTABLE dbus-daemon)
     if(DBUS_DAEMON_EXECUTABLE)
         qt_add_executable(notification-service-test tests/notificationServiceTest.cpp)
-        target_link_libraries(notification-service-test PRIVATE shell-notification-service Qt6::Test)
+        target_link_libraries(notification-service-test PRIVATE
+            shell-notification-service Mosaic::Notifications Qt6::Test)
         target_compile_definitions(notification-service-test PRIVATE
             "DBUS_DAEMON_EXECUTABLE=\"${DBUS_DAEMON_EXECUTABLE}\""
             "NOTIFICATION_POLICY_PATH=\"${CMAKE_CURRENT_SOURCE_DIR}/../yocto/layers/meta-mosaic/recipes-shell/shell/files/org.mosaic.Notifications.conf\"")

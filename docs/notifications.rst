@@ -12,7 +12,7 @@ wait. Press **Handle** on a locked device to select the alert and focus the
 password field. Mosaic opens the selected app after successful authentication.
 Closing the selected alert cancels that request.
 
-Service interface
+Qt service client
 -----------------
 
 Set ``"notifications": true`` on the service in ``mosaic-app.json``.
@@ -20,6 +20,33 @@ The generated recipe creates a dedicated system account, adds it to
 ``mosaic-notifications``, and runs the service under that account. Group
 members can post for installed apps. See :doc:`applications` for the service
 manifest fields.
+
+For a Qt CMake service, set ``"qt": true`` and link the client to your target.
+The notification opt-in makes the client available to the generated recipe.
+
+.. code-block:: cmake
+
+   find_package(MosaicNotifications REQUIRED)
+   target_link_libraries(your_service PRIVATE Mosaic::Notifications)
+
+Create one client with the application ID from the manifest and reuse it to post
+notifications.
+
+.. code-block:: cpp
+
+   #include <mosaic/NotificationClient.h>
+
+   Mosaic::NotificationClient notifications("example-application");
+   auto reply = notifications.post("Inspection required", "Review the latest reading.",
+                                   Mosaic::Priority::Critical);
+
+``post()`` returns a ``QDBusPendingReply<>`` immediately. Keep the reply or
+attach a ``QDBusPendingCallWatcher`` to check whether Mosaic accepted the
+notification. The client uses the system bus and accepts ``Mosaic::Priority::Normal``
+and ``Mosaic::Priority::Critical``.
+
+D-Bus protocol
+--------------
 
 Call ``PostNotification`` on the system D-Bus with these identifiers.
 

@@ -2,6 +2,7 @@
 #include "NotificationController.h"
 #include "NotificationService.h"
 
+#include <mosaic/NotificationClient.h>
 #include <QDBusConnection>
 #include <QDBusPendingReply>
 #include <QDir>
@@ -97,21 +98,26 @@ private slots:
                 NotificationController notifications;
                 NotificationService service(catalog, notifications);
                 QVERIFY2(service.registerOnBus(server), qPrintable(server.lastError().message()));
+                const Mosaic::NotificationClient proxy("example", client);
+                const auto errorName = [](const QDBusPendingReply<> &reply) {
+                        if (!QTest::qWaitFor([&] { return reply.isFinished(); }, 1500))
+                                return QStringLiteral("D-Bus call timed out");
+                        return reply.error().name();
+                };
+
                 auto message = QDBusMessage::createMethodCall(
                         "org.mosaic.Notifications", "/org/mosaic/Notifications",
                         "org.mosaic.Notifications1", "PostNotification");
                 const auto post = [&](const QString &appId, const QString &title,
                                       const QString &description, const QString &priority) {
                         message.setArguments({appId, title, description, priority});
-                        QDBusPendingReply<> reply = client.asyncCall(message, 1000);
-                        if (!QTest::qWaitFor([&] { return reply.isFinished(); }, 1500))
-                                return QStringLiteral("D-Bus call timed out");
-                        return reply.error().name();
+                        return errorName(client.asyncCall(message, 1000));
                 };
 
                 if (!authorized) {
                         const QString denied = QStringLiteral("org.freedesktop.DBus.Error.AccessDenied");
-                        QCOMPARE(post("example", "Title", "Description", "critical"), denied);
+                        QCOMPARE(errorName(proxy.post("Title", "Description", Mosaic::Priority::Critical)),
+                                 denied);
                         message = QDBusMessage::createMethodCall(
                                 server.baseService(), "/org/mosaic/Notifications",
                                 "org.mosaic.Notifications1", "PostNotification");
@@ -128,11 +134,22 @@ private slots:
                 QCOMPARE(post("example", "Title\n", "Description", "critical"), invalid);
                 QCOMPARE(post("example", "Title", "Description", "Critical"), invalid);
                 QVERIFY(!notifications.current());
+
+                notifications.setLocked(false);
+                QCOMPARE(errorName(proxy.post("Title", "Description", Mosaic::Priority::Normal)), QString());
+                QVERIFY(notifications.current());
+                QCOMPARE(notifications.current()->appId, QStringLiteral("example"));
+                QCOMPARE(notifications.current()->title, QStringLiteral("Title"));
+                QCOMPARE(notifications.current()->priority, NotificationController::Priority::Normal);
+                notifications.close();
+
                 for (int i = 0; i < 17; ++i)
-                        QCOMPARE(post("example", "Title", "Two\nlines", "critical"), QString());
+                        QCOMPARE(errorName(proxy.post("Title", "Two\nlines", Mosaic::Priority::Critical)),
+                                 QString());
                 QVERIFY(notifications.current());
                 QCOMPARE(notifications.current()->description, QStringLiteral("Two\nlines"));
-                QCOMPARE(post("example", "Extra", "Blocked", "critical"),
+                QCOMPARE(notifications.current()->priority, NotificationController::Priority::Critical);
+                QCOMPARE(errorName(proxy.post("Extra", "Blocked", Mosaic::Priority::Critical)),
                          QStringLiteral("org.mosaic.Notifications1.QueueFull"));
         }
 };

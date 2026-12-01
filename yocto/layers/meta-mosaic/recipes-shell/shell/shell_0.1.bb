@@ -7,6 +7,8 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec
 FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../../:"
 SRC_URI = " \
     file://shell/CMakeLists.txt \
+    file://shell/cmake/MosaicNotificationsConfig.cmake \
+    file://shell/include \
     file://shell/src \
     file://LICENSE \
     file://mosaic-shell.pam \
@@ -33,7 +35,7 @@ GROUPADD_PARAM:${PN} = "--system mosaic-notifications"
 
 CONFFILES:${PN} += "${sysconfdir}/pam.d/mosaic-shell"
 
-do_install() {
+do_install:append() {
     install -d ${D}${bindir} ${D}${sysconfdir}/pam.d ${D}${datadir}/dbus-1/system.d
     install -m 0755 ${B}/app ${D}${bindir}/mosaic-shell
     install -m 0644 ${UNPACKDIR}/mosaic-shell.pam ${D}${sysconfdir}/pam.d/mosaic-shell

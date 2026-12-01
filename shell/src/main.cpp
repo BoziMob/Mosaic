@@ -1,6 +1,7 @@
 #include "ApplicationCatalog.h"
 #include "ApplicationController.h"
 #include "ApplicationProcessRunner.h"
+#include "NotificationController.h"
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
 #include "sessionController.h"
@@ -19,18 +20,35 @@ int main(int argc, char *argv[])
 
         PamAuthenticationBackend backend;
         SessionController session(backend);
+        NotificationController notifications;
 
         ShellWindow window(catalog);
         QObject::connect(
                 &window, &ShellWindow::unlockRequested, &session, &SessionController::requestUnlock);
-        QObject::connect(
-                &window,
-                &ShellWindow::applicationRequested,
-                &applicationController,
-                [&](const QString &id) {
-                        window.setApplicationError({}, {});
-                        applicationController.requestApplication(id);
-                });
+        const auto selectApplication = [&](const QString &id) {
+                if (session.isLocked())
+                        return;
+                window.setApplicationError({}, {});
+                applicationController.requestApplication(id);
+        };
+        QObject::connect(&window, &ShellWindow::applicationRequested, &applicationController,
+                         selectApplication);
+        QObject::connect(&notifications, &NotificationController::applicationRequested,
+                         &applicationController, selectApplication);
+        QObject::connect(&window, &ShellWindow::notificationCloseRequested,
+                         &notifications, &NotificationController::close);
+        QObject::connect(&window, &ShellWindow::notificationHandleRequested,
+                         &notifications, &NotificationController::handle);
+        QObject::connect(&notifications, &NotificationController::authenticationRequested,
+                         &window, &ShellWindow::focusPassword);
+        QObject::connect(&notifications, &NotificationController::currentChanged, &window, [&] {
+                if (const auto alert = notifications.current()) {
+                        window.showNotification(alert->title, alert->description,
+                                                alert->priority == NotificationController::Priority::Critical);
+                } else {
+                        window.clearNotification();
+                }
+        });
         QObject::connect(
                 &window,
                 &ShellWindow::homeRequested,
@@ -88,6 +106,7 @@ int main(int argc, char *argv[])
         const auto refreshSession = [&] {
                 window.setLocked(session.isLocked());
                 window.setUnlockEnabled(session.state() == SessionController::State::LOCKED);
+                notifications.setLocked(session.isLocked());
         };
 
         QObject::connect(&session, &SessionController::stateChanged, &window, refreshSession);

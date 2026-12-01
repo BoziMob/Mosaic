@@ -76,6 +76,7 @@ def test_detection_and_derived_fields(bundle: Path, kind: str) -> None:
     service = load(bundle).services[0]
     assert service.build_system == kind
     assert service.qt is False
+    assert service.notifications is False
     assert service.crates == ()
     assert "build_system" not in service.model_dump()
     assert "crates" not in service.model_dump()
@@ -144,8 +145,9 @@ def test_example_telemetry_uses_qt_cross_compilation() -> None:
     manifest = load_manifest(path)
     service = next(service for service in manifest.services if service.id == "telemetry")
     recipe = render_service_files(manifest, service)[0][1]
-    assert 'inherit qt6-cmake pkgconfig systemd' in recipe
+    assert 'inherit qt6-cmake pkgconfig systemd useradd' in recipe
     assert 'DEPENDS += "qtbase"' in recipe
+    assert service.notifications
 
 
 def test_application_still_requires_cmake(bundle: Path) -> None:
@@ -216,6 +218,50 @@ def stage_units(recipe: str, bundle: Path, stage: Path) -> None:
                             "systemd_system_unitdir": "/usr/lib/systemd/system"}.items():
         body = body.replace("${" + variable + "}", value)
     subprocess.run(["sh", "-eu", "-c", body], check=True, capture_output=True, text=True)
+
+
+def test_notification_opt_in_installs_service_account_dropin(bundle: Path, tmp_path: Path) -> None:
+    (bundle / "service/CMakeLists.txt").touch()
+    (bundle / "worker.timer").write_text("[Timer]\nOnBootSec=1min\n")
+    data = json.loads((bundle / "mosaic-app.json").read_text())
+    data["services"][0].update(unit=["worker.timer", "worker.service"], notifications=True)
+    update(bundle, services=data["services"])
+
+    recipe = render(bundle)
+    assert 'inherit cmake pkgconfig systemd useradd' in recipe
+    assert 'USERADD_DEPENDS = "shell"' in recipe
+    assert 'RDEPENDS:${PN} += "shell"' in recipe
+    assert '--user-group --groups mosaic-notifications' in recipe
+    account = re.search(r' (mosaic-notify-[0-9a-f]{16})"$', recipe, re.MULTILINE)[1]
+    packaged_files = recipe.split('FILES:${PN} += "', maxsplit=1)[1].split('"', maxsplit=1)[0]
+    assert "${systemd_system_unitdir}/worker.service.d/mosaic-notifications.conf" in packaged_files.split()
+
+    stage = tmp_path / "stage"
+    stage_units(recipe, bundle, stage)
+    units = stage / "usr/lib/systemd/system"
+    assert (units / "worker.service").read_bytes() == (bundle / "worker.service").read_bytes()
+    dropin = units / "worker.service.d/mosaic-notifications.conf"
+    assert dropin.read_text() == f"[Service]\nUser={account}\n"
+    assert dropin.stat().st_mode & 0o777 == 0o644
+    assert not (units / "worker.timer.d").exists()
+
+
+@pytest.mark.parametrize(("unit", "directive", "message"), [
+    ("worker.timer", "", r"requires at least one \.service unit"),
+    ("worker.service", "User=root", "leave User= unset"),
+    ("worker.service", "DynamicUser=yes", "leave DynamicUser= unset"),
+])
+def test_notification_opt_in_rejects_incompatible_units(
+    bundle: Path, unit: str, directive: str, message: str
+) -> None:
+    (bundle / "service/CMakeLists.txt").touch()
+    (bundle / unit).write_text(f"[Service]\n{directive}\n")
+    data = json.loads((bundle / "mosaic-app.json").read_text())
+    data["services"][0].update(unit=unit, notifications=True)
+    update(bundle, services=data["services"])
+
+    with pytest.raises(ManifestError, match=message):
+        load(bundle)
 
 
 @pytest.mark.parametrize("kind", ["cmake", "cargo"])

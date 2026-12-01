@@ -32,6 +32,7 @@
       "unit": "services/telemetry/systemd/example-application-telemetry.service",
       "start": "boot",
       "qt": true,
+      "notifications": true,
       "build_dependencies": [
         "qtbase"
       ]

@@ -126,6 +126,7 @@ def render_service_files(manifest: Manifest, service: Service) -> list[tuple[Pat
     package = f"mosaic-service-{manifest.id}-{service.id}"
     unpacked = "${UNPACKDIR}/" + bundle.name
     build_class = "qt6-cmake" if service.qt else service.build_system
+    user_class = " useradd" if service.notifications else ""
     recipe = f'''SUMMARY = "Mosaic service {manifest.id}-{service.id}"
 LICENSE = "{manifest.license}"
 LIC_FILES_CHKSUM = "file://{unpacked}/{license_file};md5={checksum}"
@@ -134,7 +135,7 @@ FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
 SRC_URI = "file://{bundle.name};unpack=0"
 S = "{unpacked}/{source}"
 
-inherit {build_class} pkgconfig systemd
+inherit {build_class} pkgconfig systemd{user_class}
 '''
     if service.crates:
         recipe += '\nSRC_URI += "' + " ".join(
@@ -143,21 +144,39 @@ inherit {build_class} pkgconfig systemd
         for crate in service.crates:
             recipe += f'SRC_URI[{crate.name}-{crate.version}.sha256sum] = "{crate.checksum}"\n'
 
+    runtime_dependencies = set(service.runtime_dependencies)
+    username = ""
+    if service.notifications:
+        runtime_dependencies.add("shell")
+        account_id = hashlib.sha256(package.encode("ascii")).hexdigest()[:16]
+        username = f"mosaic-notify-{account_id}"
+        recipe += f'''
+USERADD_PACKAGES = "${{PN}}"
+USERADD_DEPENDS = "shell"
+USERADD_PARAM:${{PN}} = "--system --user-group --groups mosaic-notifications --no-create-home --shell ${{base_sbindir}}/nologin {username}"
+'''
+
     for variable, dependencies in (("DEPENDS", service.build_dependencies),
-                                    ("RDEPENDS:${PN}", service.runtime_dependencies)):
+                                    ("RDEPENDS:${PN}", runtime_dependencies)):
         if dependencies:
             recipe += f'\n{variable} += "{" ".join(sorted(set(dependencies)))}"\n'
 
+    installed_files = []
     recipe += '\ndo_install:append() {\n    install -d "${D}${systemd_system_unitdir}"\n'
     for unit, path in zip(units, unit_paths):
-        recipe += (f'    install -m 0644 "{unpacked}/{path}" '
-                   f'"${{D}}${{systemd_system_unitdir}}/{unit.name}"\n')
+        install_path = f"${{systemd_system_unitdir}}/{unit.name}"
+        installed_files.append(install_path)
+        recipe += f'    install -m 0644 "{unpacked}/{path}" "${{D}}{install_path}"\n'
+        if username and unit.suffix == ".service":
+            dropin = f"{install_path}.d/mosaic-notifications.conf"
+            installed_files.append(dropin)
+            recipe += (f'    install -d "${{D}}{install_path}.d"\n'
+                       f'    printf \'%s\\n\' \'[Service]\' \'User={username}\' > "${{D}}{dropin}"\n'
+                       f'    chmod 0644 "${{D}}{dropin}"\n')
     recipe += '}\n\n'
     recipe += f'SYSTEMD_SERVICE:${{PN}} = "{" ".join(unit.name for unit in units)}"\n'
     recipe += 'SYSTEMD_AUTO_ENABLE:${PN} = "enable"\n'
-    recipe += 'FILES:${PN} += "' + " ".join(
-        "${systemd_system_unitdir}/" + unit.name for unit in units
-    ) + '"\n'
+    recipe += f'FILES:${{PN}} += "{" ".join(installed_files)}"\n'
     return [(Path(f"recipes-services/{package}/{package}_{manifest.version}.bb"), recipe)]
 
 
@@ -172,6 +191,8 @@ def render_layer_config(manifests: list[Manifest]) -> str:
         for manifest in enabled if manifest.include_in_prod)
     dev_only = " ".join(f"mosaic-app-{manifest.id}"
         for manifest in enabled if not manifest.include_in_prod)
+    uses_notifications = any(service.notifications for manifest in enabled for service in manifest.services)
+    shell_layer = " mosaic" if uses_notifications else ""
 
     return f'''BBPATH .= ":${{LAYERDIR}}"
 
@@ -182,7 +203,7 @@ BBFILE_PATTERN_mosaic-apps := "^${{LAYERDIR}}/"
 BBFILE_PRIORITY_mosaic-apps = "6"
 BBFILE_PATTERN_IGNORE_EMPTY_mosaic-apps = "1"
 
-LAYERDEPENDS_mosaic-apps = "core qt6-layer"
+LAYERDEPENDS_mosaic-apps = "core qt6-layer{shell_layer}"
 LAYERSERIES_COMPAT_mosaic-apps = "wrynose"
 
 MOSAIC_APPS_COMMON = "{common}"

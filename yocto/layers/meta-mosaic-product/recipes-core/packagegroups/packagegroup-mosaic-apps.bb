@@ -11,9 +11,6 @@ inherit packagegroup
 # DEV_ONLY: enabled bundles with include_in_prod=false (included only in dev).
 MOSAIC_APPS_COMMON ?= ""
 MOSAIC_APPS_DEV_ONLY ?= ""
-MOSAIC_APPS_SELECTED_DEV = "${MOSAIC_APPS_COMMON} ${MOSAIC_APPS_DEV_ONLY}"
 
 RDEPENDS:${PN} = "${MOSAIC_APPS_COMMON}"
-RDEPENDS:${PN}:append:mosaic-dev = " ${MOSAIC_APPS_DEV_ONLY} \
-    ${@bb.utils.contains('MOSAIC_APPS_SELECTED_DEV', 'mosaic-app-example-application', 'mosaic-example-notification', '', d)} \
-"
+RDEPENDS:${PN}:append:mosaic-dev = " ${MOSAIC_APPS_DEV_ONLY}"

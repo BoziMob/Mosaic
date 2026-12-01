@@ -140,6 +140,7 @@ class Service(Component):
     unit: Annotated[list[UnitFile], Field(min_length=1)]
     start: Literal["boot"]
     qt: bool = False
+    notifications: bool = False
     _build_system: Literal["cmake", "cargo"] = PrivateAttr()
     _crates: tuple[Crate, ...] = PrivateAttr(default=())
 
@@ -178,6 +179,25 @@ class Service(Component):
     @classmethod
     def unit_list(cls, value: object) -> object:
         return [value] if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def check_notification_units(self) -> Self:
+        if not self.notifications:
+            return self
+
+        units = [unit for unit in self.unit if unit.suffix == ".service"]
+        if not units:
+            raise ValueError("notifications: requires at least one .service unit")
+
+        for unit in units:
+            try:
+                contents = unit.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as error:
+                raise ValueError(f"unit: cannot read {unit.name}: {error}") from error
+            identity = re.search(r"^[ \t]*(User|DynamicUser)[ \t]*=", contents, re.MULTILINE)
+            if identity:
+                raise ValueError(f"notifications: leave {identity[1]}= unset in {unit.name}")
+        return self
 
 
 class Profile(ManifestModel):

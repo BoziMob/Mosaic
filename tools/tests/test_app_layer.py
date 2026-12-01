@@ -54,6 +54,7 @@ def test_empty_layer_config(manifest: Manifest) -> None:
     config = render_layer_config([])
     assert 'MOSAIC_APPS_COMMON = ""' in config
     assert 'MOSAIC_APPS_DEV_ONLY = ""' in config
+    assert 'LAYERDEPENDS_mosaic-apps = "core qt6-layer"' in config
     assert 'BBFILE_PATTERN_IGNORE_EMPTY_mosaic-apps = "1"' in config
     assert render_layer_config([manifest.model_copy(update={"enabled": False})]) == config
 
@@ -64,7 +65,7 @@ def test_layer_registration_discovers_generated_recipes(manifest: Manifest, tmp_
     assert 'BBPATH .= ":${LAYERDIR}"' in config
     assert 'BBFILE_COLLECTIONS += "mosaic-apps"' in config
     assert 'BBFILE_PRIORITY_mosaic-apps = "6"' in config
-    assert 'LAYERDEPENDS_mosaic-apps = "core qt6-layer"' in config
+    assert 'LAYERDEPENDS_mosaic-apps = "core qt6-layer mosaic"' in config
     assert 'LAYERSERIES_COMPAT_mosaic-apps = "wrynose"' in config
     files = render_application_files(manifest)
     for service in manifest.services:

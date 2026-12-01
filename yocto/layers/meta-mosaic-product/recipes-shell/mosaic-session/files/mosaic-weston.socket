@@ -1,0 +1,10 @@
+[Unit]
+Description=Mosaic Wayland socket
+
+[Socket]
+ListenStream=/run/mosaic-wayland/wayland-0
+SocketUser=mosaic-weston
+SocketGroup=mosaic-wayland
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes

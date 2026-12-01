@@ -1,0 +1,42 @@
+[Unit]
+Description=Mosaic Wayland compositor
+Requires=mosaic-weston.socket seatd.service dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
+After=mosaic-weston.socket seatd.service dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
+Conflicts=getty@tty1.service weston.service weston.socket
+Before=getty@tty1.service graphical.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+Sockets=mosaic-weston.socket
+User=mosaic-weston
+Group=mosaic-weston
+SupplementaryGroups=seat
+RuntimeDirectory=mosaic-weston
+RuntimeDirectoryMode=0700
+StateDirectory=mosaic-weston
+StateDirectoryMode=0700
+CacheDirectory=mosaic-weston
+CacheDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/mosaic-weston
+Environment=HOME=/var/lib/mosaic-weston
+Environment=XDG_CACHE_HOME=/var/cache/mosaic-weston
+Environment=LIBSEAT_BACKEND=seatd
+Environment=LANG=en_US.UTF-8
+ExecStart=/usr/bin/weston --backend=drm --renderer=pixman --config=/etc/mosaic/weston.ini --modules=systemd-notify.so
+TTYPath=/dev/tty1
+StandardInput=tty-fail
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=30
+Restart=on-failure
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=graphical.target

@@ -13,6 +13,7 @@ else:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+
     _ = parser.add_argument(
         "--apps-dir",
         type=Path,
@@ -25,6 +26,7 @@ def main() -> None:
         required=True,
         help="Destination for the generated BitBake layer",
     )
+
     args = parser.parse_args()
 
     try:

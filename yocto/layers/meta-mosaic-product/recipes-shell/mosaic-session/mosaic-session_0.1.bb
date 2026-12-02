@@ -7,6 +7,7 @@ SRC_URI = " \
     file://mosaic-weston.service \
     file://mosaic-weston.socket \
     file://weston.ini \
+    file://weston-kiosk.ini \
     file://session.env \
     file://70-mosaic-session.rules \
 "
@@ -18,7 +19,7 @@ inherit systemd useradd features_check
 
 REQUIRED_DISTRO_FEATURES = "systemd wayland"
 
-RDEPENDS:${PN} = "shell qtbase-plugins ttf-dejavu-sans weston seatd"
+RDEPENDS:${PN} = "shell qtbase-plugins ttf-dejavu-sans weston seatd mosaic-compositor"
 
 USERADD_PACKAGES = "${PN}"
 USERADD_DEPENDS = "seatd"
@@ -37,9 +38,10 @@ do_install() {
     install -m 0644 ${UNPACKDIR}/mosaic-weston.service ${D}${systemd_system_unitdir}/mosaic-weston.service
     install -m 0644 ${UNPACKDIR}/mosaic-weston.socket ${D}${systemd_system_unitdir}/mosaic-weston.socket
     install -m 0644 ${UNPACKDIR}/weston.ini ${D}${sysconfdir}/mosaic/weston.ini
+    install -m 0644 ${UNPACKDIR}/weston-kiosk.ini ${D}${sysconfdir}/mosaic/weston-kiosk.ini
     install -m 0644 ${UNPACKDIR}/session.env ${D}${sysconfdir}/mosaic/session.env
     install -m 0644 ${UNPACKDIR}/70-mosaic-session.rules ${D}${nonarch_libdir}/udev/rules.d/70-mosaic-session.rules
 }
 
-CONFFILES:${PN} = "${sysconfdir}/mosaic/session.env ${sysconfdir}/mosaic/weston.ini"
+CONFFILES:${PN} = "${sysconfdir}/mosaic/session.env ${sysconfdir}/mosaic/weston.ini ${sysconfdir}/mosaic/weston-kiosk.ini"
 FILES:${PN} += "${systemd_system_unitdir}/mosaic-shell.service ${systemd_system_unitdir}/mosaic-weston.service ${systemd_system_unitdir}/mosaic-weston.socket ${nonarch_libdir}/udev/rules.d/70-mosaic-session.rules"

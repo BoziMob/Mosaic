@@ -1,7 +1,7 @@
 [Unit]
 Description=Mosaic Wayland compositor
-Requires=mosaic-weston.socket seatd.service dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
-After=mosaic-weston.socket seatd.service dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
+Requires=mosaic-weston.socket seatd.service dbus.socket dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
+After=mosaic-weston.socket seatd.service dbus.socket dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
 Conflicts=getty@tty1.service weston.service weston.socket
 Before=getty@tty1.service graphical.target
 StartLimitIntervalSec=60

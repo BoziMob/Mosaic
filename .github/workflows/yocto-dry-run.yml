@@ -3,6 +3,18 @@ name: Yocto dry run
 on:
   push:
     branches: [main]
+    paths:
+      - "yocto/**"
+      - "shell/**"
+      - "apps/**"
+      - "tools/**"
+      - "!**/*.md"
+      - "!tools/tests/**"
+      - "!tools/requirements-dev.txt"
+      - ".gitmodules"
+      - "setup-build-env"
+      - "mosaic-build"
+      - ".github/workflows/yocto-dry-run.yml"
   workflow_dispatch:
 
 permissions:

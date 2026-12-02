@@ -34,7 +34,9 @@ if(MOSAIC_BUILD_WESTON_MODULE)
         message(FATAL_ERROR "Mosaic's window manager requires Weston 15")
     endif()
     add_library(mosaic-window-manager MODULE src/WindowManager.cpp)
-    set_target_properties(mosaic-window-manager PROPERTIES PREFIX "")
+    set_target_properties(mosaic-window-manager PROPERTIES
+        PREFIX ""
+        OUTPUT_NAME "mosaic-window-manager-shell")
     target_link_libraries(mosaic-window-manager PRIVATE
         mosaic-window-identity mosaic-window-policy
         PkgConfig::WESTON PkgConfig::WAYLAND_SERVER Threads::Threads)

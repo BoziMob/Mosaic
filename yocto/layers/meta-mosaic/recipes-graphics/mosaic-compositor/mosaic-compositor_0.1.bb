@@ -14,4 +14,4 @@ RDEPENDS:${PN} = "weston dbus"
 
 EXTRA_OECMAKE += "-DBUILD_TESTING=OFF -DMOSAIC_BUILD_WESTON_MODULE=ON"
 
-FILES:${PN} += "${libdir}/weston/mosaic-window-manager.so"
+FILES:${PN} += "${libdir}/weston/mosaic-window-manager-shell.so"

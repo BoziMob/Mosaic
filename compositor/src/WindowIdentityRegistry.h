@@ -21,6 +21,7 @@ public:
                 std::uint64_t runId,
                 pid_t leaderPid);
         bool unregisterApplication(ClientId shell, std::uint64_t runId);
+        std::optional<ApplicationIdentity> application(ClientId shell, std::uint64_t runId);
 
         std::optional<WindowId> addWindow(
                 ClientId client,

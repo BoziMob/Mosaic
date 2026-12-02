@@ -55,6 +55,7 @@ private slots:
                 QCOMPARE(registry.window(*spoofed)->owner, WindowOwner::Unassigned);
                 QVERIFY(!registry.authorizeShell(*app));
                 QVERIFY(!registry.registerApplication(*app, "example", 1, application.pid()));
+                QVERIFY(!registry.application(*app, 1));
                 const auto trusted = registry.addClient(shell.connection());
                 QVERIFY(trusted);
                 QVERIFY(registry.authorizeShell(*trusted));
@@ -87,6 +88,8 @@ private slots:
                 QVERIFY(primary);
                 QCOMPARE(registry.window(*primary)->owner, WindowOwner::Unassigned);
                 QVERIFY(registry.registerApplication(*trusted, "example", 7, application.pid()));
+                QVERIFY(registry.application(*trusted, 7));
+                QVERIFY(!registry.application(*trusted, 8));
                 const auto helper = registry.addClient(application.connection(1));
                 QVERIFY(helper);
                 const auto dialog

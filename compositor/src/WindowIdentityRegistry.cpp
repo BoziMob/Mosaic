@@ -139,6 +139,15 @@ WindowOwner WindowIdentityRegistry::owner(ClientId client) const
         return it->second.application ? WindowOwner::Application : WindowOwner::Unassigned;
 }
 
+std::optional<ApplicationIdentity> WindowIdentityRegistry::application(
+        ClientId shell, std::uint64_t runId)
+{
+        if (!isShell(shell))
+                return std::nullopt;
+        const auto it = applications.find(runId);
+        return it == applications.end() ? std::nullopt : std::optional(it->second.identity);
+}
+
 bool WindowIdentityRegistry::validRelationship(
         ClientId client,
         WindowRole role,

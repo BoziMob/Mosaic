@@ -478,6 +478,7 @@ private:
                         weston_view_move_to_layer(curtain->view, &backgroundLayer.view_list);
                         weston_view_set_output(curtain->view, candidate);
                         curtains.push_back(curtain);
+                        weston_output_set_ready(candidate);
                 }
                 policy.setOutput(
                         output ? std::optional<WindowGeometry>(

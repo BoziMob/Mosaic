@@ -1,3 +1,5 @@
+#include "WindowControlBackend.h"
+#include "WindowControlServer.h"
 #include "WindowIdentityRegistry.h"
 #include "WindowManagerControl.h"
 #include "WindowPolicy.h"
@@ -52,7 +54,7 @@ struct Listener
         void abandon() { wl_list_init(&listener.link); }
 };
 
-class WindowManager
+class WindowManager : public WindowControlBackend
 {
         struct Client
         {
@@ -119,9 +121,10 @@ public:
                 , identities([this] { return shellIdentity; })
         {}
 
-        ~WindowManager()
+        ~WindowManager() override
         {
                 shuttingDown = true;
+                protocol.reset();
                 if (identityTimer)
                         wl_event_source_remove(identityTimer);
                 if (pendingIdentity.valid())
@@ -151,6 +154,9 @@ public:
                 updateOutputs();
                 initializeControlApi();
                 if (!initializeIdentityRefresh())
+                        return false;
+                protocol = std::make_unique<WindowControlServer>(compositor->wl_display, *this);
+                if (!protocol->valid())
                         return false;
                 return weston_plugin_api_register(
                                compositor,
@@ -268,29 +274,83 @@ private:
                 return true;
         }
 
-        bool registerApplication(wl_client *client, const char *id, std::uint64_t run, pid_t pid)
+        std::optional<InvocationId> authorize(wl_client *client) override
         {
-                const auto trusted = ensureClient(client);
+                const auto trusted = clientIdentity(client);
+                if (!trusted || !identities.isShell(*trusted) || !shellIdentity)
+                        return std::nullopt;
+                return shellIdentity->invocation;
+        }
+
+        bool registerShell(wl_client *client, wl_resource *resource) override
+        {
+                if (!authorize(client) || wl_resource_get_client(resource) != client)
+                        return false;
+                auto *surface = static_cast<weston_surface *>(wl_resource_get_user_data(resource));
+                for (const auto &[handle, window] : windows) {
+                        if (weston_desktop_surface_get_surface(handle) == surface && !window->parent
+                            && window->id) {
+                                registeredShell = window->id;
+                                apply();
+                                return true;
+                        }
+                }
+                return false;
+        }
+
+        bool applicationReady(wl_client *client, std::uint64_t run) override
+        {
+                const auto trusted = clientIdentity(client);
+                const auto application = trusted ? identities.application(*trusted, run)
+                                                 : std::nullopt;
+                if (!application || !output)
+                        return false;
+                for (const auto &[handle, window] : windows) {
+                        if (!window->id || window->parent)
+                                continue;
+                        const auto identity = identities.window(*window->id);
+                        auto *surface = weston_desktop_surface_get_surface(handle);
+                        if (identity && identity->owner == WindowOwner::Application
+                            && identity->application == application
+                            && weston_surface_has_content(surface) && surface->width > 0
+                            && surface->height > 0)
+                                return true;
+                }
+                return false;
+        }
+
+        void releaseControl() override
+        {
+                registeredShell.reset();
+                policy.showLauncher();
+                resetFocus();
+                apply();
+        }
+
+        bool registerApplication(
+                wl_client *client, const char *id, std::uint64_t run, pid_t pid) override
+        {
+                const auto trusted = clientIdentity(client);
                 const bool accepted = trusted && id
                                       && identities.registerApplication(*trusted, id, run, pid);
                 apply();
                 return accepted;
         }
 
-        bool unregisterApplication(wl_client *client, std::uint64_t run)
+        bool unregisterApplication(wl_client *client, std::uint64_t run) override
         {
-                const auto trusted = ensureClient(client);
+                const auto trusted = clientIdentity(client);
                 const bool accepted = trusted && identities.unregisterApplication(*trusted, run);
                 apply();
                 return accepted;
         }
 
-        bool activateApplication(wl_client *client, std::uint64_t run)
+        bool activateApplication(wl_client *client, std::uint64_t run) override
         {
-                const auto trusted = ensureClient(client);
+                const auto trusted = clientIdentity(client);
                 const auto application = trusted ? identities.application(*trusted, run)
                                                  : std::nullopt;
-                if (!application)
+                if (!application || !applicationReady(client, run))
                         return false;
                 policy.activateApplication(*application);
                 resetFocus();
@@ -298,15 +358,21 @@ private:
                 return true;
         }
 
-        bool showLauncher(wl_client *client)
+        bool showLauncher(wl_client *client) override
         {
-                const auto trusted = ensureClient(client);
+                const auto trusted = clientIdentity(client);
                 if (!trusted || !identities.isShell(*trusted))
                         return false;
                 policy.showLauncher();
                 resetFocus();
                 apply();
                 return true;
+        }
+
+        std::optional<ClientId> clientIdentity(wl_client *handle) const
+        {
+                const auto client = clients.find(handle);
+                return client == clients.end() ? std::nullopt : client->second->id;
         }
 
         std::optional<ClientId> ensureClient(wl_client *handle)
@@ -368,6 +434,7 @@ private:
                 if (it == windows.end())
                         return;
                 auto &window = *it->second;
+                auto *resource = weston_desktop_surface_get_surface(surface)->resource;
                 window.metadata.disconnect();
                 if (window.id) {
                         identities.removeWindow(*window.id);
@@ -381,6 +448,8 @@ private:
                 weston_desktop_surface_unlink_view(window.view);
                 weston_view_destroy(window.view);
                 windows.erase(it);
+                if (protocol)
+                        protocol->shellSurfaceLost(resource);
                 apply();
         }
 
@@ -518,6 +587,8 @@ private:
                         applyFocus(*seat);
                 weston_compositor_schedule_repaint(compositor);
                 applying = false;
+                if (protocol)
+                        protocol->scheduleSynchronize();
         }
 
         std::optional<WindowIdentity> updateWindowIdentity(Window &window)
@@ -536,7 +607,24 @@ private:
                 auto identity = identities.window(*window.id);
                 if (identity && !valid)
                         identity->owner = WindowOwner::Unassigned;
+                if (identity && identity->owner == WindowOwner::Shell && registeredShell
+                    && !belongsToRegisteredShell(window))
+                        identity->owner = WindowOwner::Unassigned;
                 return identity;
+        }
+
+        bool belongsToRegisteredShell(const Window &window) const
+        {
+                auto *candidate = &window;
+                for (std::size_t depth = 0; depth < windows.size(); ++depth) {
+                        if (candidate->id == registeredShell)
+                                return true;
+                        const auto parent = windows.find(candidate->parent);
+                        if (parent == windows.end())
+                                return false;
+                        candidate = parent->second.get();
+                }
+                return false;
         }
 
         void updatePolicyWindows()
@@ -656,6 +744,8 @@ private:
         std::optional<ShellIdentity> shellIdentity;
         WindowIdentityRegistry identities;
         WindowPolicy policy;
+        std::unique_ptr<WindowControlServer> protocol;
+        std::optional<WindowId> registeredShell;
         weston_desktop *desktop = nullptr;
         weston_output *output = nullptr;
         weston_layer backgroundLayer{}, visibleLayer{}, hiddenLayer{};

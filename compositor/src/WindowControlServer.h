@@ -32,6 +32,7 @@ private:
         bool authorize(Session &session);
         bool begin(Session &session, std::uint32_t serial, bool needsShell = true);
         void sendWindowState(Session &session, std::uint64_t runId, std::uint32_t state);
+        void sendLockState(Session &session);
 
         WindowControlBackend &backend;
         wl_event_loop *loop;

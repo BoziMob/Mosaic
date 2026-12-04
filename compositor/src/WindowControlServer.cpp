@@ -33,6 +33,12 @@ static_assert(std::uint32_t(ControlResult::Rejected) == MOSAIC_WINDOW_MANAGER_V1
 static_assert(std::uint32_t(ControlResult::NotReady) == MOSAIC_WINDOW_MANAGER_V1_STATUS_NOT_READY);
 static_assert(
         std::uint32_t(ControlResult::Unsupported) == MOSAIC_WINDOW_MANAGER_V1_STATUS_UNSUPPORTED);
+static_assert(
+        std::uint32_t(WindowLockState::AwaitingLockScreen)
+        == MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_AWAITING_LOCK_SCREEN);
+static_assert(std::uint32_t(WindowLockState::Locked) == MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_LOCKED);
+static_assert(
+        std::uint32_t(WindowLockState::Unlocked) == MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_UNLOCKED);
 
 }
 
@@ -47,6 +53,7 @@ struct WindowControlServer::Session
         wl_resource *resource;
         wl_resource *surface = nullptr;
         std::optional<InvocationId> invocation;
+        std::optional<WindowLockStatus> lastLock;
         std::map<std::uint64_t, bool> runs;
         std::uint64_t lastRun = 0;
         std::uint32_t lastSerial = 0;
@@ -91,6 +98,8 @@ struct WindowControlServer::Session
                         wl_resource_add_destroy_listener(surface, &session.surfaceDestroyed.listener);
                 }
                 result(resource, serial, accepted);
+                if (accepted)
+                        server.sendLockState(session);
         }
 
         static void registerApplication(
@@ -155,7 +164,9 @@ struct WindowControlServer::Session
                 if (!server.begin(session, serial))
                         return;
                 const auto run = runId(high, low);
-                if (!session.runs.count(run)) {
+                const auto lock = server.backend.lockStatus();
+                if ((lock && lock->state != WindowLockState::Unlocked)
+                    || !session.runs.count(run)) {
                         result(resource,
                                serial,
                                std::uint32_t(MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED));
@@ -180,7 +191,11 @@ struct WindowControlServer::Session
         }
 
         static void setLocked(
-                wl_client *, wl_resource *resource, std::uint32_t serial, std::uint32_t locked)
+                wl_client *,
+                wl_resource *resource,
+                std::uint32_t serial,
+                std::uint32_t generation,
+                std::uint32_t locked)
         {
                 auto &session = from(resource);
                 auto &server = *session.server;
@@ -190,9 +205,11 @@ struct WindowControlServer::Session
                 if (locked <= 1) {
                         status = server.backend.capabilities()
                                                  & MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_LOCK_ENFORCEMENT
-                                         ? server.backend.setLocked(session.client(), locked)
+                                         ? server.backend
+                                                   .setLocked(session.client(), generation, locked)
                                          : ControlResult::Unsupported;
                 }
+                server.sendLockState(session);
                 result(resource, serial, std::uint32_t(status));
                 if (status == ControlResult::Success)
                         mosaic_window_manager_v1_send_lock_applied(resource, serial, locked);
@@ -261,9 +278,9 @@ void WindowControlServer::release(Session &session)
         active = nullptr;
         auto runs = std::move(session.runs);
         session.runs.clear();
+        backend.releaseControl();
         for (const auto &[run, ready] : runs)
                 backend.unregisterApplication(session.client(), run);
-        backend.releaseControl();
 }
 
 void WindowControlServer::revoke(Session &session, std::uint32_t reason)
@@ -326,6 +343,17 @@ void WindowControlServer::sendWindowState(Session &session, std::uint64_t run, s
                 session.resource, std::uint32_t(run >> 32), std::uint32_t(run), state);
 }
 
+void WindowControlServer::sendLockState(Session &session)
+{
+        const auto current = backend.lockStatus();
+        if (current && active == &session
+            && (!session.lastLock || !(*session.lastLock == *current))) {
+                session.lastLock = current;
+                mosaic_window_manager_v1_send_lock_state(
+                        session.resource, current->generation, std::uint32_t(current->state));
+        }
+}
+
 void WindowControlServer::synchronize()
 {
         if (synchronizing)
@@ -336,6 +364,7 @@ void WindowControlServer::synchronize()
                         continue;
                 if (active != session.get())
                         continue;
+                sendLockState(*session);
                 for (auto &[run, ready] : session->runs) {
                         const bool current = backend.applicationReady(session->client(), run);
                         if (ready != current) {
@@ -369,16 +398,22 @@ void WindowControlServer::shellSurfaceLost(wl_resource *surface)
 void WindowControlServer::notifyHomeRequested()
 {
         synchronize();
+        const auto lock = backend.lockStatus();
         if (active
-            && (backend.capabilities() & MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_GLOBAL_SHORTCUTS))
+            && (backend.capabilities() & MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_GLOBAL_SHORTCUTS)
+            && (!lock || lock->state == WindowLockState::Unlocked)) {
+                backend.activateShell(active->client());
                 mosaic_window_manager_v1_send_home_requested(active->resource);
+        }
 }
 
 void WindowControlServer::notifyLockRequested()
 {
+        if (!(backend.capabilities() & MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_GLOBAL_SHORTCUTS))
+                return;
+        backend.requestLock();
         synchronize();
-        if (active
-            && (backend.capabilities() & MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_GLOBAL_SHORTCUTS))
+        if (active)
                 mosaic_window_manager_v1_send_lock_requested(active->resource);
 }
 

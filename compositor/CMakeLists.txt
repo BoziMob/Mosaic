@@ -80,7 +80,7 @@ if(BUILD_TESTING)
     qt_add_executable(window-control-test tests/windowControlTest.cpp)
     set_target_properties(window-control-test PROPERTIES AUTOMOC ON)
     target_link_libraries(window-control-test PRIVATE
-        mosaic-window-control PkgConfig::WAYLAND_CLIENT Qt6::Test)
+        mosaic-window-control mosaic-window-policy PkgConfig::WAYLAND_CLIENT Qt6::Test)
     add_test(NAME window-control COMMAND window-control-test)
     set_tests_properties(window-control PROPERTIES TIMEOUT 30)
     add_executable(identity-client tests/identityClient.cpp)

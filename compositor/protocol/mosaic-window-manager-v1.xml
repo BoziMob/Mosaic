@@ -35,6 +35,11 @@
       <entry name="identity_changed" value="0"/>
       <entry name="shell_surface_lost" value="1"/>
     </enum>
+    <enum name="lock_state">
+      <entry name="awaiting_lock_screen" value="0"/>
+      <entry name="locked" value="1"/>
+      <entry name="unlocked" value="2"/>
+    </enum>
     <request name="destroy" type="destructor"/>
     <request name="register_shell">
       <description summary="register the shell window">
@@ -67,6 +72,7 @@
     </request>
     <request name="activate_application">
       <description summary="show a registered application's windows">
+        Rejected while locked.
         Requires a usable primary window and output; otherwise returns not_ready
         without changing selection. Retry after application_window reports ready.
         Success confirms policy application, not frame presentation.
@@ -78,16 +84,20 @@
     <request name="activate_shell">
       <description summary="show and focus the registered shell window">
         The shell controls whether it displays the launcher or lock screen.
+        Does not unlock or complete a pending lock-screen transition.
       </description>
       <arg name="serial" type="uint"/>
     </request>
     <request name="set_locked">
       <description summary="request compositor lock enforcement">
-        locked is zero or one. Without lock_enforcement, returns unsupported
-        without lock_applied. Success and lock_applied confirm enforcement.
-        The shell handles authentication.
+        Use the generation from lock_state. locked is zero or one. Stale
+        generations are rejected. Confirm locked=1 after committing the lock UI;
+        unlocking is rejected until that confirmation. The shell authenticates.
+        Success and lock_applied confirm policy enforcement, not frame display.
+        Without lock_enforcement, returns unsupported without lock_applied.
       </description>
       <arg name="serial" type="uint"/>
+      <arg name="generation" type="uint"/>
       <arg name="locked" type="uint"/>
     </request>
     <event name="capabilities">
@@ -118,6 +128,21 @@
       <arg name="locked" type="uint"/>
     </event>
     <event name="home_requested"/>
-    <event name="lock_requested"/>
+    <event name="lock_requested">
+      <description summary="global lock requested">
+        Applications are already blocked. Prepare the lock UI and confirm it
+        using set_locked with the latest generation from lock_state.
+      </description>
+    </event>
+    <event name="lock_state">
+      <description summary="current lock transition">
+        Sent after shell registration and on changes, before lock_requested or
+        lock_applied. awaiting_lock_screen hides all windows and blocks input.
+        locked permits only the registered shell tree. Control loss returns to
+        awaiting_lock_screen. A zero generation requires compositor restart.
+      </description>
+      <arg name="generation" type="uint"/>
+      <arg name="state" type="uint" enum="lock_state"/>
+    </event>
   </interface>
 </protocol>

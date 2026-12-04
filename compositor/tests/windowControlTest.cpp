@@ -1,5 +1,6 @@
 #include "WindowControlBackend.h"
 #include "WindowControlServer.h"
+#include "WindowPolicy.h"
 #include "mosaic-window-manager-v1-client-protocol.h"
 
 #include <cstring>
@@ -46,6 +47,8 @@ public:
         }
         bool activateApplication(wl_client *, std::uint64_t run) override
         {
+                if (enforceLock && locking.isLocked())
+                        return false;
                 ++requests;
                 selected = run;
                 return true;
@@ -59,7 +62,33 @@ public:
         void releaseControl() override
         {
                 ++releases;
+                locking.requestLock();
                 selected = 0;
+        }
+
+        void requestLock() override
+        {
+                locking.requestLock();
+                selected = 0;
+        }
+        std::uint32_t capabilities() const override
+        {
+                return enforceLock ? MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_LOCK_ENFORCEMENT
+                                             | MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_GLOBAL_SHORTCUTS
+                                   : 0;
+        }
+        std::optional<WindowLockStatus> lockStatus() const override
+        {
+                return enforceLock ? std::optional(locking.lockStatus()) : std::nullopt;
+        }
+        ControlResult setLocked(wl_client *, std::uint32_t generation, bool locked) override
+        {
+                if (!enforceLock)
+                        return ControlResult::Unsupported;
+                if (!locking.setLocked(generation, locked))
+                        return ControlResult::Rejected;
+                selected = 0;
+                return ControlResult::Success;
         }
 
         wl_client *trusted = nullptr;
@@ -67,6 +96,8 @@ public:
         std::map<std::uint64_t, std::string> launches;
         std::uint64_t selected = 0;
         bool ready = false;
+        bool enforceLock = false;
+        WindowPolicy locking;
         int requests = 0, releases = 0;
 };
 
@@ -92,8 +123,9 @@ public:
                 }
         }
 
-        bool start(bool trusted = true)
+        bool start(bool trusted = true, bool enforceLock = false)
         {
+                backend.enforceLock = enforceLock;
                 display = wl_display_create();
                 if (!display
                     || !wl_global_create(
@@ -200,6 +232,11 @@ public:
                 = MOSAIC_WINDOW_MANAGER_V1_WINDOW_STATE_UNAVAILABLE;
         bool revoked = false;
         int lockAcknowledgements = 0;
+        std::uint32_t lockGeneration = 0, acknowledgedGeneration = 0;
+        mosaic_window_manager_v1_lock_state lockState
+                = MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_AWAITING_LOCK_SCREEN;
+        int homeRequests = 0, lockRequests = 0;
+        bool lockWasEnforcedBeforeRequest = false;
 
 private:
         static void bindCompositor(wl_client *client, void *, std::uint32_t, std::uint32_t id)
@@ -251,10 +288,30 @@ private:
                                 static_cast<Fixture *>(data)->revoked = true;
                         },
                         [](void *data, mosaic_window_manager_v1 *, std::uint32_t, std::uint32_t) {
-                                ++static_cast<Fixture *>(data)->lockAcknowledgements;
+                                auto &self = *static_cast<Fixture *>(data);
+                                ++self.lockAcknowledgements;
+                                self.acknowledgedGeneration = self.lockGeneration;
                         },
-                        [](void *, mosaic_window_manager_v1 *) {},
-                        [](void *, mosaic_window_manager_v1 *) {}};
+                        [](void *data, mosaic_window_manager_v1 *) {
+                                ++static_cast<Fixture *>(data)->homeRequests;
+                        },
+                        [](void *data, mosaic_window_manager_v1 *) {
+                                auto &self = *static_cast<Fixture *>(data);
+                                ++self.lockRequests;
+                                self.lockWasEnforcedBeforeRequest
+                                        = self.backend.locking.isLocked()
+                                          && self.lockState
+                                                     == MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_AWAITING_LOCK_SCREEN;
+                        },
+                        [](void *data,
+                           mosaic_window_manager_v1 *,
+                           std::uint32_t generation,
+                           std::uint32_t state) {
+                                auto &self = *static_cast<Fixture *>(data);
+                                self.lockGeneration = generation;
+                                self.lockState = static_cast<mosaic_window_manager_v1_lock_state>(
+                                        state);
+                        }};
                 mosaic_window_manager_v1_add_listener(control, &listener, this);
         }
 
@@ -312,7 +369,7 @@ private slots:
                 mosaic_window_manager_v1_activate_application(test.control, 3, runHigh, runLow);
                 mosaic_window_manager_v1_unregister_application(test.control, 4, runHigh, runLow);
                 mosaic_window_manager_v1_activate_shell(test.control, 5);
-                mosaic_window_manager_v1_set_locked(test.control, 6, 0);
+                mosaic_window_manager_v1_set_locked(test.control, 6, 1, 0);
                 QVERIFY(test.roundtrip());
                 QCOMPARE(test.results.size(), std::size_t(6));
                 for (const auto &[serial, status] : test.results)
@@ -340,18 +397,24 @@ private slots:
         void identityChangeRevokesControl()
         {
                 Fixture test;
-                QVERIFY(test.start());
+                QVERIFY(test.start(true, true));
                 QVERIFY(test.registerShell());
-                test.registerApplication();
+                const auto generation = test.lockGeneration;
+                mosaic_window_manager_v1_set_locked(test.control, 2, generation, 1);
+                mosaic_window_manager_v1_set_locked(test.control, 3, generation, 0);
+                test.registerApplication(4);
                 QVERIFY(test.roundtrip());
+                QVERIFY(!test.backend.locking.isLocked());
                 test.backend.invocation = InvocationId{2};
                 test.server->synchronize();
-                mosaic_window_manager_v1_activate_shell(test.control, 3);
+                mosaic_window_manager_v1_activate_shell(test.control, 5);
                 QVERIFY(test.roundtrip());
                 QVERIFY(test.revoked);
-                QCOMPARE(test.results.at(3), MOSAIC_WINDOW_MANAGER_V1_STATUS_REVOKED);
+                QCOMPARE(test.results.at(5), MOSAIC_WINDOW_MANAGER_V1_STATUS_REVOKED);
                 QVERIFY(test.backend.launches.empty());
                 QCOMPARE(test.backend.releases, 1);
+                QVERIFY(test.backend.locking.isLocked());
+                QVERIFY(test.backend.locking.lockStatus().generation != generation);
         }
 
         void surfaceLossReleasesControl()
@@ -374,10 +437,64 @@ private slots:
                 Fixture test;
                 QVERIFY(test.start());
                 QVERIFY(test.registerShell());
-                mosaic_window_manager_v1_set_locked(test.control, 2, 1);
+                mosaic_window_manager_v1_set_locked(test.control, 2, 1, 1);
                 QVERIFY(test.roundtrip());
                 QCOMPARE(test.results.at(2), MOSAIC_WINDOW_MANAGER_V1_STATUS_UNSUPPORTED);
                 QCOMPARE(test.lockAcknowledgements, 0);
+        }
+
+        void globalNavigationAndLockAcknowledgements()
+        {
+                Fixture test;
+                QVERIFY(test.start(true, true));
+                QVERIFY(test.registerShell());
+                const auto firstGeneration = test.lockGeneration;
+                mosaic_window_manager_v1_set_locked(test.control, 2, firstGeneration, 0);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.results.at(2), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
+                QCOMPARE(test.lockAcknowledgements, 0);
+                mosaic_window_manager_v1_set_locked(test.control, 3, firstGeneration, 1);
+                mosaic_window_manager_v1_set_locked(test.control, 4, firstGeneration, 0);
+                test.registerApplication(5);
+                test.backend.ready = true;
+                mosaic_window_manager_v1_activate_application(test.control, 6, runHigh, runLow);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.backend.selected, applicationRun);
+                QCOMPARE(test.lockState, MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_UNLOCKED);
+                test.server->notifyHomeRequested();
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.homeRequests, 1);
+                QCOMPARE(test.backend.selected, std::uint64_t(0));
+                mosaic_window_manager_v1_activate_application(test.control, 7, runHigh, runLow);
+                QVERIFY(test.roundtrip());
+
+                test.server->notifyLockRequested();
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.lockRequests, 1);
+                QVERIFY(test.lockWasEnforcedBeforeRequest);
+                QVERIFY(test.lockGeneration != firstGeneration);
+                QCOMPARE(test.backend.selected, std::uint64_t(0));
+                test.backend.ready = false;
+                mosaic_window_manager_v1_activate_application(test.control, 8, runHigh, runLow);
+                mosaic_window_manager_v1_set_locked(test.control, 9, firstGeneration, 0);
+                test.server->notifyHomeRequested();
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.results.at(8), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
+                QCOMPARE(test.results.at(9), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
+                QCOMPARE(test.homeRequests, 1);
+                QCOMPARE(test.lockAcknowledgements, 2);
+
+                test.backend.ready = true;
+                mosaic_window_manager_v1_set_locked(test.control, 10, test.lockGeneration, 1);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.lockState, MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_LOCKED);
+                QCOMPARE(test.acknowledgedGeneration, test.lockGeneration);
+                mosaic_window_manager_v1_set_locked(test.control, 11, test.lockGeneration, 0);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.lockAcknowledgements, 4);
+                QCOMPARE(test.lockState, MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_UNLOCKED);
+                QCOMPARE(test.backend.selected, std::uint64_t(0));
+                QVERIFY(!test.backend.launches.empty());
         }
 };
 

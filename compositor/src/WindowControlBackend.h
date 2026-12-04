@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SystemdShellIdentity.h"
+#include "WindowLockStatus.h"
 
 struct wl_client;
 struct wl_resource;
@@ -23,8 +24,13 @@ public:
         virtual bool activateApplication(wl_client *client, std::uint64_t runId) = 0;
         virtual bool activateShell(wl_client *client) = 0;
         virtual void releaseControl() = 0;
+        virtual void requestLock() {}
         virtual std::uint32_t capabilities() const { return 0; }
-        virtual ControlResult setLocked(wl_client *, bool) { return ControlResult::Unsupported; }
+        virtual std::optional<WindowLockStatus> lockStatus() const { return std::nullopt; }
+        virtual ControlResult setLocked(wl_client *, std::uint32_t, bool)
+        {
+                return ControlResult::Unsupported;
+        }
 };
 
 }

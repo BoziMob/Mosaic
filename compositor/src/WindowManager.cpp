@@ -3,13 +3,16 @@
 #include "WindowIdentityRegistry.h"
 #include "WindowManagerControl.h"
 #include "WindowPolicy.h"
+#include "mosaic-window-manager-v1-server-protocol.h"
 
+#include <array>
 #include <chrono>
 #include <future>
 #include <libweston/desktop.h>
 #include <libweston/plugin-registry.h>
 #include <libweston/shell-utils.h>
 #include <libweston/version.h>
+#include <linux/input-event-codes.h>
 #include <memory>
 #include <weston.h>
 
@@ -124,6 +127,10 @@ public:
         ~WindowManager() override
         {
                 shuttingDown = true;
+                for (auto *binding : navigationBindings) {
+                        if (binding)
+                                weston_binding_destroy(binding);
+                }
                 protocol.reset();
                 if (identityTimer)
                         wl_event_source_remove(identityTimer);
@@ -158,6 +165,8 @@ public:
                 protocol = std::make_unique<WindowControlServer>(compositor->wl_display, *this);
                 if (!protocol->valid())
                         return false;
+                if (!initializeNavigation())
+                        return false;
                 return weston_plugin_api_register(
                                compositor,
                                MOSAIC_WINDOW_MANAGER_CONTROL_API,
@@ -167,6 +176,27 @@ public:
         }
 
 private:
+        bool initializeNavigation()
+        {
+                navigationBindings[0] = weston_compositor_add_key_binding(
+                        compositor,
+                        KEY_HOME,
+                        MODIFIER_SUPER,
+                        [](weston_keyboard *, const timespec *, std::uint32_t, void *data) {
+                                static_cast<WindowManager *>(data)->protocol->notifyHomeRequested();
+                        },
+                        this);
+                navigationBindings[1] = weston_compositor_add_key_binding(
+                        compositor,
+                        KEY_L,
+                        MODIFIER_SUPER,
+                        [](weston_keyboard *, const timespec *, std::uint32_t, void *data) {
+                                static_cast<WindowManager *>(data)->protocol->notifyLockRequested();
+                        },
+                        this);
+                return navigationBindings[0] && navigationBindings[1];
+        }
+
         void initializeLayers()
         {
                 weston_layer_init(&backgroundLayer, compositor);
@@ -298,6 +328,36 @@ private:
                 return false;
         }
 
+        std::uint32_t capabilities() const override
+        {
+                return MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_LOCK_ENFORCEMENT
+                       | MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_GLOBAL_SHORTCUTS;
+        }
+
+        std::optional<WindowLockStatus> lockStatus() const override { return policy.lockStatus(); }
+
+        void requestLock() override
+        {
+                policy.requestLock();
+                resetFocus();
+                apply();
+        }
+
+        ControlResult setLocked(wl_client *client, std::uint32_t generation, bool locked) override
+        {
+                if (!authorize(client) || !registeredShell)
+                        return ControlResult::Rejected;
+                const auto *window = findWindow(*registeredShell);
+                if (!window || !weston_surface_has_content(window->view->surface)
+                    || window->view->surface->width <= 0 || window->view->surface->height <= 0)
+                        return ControlResult::NotReady;
+                if (!policy.setLocked(generation, locked))
+                        return ControlResult::Rejected;
+                resetFocus();
+                apply();
+                return ControlResult::Success;
+        }
+
         bool applicationReady(wl_client *client, std::uint64_t run) override
         {
                 const auto trusted = clientIdentity(client);
@@ -322,7 +382,7 @@ private:
         void releaseControl() override
         {
                 registeredShell.reset();
-                policy.activateShell();
+                policy.requestLock();
                 resetFocus();
                 apply();
         }
@@ -350,9 +410,10 @@ private:
                 const auto trusted = clientIdentity(client);
                 const auto application = trusted ? identities.application(*trusted, run)
                                                  : std::nullopt;
-                if (!application || !applicationReady(client, run))
+                if (!application || policy.isLocked() || !applicationReady(client, run))
                         return false;
-                policy.activateApplication(*application);
+                if (!policy.activateApplication(*application))
+                        return false;
                 resetFocus();
                 apply();
                 return true;
@@ -361,7 +422,8 @@ private:
         bool activateShell(wl_client *client) override
         {
                 const auto trusted = clientIdentity(client);
-                if (!trusted || !identities.isShell(*trusted))
+                if (!trusted || !identities.isShell(*trusted) || !registeredShell
+                    || policy.lockStatus().state == WindowLockState::AwaitingLockScreen)
                         return false;
                 policy.activateShell();
                 resetFocus();
@@ -552,6 +614,20 @@ private:
                 return false;
         }
 
+        void clearHiddenInput(Seat &seat)
+        {
+                if (auto *pointer = weston_seat_get_pointer(seat.handle);
+                    pointer && pointer->focus && !allowedFocus(pointer->focus->surface)) {
+                        weston_seat_break_desktop_grabs(seat.handle);
+                        weston_pointer_clear_focus(pointer);
+                }
+                if (auto *touch = weston_seat_get_touch(seat.handle);
+                    touch && touch->focus && !allowedFocus(touch->focus->surface)) {
+                        weston_seat_break_desktop_grabs(seat.handle);
+                        weston_touch_set_focus(touch, nullptr);
+                }
+        }
+
         void applyFocus(Seat &seat)
         {
                 auto *keyboard = weston_seat_get_keyboard(seat.handle);
@@ -584,8 +660,10 @@ private:
                 applying = true;
                 updatePolicyWindows();
                 applyWindowPlacements();
-                for (auto &[handle, seat] : seats)
+                for (auto &[handle, seat] : seats) {
+                        clearHiddenInput(*seat);
                         applyFocus(*seat);
+                }
                 weston_compositor_schedule_repaint(compositor);
                 applying = false;
                 if (protocol)
@@ -608,8 +686,8 @@ private:
                 auto identity = identities.window(*window.id);
                 if (identity && !valid)
                         identity->owner = WindowOwner::Unassigned;
-                if (identity && identity->owner == WindowOwner::Shell && registeredShell
-                    && !belongsToRegisteredShell(window))
+                if (identity && identity->owner == WindowOwner::Shell
+                    && (!registeredShell || !belongsToRegisteredShell(window)))
                         identity->owner = WindowOwner::Unassigned;
                 return identity;
         }
@@ -746,6 +824,7 @@ private:
         WindowIdentityRegistry identities;
         WindowPolicy policy;
         std::unique_ptr<WindowControlServer> protocol;
+        std::array<weston_binding *, 2> navigationBindings{};
         std::optional<WindowId> registeredShell;
         weston_desktop *desktop = nullptr;
         weston_output *output = nullptr;

@@ -19,5 +19,5 @@ struct mosaic_window_manager_control_api
                 pid_t leader_pid);
         bool (*unregister_application)(void *context, struct wl_client *client, uint64_t run_id);
         bool (*activate_application)(void *context, struct wl_client *client, uint64_t run_id);
-        bool (*show_launcher)(void *context, struct wl_client *client);
+        bool (*activate_shell)(void *context, struct wl_client *client);
 };

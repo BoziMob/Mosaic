@@ -28,7 +28,7 @@ void WindowPolicy::activateApplication(ApplicationIdentity application)
         selectedApplication = std::move(application);
 }
 
-void WindowPolicy::showLauncher()
+void WindowPolicy::activateShell()
 {
         selectedApplication.reset();
 }

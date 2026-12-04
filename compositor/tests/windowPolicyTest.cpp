@@ -112,7 +112,7 @@ private slots:
                 policy.activateApplication(a);
                 QVERIFY(placement(policy, id(2)).focused);
                 QCOMPARE(policy.placements().size(), std::size_t(4));
-                policy.showLauncher();
+                policy.activateShell();
                 QVERIFY(placement(policy, id(1)).focused);
                 QVERIFY(!placement(policy, id(2)).visible);
                 QVERIFY(!placement(policy, id(4)).visible);
@@ -179,7 +179,7 @@ private slots:
                 }
         }
 
-        void pendingAndLostContentReturnFocusToTheLauncher()
+        void pendingAndLostContentReturnFocusToTheShell()
         {
                 WindowPolicy policy;
                 policy.setOutput(WindowGeometry{0, 0, 480, 272});

@@ -44,7 +44,7 @@ public:
         void updateWindow(WindowId id, PolicyWindow window);
         void removeWindow(WindowId id);
         void activateApplication(ApplicationIdentity application);
-        void showLauncher();
+        void activateShell();
         [[nodiscard]] std::vector<WindowPlacement> placements() const;
 
 private:

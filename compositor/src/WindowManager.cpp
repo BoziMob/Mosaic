@@ -255,8 +255,8 @@ private:
                 control.activate_application = [](void *data, wl_client *client, std::uint64_t run) {
                         return static_cast<WindowManager *>(data)->activateApplication(client, run);
                 };
-                control.show_launcher = [](void *data, wl_client *client) {
-                        return static_cast<WindowManager *>(data)->showLauncher(client);
+                control.activate_shell = [](void *data, wl_client *client) {
+                        return static_cast<WindowManager *>(data)->activateShell(client);
                 };
         }
 
@@ -322,7 +322,7 @@ private:
         void releaseControl() override
         {
                 registeredShell.reset();
-                policy.showLauncher();
+                policy.activateShell();
                 resetFocus();
                 apply();
         }
@@ -358,12 +358,12 @@ private:
                 return true;
         }
 
-        bool showLauncher(wl_client *client) override
+        bool activateShell(wl_client *client) override
         {
                 const auto trusted = clientIdentity(client);
                 if (!trusted || !identities.isShell(*trusted))
                         return false;
-                policy.showLauncher();
+                policy.activateShell();
                 resetFocus();
                 apply();
                 return true;

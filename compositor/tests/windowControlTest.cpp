@@ -50,7 +50,7 @@ public:
                 selected = run;
                 return true;
         }
-        bool showLauncher(wl_client *) override
+        bool activateShell(wl_client *) override
         {
                 ++requests;
                 selected = 0;
@@ -293,7 +293,7 @@ private slots:
                 QCOMPARE(test.results.at(4), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
                 QCOMPARE(test.backend.selected, applicationRun);
 
-                mosaic_window_manager_v1_show_launcher(test.control, 5);
+                mosaic_window_manager_v1_activate_shell(test.control, 5);
                 mosaic_window_manager_v1_unregister_application(test.control, 6, runHigh, runLow);
                 QVERIFY(test.roundtrip());
                 QCOMPARE(test.results.at(5), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
@@ -311,7 +311,7 @@ private slots:
                 test.registerApplication();
                 mosaic_window_manager_v1_activate_application(test.control, 3, runHigh, runLow);
                 mosaic_window_manager_v1_unregister_application(test.control, 4, runHigh, runLow);
-                mosaic_window_manager_v1_show_launcher(test.control, 5);
+                mosaic_window_manager_v1_activate_shell(test.control, 5);
                 mosaic_window_manager_v1_set_locked(test.control, 6, 0);
                 QVERIFY(test.roundtrip());
                 QCOMPARE(test.results.size(), std::size_t(6));
@@ -346,7 +346,7 @@ private slots:
                 QVERIFY(test.roundtrip());
                 test.backend.invocation = InvocationId{2};
                 test.server->synchronize();
-                mosaic_window_manager_v1_show_launcher(test.control, 3);
+                mosaic_window_manager_v1_activate_shell(test.control, 3);
                 QVERIFY(test.roundtrip());
                 QVERIFY(test.revoked);
                 QCOMPARE(test.results.at(3), MOSAIC_WINDOW_MANAGER_V1_STATUS_REVOKED);

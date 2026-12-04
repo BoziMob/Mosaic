@@ -170,13 +170,13 @@ struct WindowControlServer::Session
                 result(resource, serial, server.backend.activateApplication(session.client(), run));
         }
 
-        static void showLauncher(wl_client *, wl_resource *resource, std::uint32_t serial)
+        static void activateShell(wl_client *, wl_resource *resource, std::uint32_t serial)
         {
                 auto &session = from(resource);
                 if (session.server->begin(session, serial))
                         result(resource,
                                serial,
-                               session.server->backend.showLauncher(session.client()));
+                               session.server->backend.activateShell(session.client()));
         }
 
         static void setLocked(
@@ -230,7 +230,7 @@ void WindowControlServer::bind(wl_client *client, void *data, std::uint32_t vers
                 [](wl_client *, wl_resource *resource) { wl_resource_destroy(resource); },
                         Session::registerShell, Session::registerApplication,
                         Session::unregisterApplication, Session::activateApplication,
-                        Session::showLauncher, Session::setLocked
+                        Session::activateShell, Session::setLocked
         };
         try {
                 auto session = std::make_unique<Session>(&server, resource);

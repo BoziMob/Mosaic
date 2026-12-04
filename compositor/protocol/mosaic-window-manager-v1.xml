@@ -37,7 +37,7 @@
     </enum>
     <request name="destroy" type="destructor"/>
     <request name="register_shell">
-      <description summary="register the launcher and authentication surface">
+      <description summary="register the shell window">
         Use an existing primary desktop surface owned by this connection.
         Registering it again is allowed; losing it revokes control.
       </description>
@@ -75,7 +75,10 @@
       <arg name="run_hi" type="uint"/>
       <arg name="run_lo" type="uint"/>
     </request>
-    <request name="show_launcher">
+    <request name="activate_shell">
+      <description summary="show and focus the registered shell window">
+        The shell controls whether it displays the launcher or lock screen.
+      </description>
       <arg name="serial" type="uint"/>
     </request>
     <request name="set_locked">

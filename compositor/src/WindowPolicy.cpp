@@ -23,9 +23,12 @@ void WindowPolicy::removeWindow(WindowId id)
         windows.erase(id);
 }
 
-void WindowPolicy::activateApplication(ApplicationIdentity application)
+bool WindowPolicy::activateApplication(ApplicationIdentity application)
 {
+        if (isLocked())
+                return false;
         selectedApplication = std::move(application);
+        return true;
 }
 
 void WindowPolicy::activateShell()
@@ -33,8 +36,35 @@ void WindowPolicy::activateShell()
         selectedApplication.reset();
 }
 
+bool WindowPolicy::isLocked() const
+{
+        return lock.state != WindowLockState::Unlocked;
+}
+
+void WindowPolicy::requestLock()
+{
+        activateShell();
+        if (lock.generation != 0)
+                ++lock.generation;
+        lock.state = WindowLockState::AwaitingLockScreen;
+}
+
+bool WindowPolicy::setLocked(std::uint32_t generation, bool locked)
+{
+        if (generation == 0 || generation != lock.generation
+            || (!locked && lock.state == WindowLockState::AwaitingLockScreen))
+                return false;
+        if (locked && !isLocked())
+                requestLock();
+        lock.state = locked ? WindowLockState::Locked : WindowLockState::Unlocked;
+        activateShell();
+        return true;
+}
+
 bool WindowPolicy::belongsToSelection(const WindowIdentity &window, bool applicationReady) const
 {
+        if (lock.state == WindowLockState::AwaitingLockScreen)
+                return false;
         if (applicationReady)
                 return window.owner == WindowOwner::Application
                        && window.application == selectedApplication;
@@ -109,7 +139,7 @@ WindowGeometry WindowPolicy::geometry(WindowId id) const
 std::vector<WindowPlacement> WindowPolicy::placements() const
 {
         bool applicationReady = false;
-        if (output && selectedApplication) {
+        if (!isLocked() && output && selectedApplication) {
                 for (const auto &[id, window] : windows) {
                         if (window.ready && window.identity.role == WindowRole::Primary
                             && !window.identity.parent

@@ -54,7 +54,81 @@ class WindowPolicyTest : public QObject
                 return *it;
         }
 
+        static WindowPolicy unlockedPolicy()
+        {
+                WindowPolicy policy;
+                policy.setLocked(1, true);
+                policy.setLocked(1, false);
+                return policy;
+        }
+
 private slots:
+        void lockingHidesApplicationsUntilTheLockScreenIsConfirmed()
+        {
+                WindowPolicy policy;
+                policy.setOutput(WindowGeometry{0, 0, 480, 272});
+                const auto app = application("example", 1);
+                policy.updateWindow(id(1), shell());
+                policy.updateWindow(id(2), window(app));
+                QVERIFY(policy.isLocked());
+                QVERIFY(!placement(policy, id(1)).visible);
+                QVERIFY(!policy.activateApplication(app));
+                QVERIFY(!policy.setLocked(1, false));
+                QVERIFY(policy.setLocked(1, true));
+                QVERIFY(placement(policy, id(1)).focused);
+                QVERIFY(!placement(policy, id(2)).visible);
+                QVERIFY(policy.setLocked(1, false));
+                QVERIFY(policy.activateApplication(app));
+                QVERIFY(placement(policy, id(2)).focused);
+
+                policy.requestLock();
+                const auto generation = policy.lockStatus().generation;
+                QVERIFY(generation != 1);
+                auto dialog = window(app);
+                dialog.identity.role = WindowRole::Dialog;
+                dialog.identity.parent = id(2);
+                policy.updateWindow(id(3), dialog);
+                dialog.identity.role = WindowRole::Popup;
+                dialog.identity.parent = id(3);
+                policy.updateWindow(id(4), dialog);
+                policy.activateShell();
+                QVERIFY(!policy.setLocked(1, false));
+                QVERIFY(!policy.setLocked(generation, false));
+                QVERIFY(!policy.activateApplication(app));
+                for (const auto &item : policy.placements()) {
+                        QVERIFY(!item.visible);
+                        QVERIFY(!item.focused);
+                }
+                QVERIFY(policy.setLocked(generation, true));
+                QVERIFY(placement(policy, id(1)).focused);
+                for (const auto window : {id(2), id(3), id(4)})
+                        QVERIFY(!placement(policy, window).visible);
+                policy.requestLock();
+                QVERIFY(!policy.setLocked(generation, false));
+                const auto next = policy.lockStatus().generation;
+                QVERIFY(policy.setLocked(next, true));
+                QVERIFY(policy.setLocked(next, false));
+                QVERIFY(placement(policy, id(1)).focused);
+                QVERIFY(!placement(policy, id(2)).visible);
+                QVERIFY(policy.activateApplication(app));
+                QVERIFY(placement(policy, id(3)).focused);
+        }
+
+        void losingControlInvalidatesThePreviousLockScreen()
+        {
+                auto policy = unlockedPolicy();
+                policy.setOutput(WindowGeometry{0, 0, 480, 272});
+                policy.updateWindow(id(1), shell());
+                const auto previous = policy.lockStatus().generation;
+                policy.requestLock();
+                QVERIFY(policy.isLocked());
+                QVERIFY(!placement(policy, id(1)).visible);
+                QVERIFY(!policy.setLocked(previous, true));
+                QVERIFY(!policy.setLocked(previous, false));
+                QVERIFY(policy.setLocked(policy.lockStatus().generation, true));
+                QVERIFY(placement(policy, id(1)).focused);
+        }
+
         void fullscreenFollowsTheActualOutput_data()
         {
                 QTest::addColumn<int>("width");
@@ -68,7 +142,7 @@ private slots:
         {
                 QFETCH(int, width);
                 QFETCH(int, height);
-                WindowPolicy policy;
+                auto policy = unlockedPolicy();
                 const WindowGeometry output{100, 50, width, height};
                 policy.setOutput(output);
                 policy.updateWindow(id(1), shell());
@@ -87,7 +161,7 @@ private slots:
 
         void switchingRetainsBackgroundWindowsAndDoesNotActivateLateOnes()
         {
-                WindowPolicy policy;
+                auto policy = unlockedPolicy();
                 policy.setOutput(WindowGeometry{0, 0, 480, 272});
                 const auto a = application("a", 1);
                 const auto b = application("b", 2);
@@ -120,7 +194,7 @@ private slots:
 
         void dialogsAndPopupsFollowTheirParentWithoutTakingBackgroundFocus()
         {
-                WindowPolicy policy;
+                auto policy = unlockedPolicy();
                 policy.setOutput(WindowGeometry{20, 30, 480, 272});
                 const auto a = application("a", 1);
                 policy.updateWindow(id(1), shell());
@@ -154,7 +228,7 @@ private slots:
 
         void staleLaunchesAndSpoofedLabelsStayHidden()
         {
-                WindowPolicy policy;
+                auto policy = unlockedPolicy();
                 policy.setOutput(WindowGeometry{0, 0, 480, 272});
                 const auto oldRun = application("a", 1);
                 auto newRun = application("a", 2);
@@ -181,7 +255,7 @@ private slots:
 
         void pendingAndLostContentReturnFocusToTheShell()
         {
-                WindowPolicy policy;
+                auto policy = unlockedPolicy();
                 policy.setOutput(WindowGeometry{0, 0, 480, 272});
                 const auto a = application("a", 1);
                 auto app = window(a);
@@ -200,7 +274,7 @@ private slots:
 
         void oversizedAndInvalidDialogTreesAreContained()
         {
-                WindowPolicy policy;
+                auto policy = unlockedPolicy();
                 const WindowGeometry output{0, 0, 480, 272};
                 policy.setOutput(output);
                 const auto a = application("a", 1);

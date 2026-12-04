@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WindowIdentity.h"
+#include "WindowLockStatus.h"
 #include <map>
 #include <vector>
 
@@ -43,8 +44,12 @@ public:
         void setOutput(std::optional<WindowGeometry> output);
         void updateWindow(WindowId id, PolicyWindow window);
         void removeWindow(WindowId id);
-        void activateApplication(ApplicationIdentity application);
+        bool activateApplication(ApplicationIdentity application);
         void activateShell();
+        void requestLock();
+        bool setLocked(std::uint32_t generation, bool locked);
+        [[nodiscard]] bool isLocked() const;
+        [[nodiscard]] WindowLockStatus lockStatus() const { return lock; }
         [[nodiscard]] std::vector<WindowPlacement> placements() const;
 
 private:
@@ -56,6 +61,7 @@ private:
         std::optional<WindowGeometry> output;
         std::optional<ApplicationIdentity> selectedApplication;
         std::map<WindowId, PolicyWindow> windows;
+        WindowLockStatus lock;
 };
 
 }

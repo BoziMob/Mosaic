@@ -1,11 +1,17 @@
 #include "WindowController.h"
+#include "ApplicationCatalog.h"
 #include "sessionController.h"
 #include <QDebug>
+#include <QSet>
 
 WindowController::WindowController(
-        SessionController &session, WindowControlClient &client, QObject *parent)
+        SessionController &session,
+        ApplicationController &applications,
+        WindowControlClient &client,
+        QObject *parent)
         : QObject(parent)
         , session(session)
+        , applications(applications)
         , client(client)
 {
         session.setUnlockConfirmationRequired(true);
@@ -28,7 +34,21 @@ WindowController::WindowController(
                                 fail(message);
                 });
         connect(&client, &WindowControlClient::errorOccurred, this, &WindowController::fail);
+        connect(&client, &WindowControlClient::homeRequested, this, &WindowController::requestHome);
+        connect(&client,
+                &WindowControlClient::applicationWindowChanged,
+                this,
+                &WindowController::changeApplicationWindow);
+        connect(&client,
+                &WindowControlClient::requestFinished,
+                this,
+                &WindowController::finishApplicationRequest);
+        connect(&applications,
+                &ApplicationController::stateChanged,
+                this,
+                &WindowController::synchronizeApplications);
         connect(&session, &SessionController::stateChanged, this, &WindowController::sessionChanged);
+        synchronizeApplications();
 }
 
 bool WindowController::canUnlock() const
@@ -58,6 +78,35 @@ void WindowController::requestLock()
         session.lock();
 }
 
+bool WindowController::requestApplication(const QString &id)
+{
+        return canLaunchApplications() && applications.requestApplication(id);
+}
+
+void WindowController::requestHome()
+{
+        if (!canLaunchApplications())
+                return;
+        applications.requestClose();
+        if (mode == WindowControlClient::Mode::Managed)
+                activateShell();
+}
+
+bool WindowController::requestStop(const QString &id)
+{
+        return canLaunchApplications() && applications.requestStop(id);
+}
+
+void WindowController::reportProcessStarted(quint64 runId, qint64 processId)
+{
+        const auto run = runs.find(runId);
+        if (run == runs.end())
+                return;
+        run->processId = processId;
+        registerApplications();
+        reconcilePresentation();
+}
+
 void WindowController::changeMode(WindowControlClient::Mode next)
 {
         if (mode == WindowControlClient::Mode::Failed)
@@ -79,6 +128,8 @@ void WindowController::changeMode(WindowControlClient::Mode next)
                 lockConfirmed = false;
                 pendingSerial = 0;
         }
+        registerApplications();
+        reconcilePresentation();
         emit stateChanged();
 }
 
@@ -113,6 +164,9 @@ void WindowController::prepareLockScreen()
 {
         pendingSerial = 0;
         lockConfirmed = false;
+        presentationSerial = 0;
+        presentationRun = 0;
+        activeRun = 0;
         compositorState = WindowControlClient::LockState::AwaitingLockScreen;
         session.lock();
         emit lockScreenRequested();
@@ -142,11 +196,18 @@ void WindowController::applyLock(quint32 serial, quint32 appliedGeneration, bool
                 compositorState = WindowControlClient::LockState::Unlocked;
                 session.confirmUnlock();
         }
+        reconcilePresentation();
         emit stateChanged();
 }
 
 void WindowController::sessionChanged()
 {
+        if (session.isLocked()) {
+                presentationSerial = 0;
+                presentationRun = 0;
+                activeRun = 0;
+                applications.requestClose();
+        }
         if (mode == WindowControlClient::Mode::Managed) {
                 if (session.state() == SessionController::State::UNLOCKING) {
                         if (lockConfirmed
@@ -162,7 +223,193 @@ void WindowController::sessionChanged()
                         prepareLockScreen();
                 }
         }
+        reconcilePresentation();
         emit stateChanged();
+}
+
+void WindowController::synchronizeApplications()
+{
+        QSet<quint64> live;
+        const auto *catalog = applications.catalog();
+        for (int row = 0; row < catalog->rowCount(); ++row) {
+                const auto id = catalog->index(row).data(ApplicationCatalog::IdRole).toString();
+                const auto state = applications.applicationState(id);
+                if (!state || !state->runId)
+                        continue;
+                live.insert(state->runId);
+                auto &run = runs[state->runId];
+                run.id = id;
+                run.state = state->state;
+        }
+        const auto previous = runs.keys();
+        for (const auto runId : previous) {
+                if (live.contains(runId))
+                        continue;
+                const auto run = runs.take(runId);
+                if (mode == WindowControlClient::Mode::Managed && run.registrationRequested) {
+                        const auto serial = client.unregisterApplication(runId);
+                        if (!serial) {
+                                fail(QStringLiteral("Could not unregister application"));
+                                return;
+                        }
+                        applicationRequests.insert(serial, {Action::Unregister, runId});
+                }
+        }
+        registerApplications();
+        reconcilePresentation();
+}
+
+void WindowController::registerApplications()
+{
+        if (mode != WindowControlClient::Mode::Managed)
+                return;
+        for (auto run = runs.begin(); run != runs.end(); ++run) {
+                if (run->registrationRequested
+                    || run->state == ApplicationController::State::Stopping)
+                        continue;
+                if (!run->processId)
+                        return;
+                const auto serial = client.registerApplication(run->id, run.key(), run->processId);
+                if (!serial) {
+                        fail(QStringLiteral("Could not register application"));
+                        return;
+                }
+                run->registrationRequested = true;
+                applicationRequests.insert(serial, {Action::Register, run.key()});
+        }
+}
+
+quint64 WindowController::desiredRun() const
+{
+        const auto state = applications.applicationState(applications.foregroundApplicationId());
+        return state && state->state == ApplicationController::State::Running ? state->runId : 0;
+}
+
+void WindowController::reconcilePresentation()
+{
+        if (mode != WindowControlClient::Mode::Managed || !canLaunchApplications())
+                return;
+        const auto runId = desiredRun();
+        const auto run = runs.constFind(runId);
+        if (run == runs.cend() || !run->registered || run->rejected
+            || run->windowState != WindowControlClient::WindowState::Ready) {
+                activateShell();
+                return;
+        }
+        if ((presentationSerial && presentationRun == runId)
+            || (!presentationSerial && activeRun == runId))
+                return;
+        const auto serial = client.activateApplication(runId);
+        if (!serial) {
+                fail(QStringLiteral("Could not request application activation"));
+                return;
+        }
+        presentationSerial = serial;
+        presentationRun = runId;
+        applicationRequests.insert(serial, {Action::Activate, runId});
+}
+
+void WindowController::activateShell()
+{
+        if ((presentationSerial && !presentationRun) || (!presentationSerial && !activeRun))
+                return;
+        const auto serial = client.activateShell();
+        if (!serial) {
+                fail(QStringLiteral("Could not request shell activation"));
+                return;
+        }
+        presentationSerial = serial;
+        presentationRun = 0;
+        applicationRequests.insert(serial, {Action::Shell, 0});
+}
+
+void WindowController::changeApplicationWindow(quint64 runId, WindowControlClient::WindowState state)
+{
+        const auto run = runs.find(runId);
+        if (mode != WindowControlClient::Mode::Managed || run == runs.end())
+                return;
+        run->windowState = state;
+        reconcilePresentation();
+}
+
+void WindowController::finishApplicationRequest(quint32 serial, WindowControlClient::Result result)
+{
+        const auto pending = applicationRequests.find(serial);
+        if (mode != WindowControlClient::Mode::Managed || pending == applicationRequests.end())
+                return;
+        const auto request = *pending;
+        applicationRequests.erase(pending);
+        if (result == WindowControlClient::Result::Unauthorized
+            || result == WindowControlClient::Result::InvalidSerial
+            || result == WindowControlClient::Result::Revoked) {
+                fail(QStringLiteral("Compositor rejected application control"));
+                return;
+        }
+        switch (request.action) {
+        case Action::Register:
+                registrationFinished(request.runId, result);
+                break;
+        case Action::Activate:
+        case Action::Shell:
+                activationFinished(serial, request.runId, result);
+                break;
+        case Action::Unregister:
+                if (result == WindowControlClient::Result::TimedOut)
+                        fail(QStringLiteral("Application cleanup timed out"));
+                break;
+        }
+}
+
+void WindowController::registrationFinished(quint64 runId, WindowControlClient::Result result)
+{
+        const auto run = runs.find(runId);
+        if (run == runs.end())
+                return;
+        if (result == WindowControlClient::Result::Success) {
+                run->registered = true;
+                reconcilePresentation();
+                return;
+        }
+        run->rejected = true;
+        const auto id = run->id;
+        applications.requestStop(id);
+        emit applicationError(id, QStringLiteral("Could not register application window"));
+}
+
+void WindowController::activationFinished(
+        quint32 serial, quint64 runId, WindowControlClient::Result result)
+{
+        if (result == WindowControlClient::Result::Success && canLaunchApplications())
+                activeRun = runId;
+        if (serial != presentationSerial)
+                return;
+        presentationSerial = 0;
+        presentationRun = 0;
+        if (!canLaunchApplications())
+                return;
+        if (result == WindowControlClient::Result::Success) {
+                reconcilePresentation();
+                return;
+        }
+        if (!runId) {
+                fail(QStringLiteral("Could not activate shell"));
+                return;
+        }
+        const auto run = runs.find(runId);
+        if (run == runs.end()) {
+                reconcilePresentation();
+                return;
+        }
+        if (result == WindowControlClient::Result::NotReady) {
+                run->windowState = WindowControlClient::WindowState::Unavailable;
+                reconcilePresentation();
+                return;
+        }
+        const auto id = run->id;
+        activeRun = runId;
+        applications.requestClose();
+        activateShell();
+        emit applicationError(id, QStringLiteral("Could not show application window"));
 }
 
 void WindowController::fail(const QString &message)
@@ -175,5 +422,7 @@ void WindowController::fail(const QString &message)
         lockConfirmed = false;
         session.setUnlockConfirmationRequired(true);
         session.lock(QStringLiteral("Display session unavailable"));
+        applicationRequests.clear();
+        client.releaseControl();
         emit stateChanged();
 }

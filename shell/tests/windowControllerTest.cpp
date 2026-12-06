@@ -1,5 +1,9 @@
 #include "WindowController.h"
+#include "ApplicationCatalog.h"
 #include "sessionController.h"
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QtTest>
 
 class Authentication : public AuthenticationBackend
@@ -16,16 +20,53 @@ public:
         quint32 serial = 0;
         quint32 generation = 0;
         bool locked = false;
+        quint32 lockSerial = 0;
+        enum class Action { Register, Unregister, Activate, Shell };
+        struct Call
+        {
+                Action action;
+                quint32 serial;
+                quint64 run;
+                qint64 processId = 0;
+        };
+        QList<Call> calls;
+        quint32 registerApplication(const QString &, quint64 run, qint64 processId) override
+        {
+                calls.append({Action::Register, ++serial, run, processId});
+                return serial;
+        }
+        quint32 unregisterApplication(quint64 run) override
+        {
+                calls.append({Action::Unregister, ++serial, run});
+                return serial;
+        }
+        quint32 activateApplication(quint64 run) override
+        {
+                calls.append({Action::Activate, ++serial, run});
+                return serial;
+        }
+        quint32 activateShell() override
+        {
+                calls.append({Action::Shell, ++serial, 0});
+                return serial;
+        }
+        void complete(Result result = Result::Success)
+        {
+                emit requestFinished(calls.last().serial, result);
+        }
+        void releaseControl() override {}
+
         quint32 setLocked(quint32 nextGeneration, bool nextLocked) override
         {
                 generation = nextGeneration;
                 locked = nextLocked;
-                return ++serial;
+                lockSerial = ++serial;
+                return lockSerial;
         }
         void acknowledge()
         {
                 emit lockStateChanged(generation, locked ? LockState::Locked : LockState::Unlocked);
-                emit lockApplied(serial, generation, locked);
+                emit lockApplied(lockSerial, generation, locked);
         }
         void beginLock(quint32 generation)
         {
@@ -36,13 +77,35 @@ public:
 class WindowControllerTest : public QObject
 {
         Q_OBJECT
+private:
+        QTemporaryDir directory;
+
 private slots:
+        void initTestCase()
+        {
+                QVERIFY(directory.isValid());
+                QVERIFY(QDir().mkpath(directory.filePath("a")));
+                QFile file(directory.filePath("a/info.json"));
+                QVERIFY(file.open(QIODevice::WriteOnly));
+                const QByteArray metadata = R"({
+                    "id":"a", "name":{"en":"A"}, "version":"1",
+                    "applications":[{"id":"a", "runtime":"native", "code":"/bin/true",
+                                     "runtimeParameters":{"arguments":[]}}]
+                })";
+                QCOMPARE(file.write(metadata), metadata.size());
+                file.close();
+                ApplicationCatalog catalog(directory.path());
+                QCOMPARE(catalog.rowCount(), 1);
+        }
+
         void startupAndAuthentication()
         {
                 Authentication backend;
                 SessionController session(backend);
                 Client client;
-                WindowController controller(session, client);
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController applications(catalog);
+                WindowController controller(session, applications, client);
                 QSignalSpy lockScreen(&controller, &WindowController::lockScreenRequested);
                 QVERIFY(!controller.canUnlock());
                 controller.requestUnlock("password");
@@ -82,7 +145,9 @@ private slots:
                 Authentication backend;
                 SessionController session(backend);
                 Client client;
-                WindowController controller(session, client);
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController applications(catalog);
+                WindowController controller(session, applications, client);
                 emit client.modeChanged(Client::Mode::Managed);
                 client.beginLock(1);
                 client.acknowledge();
@@ -108,7 +173,9 @@ private slots:
                 Authentication backend;
                 SessionController session(backend);
                 Client client;
-                WindowController controller(session, client);
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController applications(catalog);
+                WindowController controller(session, applications, client);
                 emit client.modeChanged(Client::Mode::Desktop);
                 QVERIFY(controller.canUnlock());
                 controller.requestUnlock("password");
@@ -131,7 +198,9 @@ private slots:
                 Authentication backend;
                 SessionController session(backend);
                 Client client;
-                WindowController controller(session, client);
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController applications(catalog);
+                WindowController controller(session, applications, client);
                 emit client.modeChanged(Client::Mode::Managed);
                 client.beginLock(1);
                 client.acknowledge();
@@ -151,6 +220,85 @@ private slots:
                 emit client.requestFailed(client.serial, 2, QStringLiteral("Connection lost"));
                 QVERIFY(session.isLocked());
                 QVERIFY(!controller.canUnlock());
+        }
+
+        void applicationLifecycle_data()
+        {
+                QTest::addColumn<bool>("background");
+                QTest::newRow("terminate") << false;
+                QTest::newRow("background") << true;
+        }
+
+        void applicationLifecycle()
+        {
+                QFETCH(bool, background);
+                Authentication backend;
+                SessionController session(backend);
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController applications(
+                        catalog,
+                        background ? ApplicationController::Policy::Background
+                                   : ApplicationController::Policy::Terminate);
+                Client client;
+                WindowController controller(session, applications, client);
+                QSignalSpy starts(&applications, &ApplicationController::startRequested);
+                QSignalSpy stops(&applications, &ApplicationController::stopRequested);
+                emit client.modeChanged(Client::Mode::Managed);
+                client.beginLock(1);
+                client.acknowledge();
+                controller.requestUnlock("password");
+                backend.finish(Authentication::Result::SUCCESS);
+                client.acknowledge();
+                QVERIFY(controller.requestApplication("a"));
+                auto run = applications.applicationState("a")->runId;
+                applications.reportStarted(run);
+                controller.reportProcessStarted(run, 101);
+                QCOMPARE(client.calls.size(), 1);
+                QCOMPARE(client.calls.last().action, Client::Action::Register);
+                QCOMPARE(client.calls.last().processId, 101);
+                client.complete();
+                emit client.applicationWindowChanged(run, Client::WindowState::Ready);
+                QCOMPARE(client.calls.last().action, Client::Action::Activate);
+                client.complete();
+                const auto count = client.calls.size();
+                QVERIFY(controller.requestApplication("a"));
+                QCOMPARE(client.calls.size(), count);
+                emit client.homeRequested();
+                QCOMPARE(client.calls.last().action, Client::Action::Shell);
+                QCOMPARE(stops.count(), background ? 0 : 1);
+                client.complete();
+                if (!background) {
+                        applications.reportFinished(run);
+                        QCOMPARE(client.calls.last().action, Client::Action::Unregister);
+                        client.complete();
+                }
+                QVERIFY(controller.requestApplication("a"));
+                QCOMPARE(starts.count(), background ? 1 : 2);
+                if (background) {
+                        QCOMPARE(applications.applicationState("a")->runId, run);
+                } else {
+                        const auto next = applications.applicationState("a")->runId;
+                        QVERIFY(next != run);
+                        run = next;
+                        applications.reportStarted(run);
+                        controller.reportProcessStarted(run, 102);
+                        client.complete();
+                        emit client.applicationWindowChanged(run, Client::WindowState::Ready);
+                }
+                QCOMPARE(client.calls.last().action, Client::Action::Activate);
+                client.complete();
+                QVERIFY(controller.requestStop("a"));
+                QCOMPARE(
+                        applications.applicationState("a")->state,
+                        ApplicationController::State::Stopping);
+                QCOMPARE(client.calls.last().action, Client::Action::Shell);
+                client.complete();
+                applications.reportFinished(run);
+                QCOMPARE(client.calls.last().action, Client::Action::Unregister);
+                client.complete();
+                const auto finishedCount = client.calls.size();
+                emit client.applicationWindowChanged(run, Client::WindowState::Ready);
+                QCOMPARE(client.calls.size(), finishedCount);
         }
 };
 

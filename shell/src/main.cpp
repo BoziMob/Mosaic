@@ -25,7 +25,12 @@ int main(int argc, char *argv[])
 
         ShellWindow window(catalog);
         WindowControlClient windowClient;
-        WindowController windowController(session, windowClient);
+        WindowController windowController(session, applicationController, windowClient);
+        QObject::connect(
+                &processRunner,
+                &ApplicationProcessRunner::processStarted,
+                &windowController,
+                &WindowController::reportProcessStarted);
         QObject::connect(
                 &window,
                 &ShellWindow::unlockRequested,
@@ -39,23 +44,23 @@ int main(int argc, char *argv[])
         QObject::connect(
                 &window,
                 &ShellWindow::applicationRequested,
-                &applicationController,
+                &windowController,
                 [&](const QString &id) {
                         if (!windowController.canLaunchApplications())
                                 return;
                         window.setApplicationError({}, {});
-                        applicationController.requestApplication(id);
+                        windowController.requestApplication(id);
                 });
         QObject::connect(
                 &window,
                 &ShellWindow::homeRequested,
-                &applicationController,
-                &ApplicationController::requestClose);
+                &windowController,
+                &WindowController::requestHome);
         QObject::connect(
                 &window,
                 &ShellWindow::applicationStopRequested,
-                &applicationController,
-                &ApplicationController::requestStop);
+                &windowController,
+                &WindowController::requestStop);
 
         const auto refreshApplications = [&] {
                 QList<ApplicationPresentationState> states;
@@ -90,15 +95,21 @@ int main(int argc, char *argv[])
                 &ApplicationController::stateChanged,
                 &window,
                 refreshApplications);
+        const auto showApplicationError = [&](const QString &id, const QString &message) {
+                qWarning().noquote() << "Application" << id << "failed:" << message;
+                const auto application = catalog.findById(id);
+                window.setApplicationError(application ? application->name : id, message);
+        };
         QObject::connect(
                 &applicationController,
                 &ApplicationController::errorOccurred,
                 &window,
-                [&](const QString &id, const QString &message) {
-                        qWarning().noquote() << "Application" << id << "failed:" << message;
-                        const auto application = catalog.findById(id);
-                        window.setApplicationError(application ? application->name : id, message);
-                });
+                showApplicationError);
+        QObject::connect(
+                &windowController,
+                &WindowController::applicationError,
+                &window,
+                showApplicationError);
 
         const auto refreshSession = [&] {
                 window.setLocked(session.isLocked());

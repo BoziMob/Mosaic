@@ -29,6 +29,7 @@ signals:
         void applicationRequested(const QString &id);
         void applicationStopRequested(const QString &id);
         void homeRequested();
+        void logoutRequested();
 
 protected:
         void showEvent(QShowEvent *event) override;

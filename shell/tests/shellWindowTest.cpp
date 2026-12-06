@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QPointer>
+#include <QPushButton>
 #include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QStringListModel>
@@ -36,6 +37,26 @@ class ShellWindowTest : public QObject
 {
         Q_OBJECT
 private slots:
+        void logoutFromLauncher()
+        {
+                QStringListModel applications({"Example"});
+                ShellWindow window(applications);
+                QSignalSpy logouts(&window, &ShellWindow::logoutRequested);
+                auto *logout = window.findChild<QPushButton *>("logoutButton");
+                QVERIFY(logout);
+                window.show();
+                QVERIFY(!logout->isVisible());
+                window.setLocked(false);
+                auto *list = window.findChild<QListView *>("applicationList");
+                QTRY_VERIFY(list->hasFocus());
+                QTest::keyClick(list, Qt::Key_Tab);
+                QTRY_VERIFY(logout->hasFocus());
+                QTest::keyClick(logout, Qt::Key_Return);
+                QCOMPARE(logouts.count(), 1);
+                window.setLocked(true);
+                QVERIFY(!logout->isVisible());
+        }
+
         void homeAndStopRequests()
         {
                 ApplicationListModel applications;

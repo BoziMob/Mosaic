@@ -2,6 +2,7 @@
 #include "ApplicationListWidget.h"
 #include <QEvent>
 #include <QLabel>
+#include <QPushButton>
 #include <QShortcut>
 #include <QStringList>
 #include <QTextDocument>
@@ -50,6 +51,12 @@ LauncherPage::LauncherPage(QAbstractItemModel &model, QWidget *parent)
         actions->setObjectName("applicationActions");
         actions->setWordWrap(true);
         layout->addWidget(actions);
+
+        auto *logout = new QPushButton(tr("Log out"), this);
+        logout->setObjectName("logoutButton");
+        logout->setAutoDefault(true);
+        layout->addWidget(logout, 0, Qt::AlignRight);
+        connect(logout, &QPushButton::clicked, this, &LauncherPage::logoutRequested);
 
         auto *home = new QShortcut(QKeySequence(Qt::Key_Escape), this);
         home->setContext(Qt::WidgetWithChildrenShortcut);

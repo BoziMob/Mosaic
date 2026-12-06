@@ -1,6 +1,7 @@
 [Unit]
 Description=Mosaic graphical shell
-Requires=mosaic-weston.service
+BindsTo=mosaic-weston.service
+PartOf=mosaic-weston.service
 After=mosaic-weston.service
 Before=graphical.target
 StartLimitIntervalSec=60
@@ -27,6 +28,9 @@ StandardOutput=journal
 StandardError=journal
 Restart=on-failure
 RestartSec=2
+KillMode=control-group
+SendSIGKILL=yes
+TimeoutStopSec=5
 NoNewPrivileges=no
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 UMask=0077

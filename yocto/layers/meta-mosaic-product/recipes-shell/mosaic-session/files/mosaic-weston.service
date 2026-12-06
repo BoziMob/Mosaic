@@ -1,5 +1,6 @@
 [Unit]
 Description=Mosaic Wayland compositor
+Wants=mosaic-shell.service
 Requires=mosaic-weston.socket seatd.service dbus.socket dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
 After=mosaic-weston.socket seatd.service dbus.socket dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
 Conflicts=getty@tty1.service weston.service weston.socket
@@ -36,6 +37,8 @@ StandardError=journal
 TimeoutStartSec=30
 Restart=on-failure
 RestartSec=2
+KillMode=control-group
+TimeoutStopSec=5
 UMask=0077
 
 [Install]

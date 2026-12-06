@@ -5,6 +5,7 @@
 #include <QMap>
 
 class SessionController;
+class QTimer;
 
 class WindowController : public QObject
 {
@@ -15,6 +16,7 @@ public:
                 SessionController &session,
                 ApplicationController &applications,
                 WindowControlClient &client,
+                int windowReadyTimeoutMs = 10000,
                 QObject *parent = nullptr);
         [[nodiscard]] bool canUnlock() const;
         [[nodiscard]] bool canLaunchApplications() const;
@@ -29,6 +31,7 @@ signals:
         void stateChanged();
         void lockScreenRequested();
         void applicationError(const QString &id, const QString &message);
+        void recoveryRequested();
 
 private:
         void changeMode(WindowControlClient::Mode mode);
@@ -46,6 +49,9 @@ private:
         void finishApplicationRequest(quint32 serial, WindowControlClient::Result result);
         void registrationFinished(quint64 runId, WindowControlClient::Result result);
         void activationFinished(quint32 serial, quint64 runId, WindowControlClient::Result result);
+        void watchApplicationWindow(quint64 runId);
+        void cancelWindowTimeout(quint64 runId);
+        void stopApplication(quint64 runId, const QString &message);
         [[nodiscard]] quint64 desiredRun() const;
 
         struct ApplicationRun
@@ -56,6 +62,8 @@ private:
                 bool registrationRequested = false;
                 bool registered = false;
                 bool rejected = false;
+                bool hadWindow = false;
+                QTimer *windowTimer = nullptr;
                 WindowControlClient::WindowState windowState
                         = WindowControlClient::WindowState::Unavailable;
         };
@@ -69,6 +77,7 @@ private:
         SessionController &session;
         ApplicationController &applications;
         WindowControlClient &client;
+        const int windowReadyTimeoutMs;
         WindowControlClient::Mode mode = WindowControlClient::Mode::Discovering;
         WindowControlClient::LockState compositorState
                 = WindowControlClient::LockState::AwaitingLockScreen;

@@ -3,17 +3,21 @@
 #include "sessionController.h"
 #include <QDebug>
 #include <QSet>
+#include <QTimer>
 
 WindowController::WindowController(
         SessionController &session,
         ApplicationController &applications,
         WindowControlClient &client,
+        int windowReadyTimeoutMs,
         QObject *parent)
         : QObject(parent)
         , session(session)
         , applications(applications)
         , client(client)
+        , windowReadyTimeoutMs(windowReadyTimeoutMs)
 {
+        Q_ASSERT(windowReadyTimeoutMs > 0);
         session.setUnlockConfirmationRequired(true);
         connect(&client, &WindowControlClient::modeChanged, this, &WindowController::changeMode);
         connect(&client,
@@ -243,8 +247,11 @@ void WindowController::synchronizeApplications()
         }
         const auto previous = runs.keys();
         for (const auto runId : previous) {
+                if (runs.value(runId).state == ApplicationController::State::Stopping)
+                        cancelWindowTimeout(runId);
                 if (live.contains(runId))
                         continue;
+                cancelWindowTimeout(runId);
                 const auto run = runs.take(runId);
                 if (mode == WindowControlClient::Mode::Managed && run.registrationRequested) {
                         const auto serial = client.unregisterApplication(runId);
@@ -263,6 +270,8 @@ void WindowController::registerApplications()
 {
         if (mode != WindowControlClient::Mode::Managed)
                 return;
+        for (const auto runId : runs.keys())
+                watchApplicationWindow(runId);
         for (auto run = runs.begin(); run != runs.end(); ++run) {
                 if (run->registrationRequested
                     || run->state == ApplicationController::State::Stopping)
@@ -326,10 +335,56 @@ void WindowController::activateShell()
 void WindowController::changeApplicationWindow(quint64 runId, WindowControlClient::WindowState state)
 {
         const auto run = runs.find(runId);
-        if (mode != WindowControlClient::Mode::Managed || run == runs.end())
+        if (mode != WindowControlClient::Mode::Managed || run == runs.end() || run->rejected
+            || run->state == ApplicationController::State::Stopping)
                 return;
         run->windowState = state;
+        if (state == WindowControlClient::WindowState::Ready) {
+                run->hadWindow = true;
+                cancelWindowTimeout(runId);
+        } else if (run->hadWindow) {
+                stopApplication(runId, QStringLiteral("Application closed its last window"));
+                return;
+        }
         reconcilePresentation();
+}
+
+void WindowController::watchApplicationWindow(quint64 runId)
+{
+        const auto run = runs.find(runId);
+        if (run == runs.end() || !run->processId || run->hadWindow || run->windowTimer
+            || run->rejected || run->state == ApplicationController::State::Stopping)
+                return;
+        auto *timer = new QTimer(this);
+        run->windowTimer = timer;
+        timer->setSingleShot(true);
+        connect(timer, &QTimer::timeout, this, [this, runId] {
+                stopApplication(runId, QStringLiteral("Application did not open a window"));
+        });
+        timer->start(windowReadyTimeoutMs);
+}
+
+void WindowController::cancelWindowTimeout(quint64 runId)
+{
+        const auto run = runs.find(runId);
+        if (run == runs.end() || !run->windowTimer)
+                return;
+        run->windowTimer->stop();
+        run->windowTimer->deleteLater();
+        run->windowTimer = nullptr;
+}
+
+void WindowController::stopApplication(quint64 runId, const QString &message)
+{
+        const auto run = runs.find(runId);
+        if (run == runs.end() || run->rejected
+            || run->state == ApplicationController::State::Stopping)
+                return;
+        run->rejected = true;
+        cancelWindowTimeout(runId);
+        const auto id = run->id;
+        applications.requestStop(id);
+        emit applicationError(id, message);
 }
 
 void WindowController::finishApplicationRequest(quint32 serial, WindowControlClient::Result result)
@@ -370,10 +425,7 @@ void WindowController::registrationFinished(quint64 runId, WindowControlClient::
                 reconcilePresentation();
                 return;
         }
-        run->rejected = true;
-        const auto id = run->id;
-        applications.requestStop(id);
-        emit applicationError(id, QStringLiteral("Could not register application window"));
+        stopApplication(runId, QStringLiteral("Could not register application window"));
 }
 
 void WindowController::activationFinished(
@@ -400,16 +452,9 @@ void WindowController::activationFinished(
                 reconcilePresentation();
                 return;
         }
-        if (result == WindowControlClient::Result::NotReady) {
-                run->windowState = WindowControlClient::WindowState::Unavailable;
-                reconcilePresentation();
-                return;
-        }
-        const auto id = run->id;
         activeRun = runId;
-        applications.requestClose();
+        stopApplication(runId, QStringLiteral("Could not show application window"));
         activateShell();
-        emit applicationError(id, QStringLiteral("Could not show application window"));
 }
 
 void WindowController::fail(const QString &message)
@@ -418,6 +463,8 @@ void WindowController::fail(const QString &message)
         if (mode == WindowControlClient::Mode::Failed)
                 return;
         mode = WindowControlClient::Mode::Failed;
+        for (const auto runId : runs.keys())
+                cancelWindowTimeout(runId);
         pendingSerial = 0;
         lockConfirmed = false;
         session.setUnlockConfirmationRequired(true);
@@ -425,4 +472,5 @@ void WindowController::fail(const QString &message)
         applicationRequests.clear();
         client.releaseControl();
         emit stateChanged();
+        emit recoveryRequested();
 }

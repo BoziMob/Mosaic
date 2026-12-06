@@ -6,6 +6,7 @@
 #include "WindowControlClient.h"
 #include "WindowController.h"
 #include "sessionController.h"
+#include <cstdlib>
 #include <QApplication>
 #include <QDebug>
 
@@ -26,6 +27,12 @@ int main(int argc, char *argv[])
         ShellWindow window(catalog);
         WindowControlClient windowClient;
         WindowController windowController(session, applicationController, windowClient);
+        QObject::connect(
+                &windowController,
+                &WindowController::recoveryRequested,
+                &app,
+                [] { QCoreApplication::exit(EXIT_FAILURE); },
+                Qt::QueuedConnection);
         QObject::connect(
                 &processRunner,
                 &ApplicationProcessRunner::processStarted,

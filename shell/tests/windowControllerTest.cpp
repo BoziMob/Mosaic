@@ -30,6 +30,7 @@ public:
                 qint64 processId = 0;
         };
         QList<Call> calls;
+        int releases = 0;
         quint32 registerApplication(const QString &, quint64 run, qint64 processId) override
         {
                 calls.append({Action::Register, ++serial, run, processId});
@@ -54,7 +55,7 @@ public:
         {
                 emit requestFinished(calls.last().serial, result);
         }
-        void releaseControl() override {}
+        void releaseControl() override { ++releases; }
 
         quint32 setLocked(quint32 nextGeneration, bool nextLocked) override
         {
@@ -176,6 +177,7 @@ private slots:
                 ApplicationCatalog catalog(directory.path());
                 ApplicationController applications(catalog);
                 WindowController controller(session, applications, client);
+                QSignalSpy recovery(&controller, &WindowController::recoveryRequested);
                 emit client.modeChanged(Client::Mode::Desktop);
                 QVERIFY(controller.canUnlock());
                 controller.requestUnlock("password");
@@ -186,10 +188,13 @@ private slots:
                 client.acknowledge();
                 QVERIFY(session.isLocked());
                 emit client.modeChanged(Client::Mode::Failed);
+                QCOMPARE(recovery.count(), 1);
+                QCOMPARE(client.releases, 1);
                 QVERIFY(!controller.canUnlock());
                 QVERIFY(!controller.canLaunchApplications());
                 QVERIFY(!session.getErrorMsg().isEmpty());
                 emit client.modeChanged(Client::Mode::Desktop);
+                QCOMPARE(recovery.count(), 1);
                 QVERIFY(!controller.canUnlock());
         }
 
@@ -220,6 +225,55 @@ private slots:
                 emit client.requestFailed(client.serial, 2, QStringLiteral("Connection lost"));
                 QVERIFY(session.isLocked());
                 QVERIFY(!controller.canUnlock());
+        }
+
+        void windowFailure_data()
+        {
+                QTest::addColumn<bool>("loseWindow");
+                QTest::newRow("no-window") << false;
+                QTest::newRow("last-window-lost") << true;
+        }
+
+        void windowFailure()
+        {
+                QFETCH(bool, loseWindow);
+                Authentication backend;
+                SessionController session(backend);
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController
+                        applications(catalog, ApplicationController::Policy::Background);
+                Client client;
+                WindowController controller(session, applications, client, 20);
+                QSignalSpy stops(&applications, &ApplicationController::stopRequested);
+                QSignalSpy errors(&controller, &WindowController::applicationError);
+                emit client.modeChanged(Client::Mode::Managed);
+                client.beginLock(1);
+                client.acknowledge();
+                controller.requestUnlock("password");
+                backend.finish(Authentication::Result::SUCCESS);
+                client.acknowledge();
+                QVERIFY(controller.requestApplication("a"));
+                const auto run = applications.applicationState("a")->runId;
+                applications.reportStarted(run);
+                controller.reportProcessStarted(run, 101);
+                client.complete();
+                if (loseWindow) {
+                        emit client.applicationWindowChanged(run, Client::WindowState::Ready);
+                        client.complete();
+                        QTest::qWait(40);
+                        QCOMPARE(stops.count(), 0);
+                        emit client.applicationWindowChanged(run, Client::WindowState::Unavailable);
+                        QCOMPARE(client.calls.last().action, Client::Action::Shell);
+                }
+                QTRY_COMPARE(stops.count(), 1);
+                QCOMPARE(errors.count(), 1);
+                QCOMPARE(
+                        applications.applicationState("a")->state,
+                        ApplicationController::State::Stopping);
+                const auto count = client.calls.size();
+                emit client.applicationWindowChanged(run, Client::WindowState::Ready);
+                QCOMPARE(client.calls.size(), count);
+                QCOMPARE(stops.count(), 1);
         }
 
         void applicationLifecycle_data()

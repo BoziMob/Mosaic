@@ -23,6 +23,22 @@ class SessionTest : public QObject
 {
         Q_OBJECT
 private slots:
+        void unlockConfirmation()
+        {
+                FakeBackend backend;
+                SessionController session(backend);
+                session.setUnlockConfirmationRequired(true);
+                session.requestUnlock("password");
+                backend.finish(backend.id, AuthenticationBackend::Result::SUCCESS);
+                QCOMPARE(session.state(), SessionController::State::UNLOCKING);
+                QVERIFY(session.isLocked());
+                session.confirmUnlock();
+                QVERIFY(!session.isLocked());
+                session.lock();
+                session.confirmUnlock();
+                QVERIFY(session.isLocked());
+        }
+
         void transitions()
         {
                 FakeBackend backend;

@@ -13,7 +13,7 @@ SessionController::SessionController(AuthenticationBackend &backend, QObject *pa
                 switch(result) {
                 case AuthenticationBackend::Result::SUCCESS:
                         setErrorMsg("");
-                        setState(State::UNLOCKED);
+                        setState(unlockConfirmationRequired ? State::UNLOCKING : State::UNLOCKED);
                         break;
                 case AuthenticationBackend::Result::REJECTED:
                         setErrorMsg("Authentication rejected");
@@ -37,11 +37,22 @@ bool SessionController::isLocked() const
         return m_state != State::UNLOCKED;
 }
 
-void SessionController::lock()
+void SessionController::lock(const QString &message)
 {
         ++m_requestId;
-        setErrorMsg("");
+        setErrorMsg(message);
         setState(State::LOCKED);
+}
+
+void SessionController::setUnlockConfirmationRequired(bool required)
+{
+        unlockConfirmationRequired = required;
+}
+
+void SessionController::confirmUnlock()
+{
+        if (m_state == State::UNLOCKING)
+                setState(State::UNLOCKED);
 }
 
 void SessionController::requestUnlock(const QString &password)

@@ -75,6 +75,7 @@ private slots:
                 ApplicationCatalog catalog(directory.path());
                 ApplicationController controller(catalog);
                 ApplicationProcessRunner runner(controller);
+                QSignalSpy started(&runner, &ApplicationProcessRunner::processStarted);
                 QPointer<QProcess> processA;
                 bool exitedBeforeB = false;
                 connect(&controller, &ApplicationController::startRequested, this,
@@ -89,6 +90,9 @@ private slots:
                 QVERIFY(controller.requestApplication("a"));
                 QVERIFY(waitForFile(readyA));
                 QTRY_VERIFY_WITH_TIMEOUT(processA && processA->state() == QProcess::Running, 3000);
+                QCOMPARE(started.count(), 1);
+                QCOMPARE(started.first().at(0).toULongLong(), controller.applicationState("a")->runId);
+                QCOMPARE(started.first().at(1).toLongLong(), processA->processId());
                 QVERIFY(controller.requestApplication("b"));
                 QVERIFY(waitForFile(readyB, 5000));
                 QCOMPARE(controller.applicationState("a")->state, ApplicationController::State::Idle);

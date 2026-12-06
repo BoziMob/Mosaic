@@ -21,6 +21,11 @@ Selection includes the bundle's required services. Services run independently.
 Application lifecycle
 ---------------------
 
+Each application has at most one running instance. ``MOSAIC_APP_LIFECYCLE``
+controls Home and switching: ``terminate`` (default) stops the previous app;
+``background`` retains it, and reopening reuses its process and windows.
+Stop always terminates the selected app. See :doc:`building` for configuration.
+
 Each application starts in its own process group. Keep application helpers in
 that group so Mosaic can stop them with the application. Use a systemd service
 for work that must continue after the application closes.
@@ -32,11 +37,11 @@ Mosaic's shell uses Qt Widgets. Application bundles may use Qt Widgets or
 Qt Quick, selected by the required ``app.ui_toolkit`` field. This controls build
 and runtime dependencies, not application launch or display ownership.
 
-The QEMU session uses a direct CPU-rendered display owned by the shell. Running
-independent graphical applications alongside it requires a compositor and
-launcher integration. The current session does not provide application
-composition or guaranteed notification stacking. A future Wayland session must
-supply its platform plugins and define the application window protocol.
+Applications use standard Qt Wayland windows and inherit the display environment
+from the shell. Weston's Mosaic window policy makes primary windows fullscreen,
+keeps dialogs and popups with their application, and controls visibility and
+keyboard focus. Application code does not need to implement Mosaic's private
+control protocol.
 
 Applications must work without a GPU. For Qt Quick, use
 ``QT_QUICK_BACKEND=software`` and avoid shader and particle effects. Widgets

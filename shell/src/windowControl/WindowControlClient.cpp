@@ -1,10 +1,11 @@
 #include "WindowControlClient.h"
 
 #include <limits>
-#include <optional>
+#include <utility>
 #include <QApplication>
 #include <QBackingStore>
 #include <QElapsedTimer>
+#include <QMap>
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
@@ -33,7 +34,7 @@ public:
         ~Private()
         {
 #ifdef MOSAIC_WAYLAND_CONTROL
-                cancelOperation();
+                cancelRequests();
                 if (control)
                         mosaic_window_manager_v1_destroy(control);
 #endif
@@ -51,7 +52,7 @@ public:
                         return;
 #ifdef MOSAIC_WAYLAND_CONTROL
                 retry.stop();
-                cancelOperation();
+                cancelRequests();
                 if (control) {
                         mosaic_window_manager_v1_destroy(control);
                         control = nullptr;
@@ -82,11 +83,16 @@ public:
                 Private &owner;
         };
 
-        struct Operation
+        enum class Action { Lock, Register, Unregister, Activate, Shell };
+
+        struct Request
         {
-                quint32 serial;
-                quint32 generation;
-                bool locked;
+                Action action;
+                quint32 generation = 0;
+                bool locked = false;
+                QString applicationId{};
+                quint64 runId = 0;
+                qint64 processId = 0;
                 bool sent = false;
                 bool accepted = false;
                 QElapsedTimer elapsed{};
@@ -106,7 +112,8 @@ public:
         bool capabilitiesKnown = false;
         bool registered = false;
         bool watchingSurface = false;
-        std::optional<Operation> operation;
+        QMap<quint32, Request> requests;
+        quint32 lockSerial = 0;
 
         quint32 nextSerial()
         {
@@ -141,22 +148,68 @@ public:
                 return native->surface();
         }
 
-        void cancelOperation()
+        void cancelLockRequest()
         {
                 if (barrier) {
                         wl_callback_destroy(barrier);
                         barrier = nullptr;
                 }
-                operation.reset();
+                requests.remove(lockSerial);
+                lockSerial = 0;
         }
 
-        void sendOperation()
+        void cancelRequests()
         {
-                if (!operation || operation->generation != generation || mode != Mode::Managed)
+                cancelLockRequest();
+                requests.clear();
+        }
+
+        quint32 enqueue(Request request)
+        {
+                if (mode != Mode::Managed)
+                        return 0;
+                const auto serial = nextSerial();
+                if (!serial)
+                        return 0;
+                request.elapsed.start();
+                requests.insert(serial, std::move(request));
+                retry.start();
+                QTimer::singleShot(0, &q, [this] { advance(); });
+                return serial;
+        }
+
+        void sendRequest(quint32 serial)
+        {
+                auto request = requests.find(serial);
+                if (mode != Mode::Managed || request == requests.end() || request->sent)
                         return;
-                operation->sent = true;
-                mosaic_window_manager_v1_set_locked(
-                        control, operation->serial, operation->generation, operation->locked);
+                request->sent = true;
+                const auto high = quint32(request->runId >> 32);
+                const auto low = quint32(request->runId);
+                switch (request->action) {
+                case Action::Lock:
+                        mosaic_window_manager_v1_set_locked(
+                                control, serial, request->generation, request->locked);
+                        break;
+                case Action::Register:
+                        mosaic_window_manager_v1_register_application(
+                                control,
+                                serial,
+                                request->applicationId.toUtf8().constData(),
+                                high,
+                                low,
+                                quint32(request->processId));
+                        break;
+                case Action::Unregister:
+                        mosaic_window_manager_v1_unregister_application(control, serial, high, low);
+                        break;
+                case Action::Activate:
+                        mosaic_window_manager_v1_activate_application(control, serial, high, low);
+                        break;
+                case Action::Shell:
+                        mosaic_window_manager_v1_activate_shell(control, serial);
+                        break;
+                }
                 wl_display_flush(display);
         }
 
@@ -196,11 +249,25 @@ public:
                 wl_display_flush(display);
         }
 
-        void failOperation(const QString &message)
+        void finishRequest(quint32 serial, Result result)
         {
-                const auto pending = *operation;
-                cancelOperation();
-                emit q.requestFailed(pending.serial, pending.generation, message);
+                const auto request = requests.constFind(serial);
+                if (request == requests.cend())
+                        return;
+                const auto pending = *request;
+                if (pending.action == Action::Lock) {
+                        cancelLockRequest();
+                        const QString message
+                                = result == Result::TimedOut
+                                          ? QStringLiteral("Compositor lock transition timed out")
+                                          : QStringLiteral(
+                                                    "Compositor rejected lock transition (%1)")
+                                                    .arg(int(result));
+                        emit q.requestFailed(serial, pending.generation, message);
+                } else {
+                        requests.remove(serial);
+                        emit q.requestFinished(serial, result);
+                }
         }
 
         void waitForLockScreenCommit()
@@ -211,28 +278,35 @@ public:
                                 auto &self = from(data);
                                 wl_callback_destroy(callback);
                                 self.barrier = nullptr;
-                                self.sendOperation();
+                                self.sendRequest(self.lockSerial);
+                                self.advanceRequests();
                         }};
                 wl_callback_add_listener(barrier, &listener, this);
                 wl_display_flush(display);
         }
 
-        void advanceOperation()
+        void advanceRequests()
         {
-                if (!operation) {
+                const auto serials = requests.keys();
+                for (const auto serial : serials) {
+                        auto request = requests.constFind(serial);
+                        if (mode != Mode::Managed || request == requests.cend())
+                                continue;
+                        if (request->elapsed.hasExpired(5000)) {
+                                finishRequest(serial, Result::TimedOut);
+                                continue;
+                        }
+                        if (request->sent)
+                                continue;
+                        if (request->action == Action::Lock && request->locked) {
+                                if (!barrier && commitLockScreen())
+                                        waitForLockScreenCommit();
+                                return;
+                        }
+                        sendRequest(serial);
+                }
+                if (requests.isEmpty())
                         retry.stop();
-                        return;
-                }
-                if (operation->elapsed.hasExpired(5000)) {
-                        failOperation(QStringLiteral("Compositor lock transition timed out"));
-                        return;
-                }
-                if (operation->sent || barrier)
-                        return;
-                if (!operation->locked)
-                        sendOperation();
-                else if (commitLockScreen())
-                        waitForLockScreenCommit();
         }
 
         void advance()
@@ -242,7 +316,7 @@ public:
                 if (!registered)
                         advanceRegistration();
                 else
-                        advanceOperation();
+                        advanceRequests();
         }
 
         void handleRegistrationResult(quint32 status)
@@ -264,13 +338,18 @@ public:
                         handleRegistrationResult(status);
                         return;
                 }
-                if (!operation || operation->serial != serial)
+                if (status > MOSAIC_WINDOW_MANAGER_V1_STATUS_REVOKED) {
+                        fail(QStringLiteral("Invalid compositor request result"));
                         return;
-                if (status == MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS) {
-                        operation->accepted = true;
+                }
+                auto request = requests.find(serial);
+                if (request == requests.end())
+                        return;
+                if (request->action == Action::Lock
+                    && status == MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS) {
+                        request->accepted = true;
                 } else {
-                        failOperation(QStringLiteral("Compositor rejected lock transition (%1)")
-                                              .arg(status));
+                        finishRequest(serial, static_cast<Result>(status));
                 }
         }
 
@@ -292,13 +371,14 @@ public:
 
         void handleLockApplied(quint32 serial, quint32 locked)
         {
-                if (!operation || operation->serial != serial || !operation->accepted || locked > 1
-                    || operation->locked != bool(locked))
+                const auto request = requests.constFind(serial);
+                if (serial != lockSerial || request == requests.cend() || !request->accepted
+                    || locked > 1 || request->locked != bool(locked))
                         return;
                 const auto expected = locked ? LockState::Locked : LockState::Unlocked;
                 if (lockState != expected)
                         return;
-                cancelOperation();
+                cancelLockRequest();
                 emit q.lockApplied(serial, generation, locked);
         }
 
@@ -310,10 +390,20 @@ public:
                 }
                 if (nextGeneration != generation
                     && state == MOSAIC_WINDOW_MANAGER_V1_LOCK_STATE_AWAITING_LOCK_SCREEN)
-                        cancelOperation();
+                        cancelLockRequest();
                 generation = nextGeneration;
                 lockState = static_cast<LockState>(state);
                 emit q.lockStateChanged(generation, lockState);
+        }
+
+        void handleApplicationWindow(quint32 high, quint32 low, quint32 state)
+        {
+                const auto runId = (quint64(high) << 32) | low;
+                if (!runId || state > MOSAIC_WINDOW_MANAGER_V1_WINDOW_STATE_REMOVED) {
+                        fail(QStringLiteral("Invalid application window state"));
+                        return;
+                }
+                emit q.applicationWindowChanged(runId, static_cast<WindowState>(state));
         }
 
         static Private &from(void *data) { return *static_cast<Private *>(data); }
@@ -330,7 +420,11 @@ public:
                         [](void *data, mosaic_window_manager_v1 *, quint32 serial, quint32 status) {
                                 from(data).handleResult(serial, status);
                         },
-                        [](void *, mosaic_window_manager_v1 *, quint32, quint32, quint32) {},
+                        [](void *data,
+                           mosaic_window_manager_v1 *,
+                           quint32 high,
+                           quint32 low,
+                           quint32 state) { from(data).handleApplicationWindow(high, low, state); },
                         [](void *data, mosaic_window_manager_v1 *, quint32) {
                                 from(data).fail(QStringLiteral("Compositor revoked shell control"));
                         },
@@ -406,18 +500,76 @@ quint32 WindowControlClient::setLocked(quint32 generation, bool locked)
 #ifdef MOSAIC_WAYLAND_CONTROL
         if (d->mode != Mode::Managed || generation != d->generation)
                 return 0;
-        d->cancelOperation();
-        const auto serial = d->nextSerial();
-        if (!serial)
-                return 0;
-        d->operation.emplace(Private::Operation{serial, generation, locked});
-        d->operation->elapsed.start();
-        d->retry.start();
-        QTimer::singleShot(0, this, [this] { d->advance(); });
-        return serial;
+        d->cancelLockRequest();
+        Private::Request request{Private::Action::Lock};
+        request.generation = generation;
+        request.locked = locked;
+        d->lockSerial = d->enqueue(std::move(request));
+        return d->lockSerial;
 #else
         Q_UNUSED(generation);
         Q_UNUSED(locked);
         return 0;
 #endif
+}
+
+quint32 WindowControlClient::registerApplication(const QString &id, quint64 runId, qint64 processId)
+{
+#ifdef MOSAIC_WAYLAND_CONTROL
+        if (id.isEmpty() || id.contains(QChar::Null) || !runId || processId <= 1
+            || processId > std::numeric_limits<qint32>::max())
+                return 0;
+        Private::Request request{Private::Action::Register};
+        request.applicationId = id;
+        request.runId = runId;
+        request.processId = processId;
+        return d->enqueue(std::move(request));
+#else
+        Q_UNUSED(id);
+        Q_UNUSED(runId);
+        Q_UNUSED(processId);
+        return 0;
+#endif
+}
+
+quint32 WindowControlClient::unregisterApplication(quint64 runId)
+{
+#ifdef MOSAIC_WAYLAND_CONTROL
+        if (!runId)
+                return 0;
+        Private::Request request{Private::Action::Unregister};
+        request.runId = runId;
+        return d->enqueue(std::move(request));
+#else
+        Q_UNUSED(runId);
+        return 0;
+#endif
+}
+
+quint32 WindowControlClient::activateApplication(quint64 runId)
+{
+#ifdef MOSAIC_WAYLAND_CONTROL
+        if (!runId)
+                return 0;
+        Private::Request request{Private::Action::Activate};
+        request.runId = runId;
+        return d->enqueue(std::move(request));
+#else
+        Q_UNUSED(runId);
+        return 0;
+#endif
+}
+
+quint32 WindowControlClient::activateShell()
+{
+#ifdef MOSAIC_WAYLAND_CONTROL
+        return d->enqueue(Private::Request{Private::Action::Shell});
+#else
+        return 0;
+#endif
+}
+
+void WindowControlClient::releaseControl()
+{
+        d->fail(QStringLiteral("Window control session closed"));
 }

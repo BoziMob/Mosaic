@@ -3,6 +3,8 @@
 #include "ApplicationProcessRunner.h"
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
+#include "WindowControlClient.h"
+#include "WindowController.h"
 #include "sessionController.h"
 #include <QApplication>
 #include <QDebug>
@@ -22,13 +24,25 @@ int main(int argc, char *argv[])
         SessionController session(backend);
 
         ShellWindow window(catalog);
+        WindowControlClient windowClient;
+        WindowController windowController(session, windowClient);
         QObject::connect(
-                &window, &ShellWindow::unlockRequested, &session, &SessionController::requestUnlock);
+                &window,
+                &ShellWindow::unlockRequested,
+                &windowController,
+                &WindowController::requestUnlock);
+        QObject::connect(
+                &window,
+                &ShellWindow::logoutRequested,
+                &windowController,
+                &WindowController::requestLock);
         QObject::connect(
                 &window,
                 &ShellWindow::applicationRequested,
                 &applicationController,
                 [&](const QString &id) {
+                        if (!windowController.canLaunchApplications())
+                                return;
                         window.setApplicationError({}, {});
                         applicationController.requestApplication(id);
                 });
@@ -88,10 +102,14 @@ int main(int argc, char *argv[])
 
         const auto refreshSession = [&] {
                 window.setLocked(session.isLocked());
-                window.setUnlockEnabled(session.state() == SessionController::State::LOCKED);
+                window.setUnlockEnabled(windowController.canUnlock());
         };
 
         QObject::connect(&session, &SessionController::stateChanged, &window, refreshSession);
+        QObject::connect(&windowController, &WindowController::stateChanged, &window, refreshSession);
+        QObject::connect(&windowController, &WindowController::lockScreenRequested, &window, [&] {
+                window.setLocked(true);
+        });
         QObject::connect(&session, &SessionController::errorMsgChanged, &window, [&] {
                 window.setErrorMessage(session.getErrorMsg());
         });
@@ -101,6 +119,7 @@ int main(int argc, char *argv[])
 
         window.setErrorMessage(session.getErrorMsg());
         window.show();
+        windowClient.start(window);
 
         return QApplication::exec();
 }

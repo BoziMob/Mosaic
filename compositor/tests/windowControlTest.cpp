@@ -31,6 +31,11 @@ public:
                 ++requests;
                 return wl_resource_get_client(surface) == client;
         }
+        ControlResult registerNotification(wl_client *, wl_resource *) override
+        {
+                ++requests;
+                return ControlResult::Success;
+        }
         bool registerApplication(wl_client *, const char *id, std::uint64_t run, pid_t) override
         {
                 ++requests;
@@ -152,7 +157,7 @@ public:
                            wl_registry *registry,
                            std::uint32_t id,
                            const char *name,
-                           std::uint32_t) {
+                           std::uint32_t version) {
                                 auto &self = *static_cast<Fixture *>(data);
                                 if (std::strcmp(name, "mosaic_window_manager_v1") == 0) {
                                         self.control = static_cast<mosaic_window_manager_v1 *>(
@@ -160,7 +165,7 @@ public:
                                                         registry,
                                                         id,
                                                         &mosaic_window_manager_v1_interface,
-                                                        1));
+                                                        version));
                                         self.listen();
                                 } else if (std::strcmp(name, "wl_compositor") == 0) {
                                         self.compositor = static_cast<wl_compositor *>(
@@ -208,6 +213,8 @@ public:
                 }
                 return done;
         }
+
+        wl_surface *createSurface() { return wl_compositor_create_surface(compositor); }
 
         bool registerShell()
         {
@@ -327,6 +334,29 @@ class WindowControlTest : public QObject
         Q_OBJECT
 
 private slots:
+        void notificationRegistration()
+        {
+                Fixture test;
+                QVERIFY(test.start());
+                auto *overlay = test.createSurface();
+                QVERIFY(overlay);
+                mosaic_window_manager_v1_register_notification(test.control, 1, overlay);
+                mosaic_window_manager_v1_register_shell(test.control, 2, test.surface);
+                mosaic_window_manager_v1_register_notification(test.control, 3, test.surface);
+                mosaic_window_manager_v1_register_notification(test.control, 4, overlay);
+                wl_surface_destroy(overlay);
+                auto *replacement = test.createSurface();
+                mosaic_window_manager_v1_register_notification(test.control, 5, replacement);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.results.at(1), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
+                QCOMPARE(test.results.at(2), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                QCOMPARE(test.results.at(3), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
+                QCOMPARE(test.results.at(4), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                QCOMPARE(test.results.at(5), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                QVERIFY(!test.revoked);
+                wl_surface_destroy(replacement);
+        }
+
         void applicationLifecycle()
         {
                 Fixture test;
@@ -370,8 +400,9 @@ private slots:
                 mosaic_window_manager_v1_unregister_application(test.control, 4, runHigh, runLow);
                 mosaic_window_manager_v1_activate_shell(test.control, 5);
                 mosaic_window_manager_v1_set_locked(test.control, 6, 1, 0);
+                mosaic_window_manager_v1_register_notification(test.control, 7, test.surface);
                 QVERIFY(test.roundtrip());
-                QCOMPARE(test.results.size(), std::size_t(6));
+                QCOMPARE(test.results.size(), std::size_t(7));
                 for (const auto &[serial, status] : test.results)
                         QCOMPARE(status, MOSAIC_WINDOW_MANAGER_V1_STATUS_UNAUTHORIZED);
                 QCOMPARE(test.backend.requests, 0);

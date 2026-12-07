@@ -380,6 +380,23 @@ private:
                 return false;
         }
 
+        ControlResult registerNotification(wl_client *client, wl_resource *resource) override
+        {
+                if (!registeredShell || !authorize(client) || wl_resource_get_client(resource) != client)
+                        return ControlResult::Rejected;
+                for (const auto &[handle, window] : windows) {
+                        if (weston_desktop_surface_get_surface(handle)->resource != resource)
+                                continue;
+                        if (!window->id || window->parent || window->id == registeredShell
+                            || (registeredNotification && registeredNotification != window->id))
+                                return ControlResult::Rejected;
+                        registeredNotification = window->id;
+                        apply();
+                        return ControlResult::Success;
+                }
+                return ControlResult::NotReady;
+        }
+
         std::uint32_t capabilities() const override
         {
                 return MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_LOCK_ENFORCEMENT
@@ -434,6 +451,7 @@ private:
         void releaseControl() override
         {
                 registeredShell.reset();
+                registeredNotification.reset();
                 policy.requestLock();
                 resetFocus();
                 apply();
@@ -551,6 +569,8 @@ private:
                 auto *resource = weston_desktop_surface_get_surface(surface)->resource;
                 window.metadata.disconnect();
                 if (window.id) {
+                        if (registeredNotification == window.id)
+                                registeredNotification.reset();
                         identities.removeWindow(*window.id);
                         policy.removeWindow(*window.id);
                 }
@@ -819,12 +839,15 @@ private:
 
         void configureWindow(Window &window, const WindowPlacement &placement)
         {
-                if (window.fullscreen != placement.fullscreen) {
-                        weston_desktop_surface_set_fullscreen(window.desktop, placement.fullscreen);
-                        window.fullscreen = placement.fullscreen;
+                const bool notification = registeredNotification && window.id == registeredNotification;
+                const bool fullscreen = placement.fullscreen && !notification;
+                if (window.fullscreen != fullscreen) {
+                        weston_desktop_surface_set_fullscreen(window.desktop, fullscreen);
+                        window.fullscreen = fullscreen;
                 }
-                const auto &geometry = placement.geometry;
-                if (geometry.width > 0 && geometry.height > 0
+                // A zero configure size lets the notification client choose its card size
+                const auto geometry = notification ? WindowGeometry{} : placement.geometry;
+                if ((notification || (geometry.width > 0 && geometry.height > 0))
                     && (window.configuredWidth != geometry.width
                         || window.configuredHeight != geometry.height)) {
                         weston_desktop_surface_set_size(
@@ -879,6 +902,7 @@ private:
         std::unique_ptr<WindowControlServer> protocol;
         std::array<weston_binding *, 2> navigationBindings{};
         std::optional<WindowId> registeredShell;
+        std::optional<WindowId> registeredNotification;
         weston_desktop *desktop = nullptr;
         weston_output *output = nullptr;
         weston_layer backgroundLayer{}, visibleLayer{}, hiddenLayer{};

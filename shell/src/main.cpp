@@ -1,6 +1,7 @@
 #include "ApplicationCatalog.h"
 #include "ApplicationController.h"
 #include "ApplicationProcessRunner.h"
+#include "NotificationCard.h"
 #include "NotificationController.h"
 #include "NotificationService.h"
 #include "PamAuthenticationBackend.h"
@@ -29,6 +30,10 @@ int main(int argc, char *argv[])
         NotificationController notifications;
 
         ShellWindow window(catalog);
+        NotificationCard overlay;
+        overlay.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+        overlay.setAttribute(Qt::WA_ShowWithoutActivating);
+        overlay.resize(400, overlay.preferredHeight(400));
         WindowControlClient windowClient;
         WindowController windowController(session, applicationController, windowClient);
         QObject::connect(
@@ -156,7 +161,7 @@ int main(int argc, char *argv[])
 
         window.setErrorMessage(session.getErrorMsg());
         window.show();
-        windowClient.start(window);
+        windowClient.start(window, overlay);
 
         NotificationService notificationService(catalog, notifications);
         if (!notificationService.registerOnBus(QDBusConnection::systemBus()))

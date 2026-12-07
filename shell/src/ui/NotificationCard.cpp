@@ -37,6 +37,12 @@ NotificationCard::NotificationCard(QWidget *parent)
         QScroller::grabGesture(textArea->viewport(), QScroller::TouchGesture);
 
         auto *closeButton = new QPushButton(tr("Close"), this);
+        if (isWindow()) {
+                setFocusProxy(closeButton);
+                closeButton->setAutoDefault(true);
+                handleButton->setAutoDefault(true);
+                QWidget::setTabOrder(closeButton, handleButton);
+        }
         auto *buttons = new QHBoxLayout;
         buttons->addStretch();
         buttons->addWidget(closeButton);

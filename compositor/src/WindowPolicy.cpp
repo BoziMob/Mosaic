@@ -172,11 +172,14 @@ std::vector<WindowPlacement> WindowPolicy::placements() const
                          output && visible(id, applicationReady),
                          false});
         std::stable_sort(result.begin(), result.end(), [this](const auto &left, const auto &right) {
+                const bool leftNotification = windows.at(left.id).notification;
+                if (leftNotification != windows.at(right.id).notification)
+                        return !leftNotification;
                 return depth(left.id) < depth(right.id);
         });
         for (auto it = result.rbegin(); it != result.rend(); ++it) {
                 const auto &window = windows.at(it->id);
-                if (it->visible && !window.notification && window.identity.role != WindowRole::Popup) {
+                if (it->visible && window.identity.role != WindowRole::Popup) {
                         it->focused = true;
                         break;
                 }

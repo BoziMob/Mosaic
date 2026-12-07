@@ -93,7 +93,10 @@ int main(int argc, char *argv[])
                 overlay.setContent(alert->title, alert->description, critical);
                 const int width = qBound(1, window.width() - 24, 400);
                 overlay.resize(width, qMin(overlay.preferredHeight(width), qMax(1, window.height() - 24)));
-                overlay.show();
+                if (overlay.isHidden()) {
+                        overlay.setFocus(Qt::OtherFocusReason);
+                        overlay.show();
+                }
         };
         QObject::connect(&notifications, &NotificationController::currentChanged,
                          &window, presentNotification);

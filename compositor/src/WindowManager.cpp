@@ -672,7 +672,8 @@ private:
                         seat->focused.reset();
         }
 
-        bool allowedFocus(weston_surface *surface) const
+        bool allowedFocus(weston_surface *surface,
+                          std::optional<WindowId> requiredWindow = std::nullopt) const
         {
                 if (!surface)
                         return false;
@@ -683,7 +684,8 @@ private:
                 while (desktopSurface) {
                         const auto it = windows.find(desktopSurface);
                         if (it != windows.end())
-                                return it->second->visible;
+                                return it->second->visible
+                                       && (!requiredWindow || it->second->id == requiredWindow);
                         desktopSurface = weston_desktop_surface_get_parent(desktopSurface);
                 }
                 return false;
@@ -708,7 +710,9 @@ private:
                 auto *keyboard = weston_seat_get_keyboard(seat.handle);
                 if (!keyboard)
                         return;
-                if (seat.focused == focusedWindow && allowedFocus(keyboard->focus))
+                const auto requiredWindow = focusedWindow == registeredNotification
+                                                    ? registeredNotification : std::nullopt;
+                if (seat.focused == focusedWindow && allowedFocus(keyboard->focus, requiredWindow))
                         return;
                 const bool previous = applying;
                 applying = true;

@@ -1,11 +1,11 @@
 #pragma once
 
 #include <QDBusContext>
+#include <QDBusConnection>
 #include <QObject>
 
 class ApplicationCatalog;
 class NotificationController;
-class QDBusConnection;
 
 class NotificationService : public QObject, protected QDBusContext
 {
@@ -14,14 +14,17 @@ class NotificationService : public QObject, protected QDBusContext
 
 public:
         NotificationService(const ApplicationCatalog &catalog, NotificationController &notifications);
-
-        [[nodiscard]] bool registerOnBus(QDBusConnection bus);
+        ~NotificationService() override;
 
 public slots:
         Q_SCRIPTABLE void PostNotification(const QString &appId, const QString &title,
                                            const QString &description, const QString &priority);
 
 private:
+        void attemptRegistration();
+        [[nodiscard]] bool registerOnBus(QDBusConnection &bus);
+
         const ApplicationCatalog &catalog;
         NotificationController &notifications;
+        int registrationRetryDelayMs = 250;
 };

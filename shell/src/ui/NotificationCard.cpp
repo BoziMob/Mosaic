@@ -1,18 +1,71 @@
 #include "NotificationCard.h"
 
 #include <QBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScroller>
 #include <QStyle>
 #include <QTextEdit>
 #include <QtMath>
 
+class NotificationActionButton final : public QPushButton
+{
+public:
+        using QPushButton::QPushButton;
+
+        void cancelPendingPress()
+        {
+                mousePressCancelled = true;
+                keyPressCancelled = true;
+                setDown(false);
+        }
+
+protected:
+        void mousePressEvent(QMouseEvent *event) override
+        {
+                if (event->button() == Qt::LeftButton)
+                        mousePressCancelled = false;
+                QPushButton::mousePressEvent(event);
+        }
+
+        void mouseMoveEvent(QMouseEvent *event) override
+        {
+                if (mousePressCancelled && event->buttons().testFlag(Qt::LeftButton))
+                        return;
+                QPushButton::mouseMoveEvent(event);
+        }
+
+        void mouseReleaseEvent(QMouseEvent *event) override
+        {
+                if (mousePressCancelled && event->button() == Qt::LeftButton)
+                        return;
+                QPushButton::mouseReleaseEvent(event);
+        }
+
+        void keyPressEvent(QKeyEvent *event) override
+        {
+                if (event->key() == Qt::Key_Space || event->key() == Qt::Key_Return
+                    || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Select) {
+                        if (keyPressCancelled && event->isAutoRepeat())
+                                return;
+                        keyPressCancelled = false;
+                }
+                QPushButton::keyPressEvent(event);
+        }
+
+private:
+        bool mousePressCancelled = false;
+        bool keyPressCancelled = false;
+};
+
 NotificationCard::NotificationCard(QWidget *parent)
         : QFrame(parent)
         , priority(new QLabel(tr("CRITICAL"), this))
         , textArea(new QTextEdit(this))
-        , handleButton(new QPushButton(tr("Handle"), this))
+        , closeButton(new NotificationActionButton(tr("Close"), this))
+        , handleButton(new NotificationActionButton(tr("Handle"), this))
 {
         setObjectName("notificationCard");
         setStyleSheet(
@@ -36,13 +89,14 @@ NotificationCard::NotificationCard(QWidget *parent)
         textArea->document()->setDocumentMargin(0);
         QScroller::grabGesture(textArea->viewport(), QScroller::TouchGesture);
 
-        auto *closeButton = new QPushButton(tr("Close"), this);
         if (isWindow()) {
                 setFocusProxy(closeButton);
                 closeButton->setAutoDefault(true);
                 handleButton->setAutoDefault(true);
                 QWidget::setTabOrder(closeButton, handleButton);
         }
+        closeButton->setObjectName("notificationCloseButton");
+        handleButton->setObjectName("notificationHandleButton");
         auto *buttons = new QHBoxLayout;
         buttons->addStretch();
         buttons->addWidget(closeButton);
@@ -61,6 +115,8 @@ NotificationCard::NotificationCard(QWidget *parent)
 
 void NotificationCard::setContent(const QString &title, const QString &description, const bool critical)
 {
+        closeButton->cancelPendingPress();
+        handleButton->cancelPendingPress();
         priority->setVisible(critical);
         textArea->clear();
         QTextCursor cursor(textArea->document());

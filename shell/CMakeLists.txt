@@ -115,6 +115,10 @@ if(BUILD_TESTING)
     target_link_libraries(notification-controller-test PRIVATE shell-core Qt6::Test)
     add_test(NAME notification-controller COMMAND notification-controller-test)
 
+    qt_add_executable(notification-card-test tests/notificationCardTest.cpp)
+    target_link_libraries(notification-card-test PRIVATE shell-ui Qt6::Test)
+    add_test(NAME notification-card COMMAND notification-card-test -platform offscreen)
+
     find_program(DBUS_DAEMON_EXECUTABLE dbus-daemon)
     if(DBUS_DAEMON_EXECUTABLE)
         qt_add_executable(notification-service-test tests/notificationServiceTest.cpp)

@@ -3,12 +3,15 @@
 #include "ApplicationCatalog.h"
 #include "NotificationController.h"
 #include <QDBusConnection>
+#include <QTimer>
 
 #include <algorithm>
 
 namespace {
 constexpr auto serviceName = "org.mosaic.Notifications";
 constexpr auto objectPath = "/org/mosaic/Notifications";
+constexpr auto connectionName = "mosaic-notification-service";
+constexpr int maximumRetryDelayMs = 8000;
 
 bool validText(const QString &text, const qsizetype limit, const bool multiline = false)
 {
@@ -27,9 +30,31 @@ bool validText(const QString &text, const qsizetype limit, const bool multiline 
 NotificationService::NotificationService(
         const ApplicationCatalog &catalog, NotificationController &notifications)
         : catalog(catalog), notifications(notifications)
-{}
+{
+        attemptRegistration();
+}
 
-bool NotificationService::registerOnBus(QDBusConnection bus)
+NotificationService::~NotificationService()
+{
+        QDBusConnection::disconnectFromBus(QString::fromLatin1(connectionName));
+}
+
+void NotificationService::attemptRegistration()
+{
+        const auto name = QString::fromLatin1(connectionName);
+        auto bus = QDBusConnection::connectToBus(QDBusConnection::SystemBus, name);
+        if (bus.isConnected() && registerOnBus(bus))
+                return;
+
+        QDBusConnection::disconnectFromBus(name);
+        if (registrationRetryDelayMs == 250)
+                qWarning() << "Could not register org.mosaic.Notifications. Retrying."
+                           << bus.lastError().message();
+        QTimer::singleShot(registrationRetryDelayMs, this, &NotificationService::attemptRegistration);
+        registrationRetryDelayMs = qMin(registrationRetryDelayMs * 2, maximumRetryDelayMs);
+}
+
+bool NotificationService::registerOnBus(QDBusConnection &bus)
 {
         if (!bus.registerObject(QString::fromLatin1(objectPath), this,
                                 QDBusConnection::ExportScriptableSlots))

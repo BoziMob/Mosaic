@@ -11,7 +11,6 @@
 #include "sessionController.h"
 #include <cstdlib>
 #include <QApplication>
-#include <QDBusConnection>
 #include <QDebug>
 
 int main(int argc, char *argv[])
@@ -185,8 +184,6 @@ int main(int argc, char *argv[])
         windowClient.start(window, overlay);
 
         NotificationService notificationService(catalog, notifications);
-        if (!notificationService.registerOnBus(QDBusConnection::systemBus()))
-                qWarning("Could not register org.mosaic.Notifications on the system bus");
 
         return QApplication::exec();
 }

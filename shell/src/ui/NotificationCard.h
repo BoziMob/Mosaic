@@ -3,8 +3,8 @@
 #include <QFrame>
 
 class QLabel;
-class QPushButton;
 class QTextEdit;
+class NotificationActionButton;
 
 class NotificationCard : public QFrame
 {
@@ -23,5 +23,6 @@ signals:
 private:
         QLabel *priority;
         QTextEdit *textArea;
-        QPushButton *handleButton;
+        NotificationActionButton *closeButton;
+        NotificationActionButton *handleButton;
 };

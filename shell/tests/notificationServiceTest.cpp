@@ -4,12 +4,14 @@
 
 #include <mosaic/NotificationClient.h>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusPendingReply>
 #include <QDir>
 #include <QFile>
 #include <QProcess>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 #include <grp.h>
@@ -19,6 +21,9 @@
 class NotificationServiceTest : public QObject
 {
         Q_OBJECT
+
+private:
+        QTemporaryDir busDirectory{QStringLiteral("/tmp/mosaic-bus-XXXXXX")};
 
 private slots:
         void postsViaBus_data()
@@ -57,6 +62,9 @@ private slots:
                 if (authorized)
                         rules.replace("group=\"mosaic-notifications\"",
                                       QByteArray("group=\"") + group->gr_name + "\"");
+                QVERIFY(busDirectory.isValid());
+                const QString busAddress = QStringLiteral("unix:path=")
+                        + busDirectory.filePath(QStringLiteral("system-bus.sock"));
                 rules.replace("<busconfig>", R"(<busconfig>
                         <type>session</type>
                         <listen>unix:tmpdir=/tmp</listen>
@@ -66,10 +74,24 @@ private slots:
                           <allow receive_sender="*"/>
                         </policy>
                 )");
+                rules.replace("unix:tmpdir=/tmp", busAddress.toUtf8());
                 QFile config(directory.filePath("bus.conf"));
                 QVERIFY(config.open(QIODevice::WriteOnly));
                 QCOMPARE(config.write(rules), rules.size());
                 config.close();
+
+                const bool hadBusAddress = qEnvironmentVariableIsSet("DBUS_SYSTEM_BUS_ADDRESS");
+                const QByteArray previousBusAddress = qgetenv("DBUS_SYSTEM_BUS_ADDRESS");
+                qputenv("DBUS_SYSTEM_BUS_ADDRESS", busAddress.toUtf8());
+                const auto restoreBusAddress = qScopeGuard([&] {
+                        if (hadBusAddress)
+                                qputenv("DBUS_SYSTEM_BUS_ADDRESS", previousBusAddress);
+                        else
+                                qunsetenv("DBUS_SYSTEM_BUS_ADDRESS");
+                });
+
+                NotificationController notifications;
+                NotificationService service(catalog, notifications);
 
                 QProcess daemon;
                 daemon.start(QStringLiteral(DBUS_DAEMON_EXECUTABLE),
@@ -86,18 +108,14 @@ private slots:
                                          3000);
                 const auto address = QString::fromUtf8(daemon.readLine().trimmed());
                 QVERIFY2(!address.isEmpty(), daemon.readAllStandardError().constData());
-                const auto server = QDBusConnection::connectToBus(address, "notification-server");
                 const auto client = QDBusConnection::connectToBus(address, "notification-client");
                 const auto disconnect = qScopeGuard([] {
                         QDBusConnection::disconnectFromBus("notification-client");
-                        QDBusConnection::disconnectFromBus("notification-server");
                 });
-                QVERIFY(server.isConnected());
                 QVERIFY(client.isConnected());
-
-                NotificationController notifications;
-                NotificationService service(catalog, notifications);
-                QVERIFY2(service.registerOnBus(server), qPrintable(server.lastError().message()));
+                QTRY_VERIFY_WITH_TIMEOUT(
+                        client.interface()->isServiceRegistered(QStringLiteral("org.mosaic.Notifications")).value(),
+                        5000);
                 const Mosaic::NotificationClient proxy("example", client);
                 const auto errorName = [](const QDBusPendingReply<> &reply) {
                         if (!QTest::qWaitFor([&] { return reply.isFinished(); }, 1500))
@@ -118,8 +136,10 @@ private slots:
                         const QString denied = QStringLiteral("org.freedesktop.DBus.Error.AccessDenied");
                         QCOMPARE(errorName(proxy.post("Title", "Description", Mosaic::Priority::Critical)),
                                  denied);
+                        const auto owner = client.interface()->serviceOwner("org.mosaic.Notifications");
+                        QVERIFY(owner.isValid());
                         message = QDBusMessage::createMethodCall(
-                                server.baseService(), "/org/mosaic/Notifications",
+                                owner.value(), "/org/mosaic/Notifications",
                                 "org.mosaic.Notifications1", "PostNotification");
                         QCOMPARE(post("example", "Title", "Description", "critical"), denied);
                         QVERIFY(!notifications.current());

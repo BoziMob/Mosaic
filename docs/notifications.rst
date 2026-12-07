@@ -13,7 +13,7 @@ the service target in CMake.
    target_link_libraries(service_target PRIVATE Mosaic::Notifications)
 
 Create one client with the application's top-level manifest ID and reuse it
-whenever the service has an alert to post.
+for subsequent posts. Mosaic authorizes the account generated for the service.
 
 .. code-block:: cpp
 
@@ -24,13 +24,32 @@ whenever the service has an alert to post.
                                    Mosaic::Priority::Critical);
 
 Use a nonblank, single-line title of up to 80 characters and a nonblank
-description of up to 240 characters. Both are plain text. Descriptions may
-contain line breaks. Use ``Mosaic::Priority::Normal`` for alerts that can
+description of up to 240 characters. Both are plain text. Control characters are rejected except for line feeds in the description. Use ``Mosaic::Priority::Normal`` for alerts that can
 wait until unlock. Critical alerts take precedence and can appear while locked.
 
 ``post()`` returns a ``QDBusPendingReply<>``. Use a
 ``QDBusPendingCallWatcher`` to detect completion, then check the reply with
 ``isError()`` and ``error()``. A successful reply means Mosaic accepted the alert.
+A post can fail if the caller lacks permission, the application ID is unknown,
+the text is invalid or the queue for that priority is full.
+
+Post from Example Application
+-----------------------------
+
+On a Mosaic DEV image, unlock to the launcher and leave Example Application
+stopped. From the root console, post an inspection alert as its telemetry
+service account:
+
+.. code-block:: sh
+
+   service_user=$(systemctl show --property=User --value example-application-telemetry.service)
+   test -n "$service_user" &&
+       systemd-run --wait --pipe --collect --uid="$service_user" \
+           /usr/bin/example-application-telemetry --post-notification
+
+Press **Close** on the **Inspection required** card to dismiss it and leave
+Example Application stopped. Run the command again and press **Handle** to
+open the application. While locked, **Handle** waits for a successful unlock.
 
 Native editor setup
 -------------------

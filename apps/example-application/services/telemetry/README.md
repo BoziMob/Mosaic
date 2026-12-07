@@ -19,10 +19,17 @@ The installed service unit runs `/usr/bin/example-application-telemetry` and cre
 example-application-telemetry --output /tmp/telemetry.json
 ```
 
-Build and run its contract test with CMake and CTest:
+To post a single critical inspection alert, run the executable with
+`--post-notification`. It exits after the system bus reply. The
+[notification guide](../../../../docs/notifications.rst) shows how to run it
+under the installed telemetry service account.
+
+For the native contract test, first install the Mosaic notification client as
+described in that guide. Run from the repository root:
 
 ```sh
-cmake -S apps/example-application/services/telemetry -B /tmp/example-application-telemetry-build -DBUILD_TESTING=ON
+cmake -S apps/example-application/services/telemetry -B /tmp/example-application-telemetry-build -DBUILD_TESTING=ON \
+  -DCMAKE_PREFIX_PATH="$PWD/build/notification-sdk"
 cmake --build /tmp/example-application-telemetry-build
 ctest --test-dir /tmp/example-application-telemetry-build --output-on-failure
 ```

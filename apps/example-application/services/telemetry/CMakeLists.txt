@@ -6,10 +6,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(GNUInstallDirs)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
+find_package(MosaicNotifications REQUIRED)
 
 add_executable(example_application_telemetry src/main.cpp)
-target_link_libraries(example_application_telemetry PRIVATE Qt6::Core)
+target_link_libraries(example_application_telemetry PRIVATE Mosaic::Notifications)
 set_target_properties(example_application_telemetry PROPERTIES
     OUTPUT_NAME "example-application-telemetry"
 )

@@ -1,3 +1,4 @@
+#include <mosaic/NotificationClient.h>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -13,6 +14,21 @@ namespace {
 
 constexpr auto defaultOutputPath = "/run/example-application/telemetry.json";
 constexpr int intervalMs = 1000;
+
+int postInspectionAlert()
+{
+        const Mosaic::NotificationClient client(QStringLiteral("example-application"));
+        auto reply = client.post(QStringLiteral("Inspection required"),
+                                 QStringLiteral("Review the latest telemetry reading."),
+                                 Mosaic::Priority::Critical);
+        reply.waitForFinished();
+        if (reply.isError()) {
+                std::fprintf(stderr, "telemetry: %s: %s\n",
+                             qPrintable(reply.error().name()), qPrintable(reply.error().message()));
+                return 1;
+        }
+        return 0;
+}
 
 bool writeSnapshot(const QString &path, quint64 sequence)
 {
@@ -84,7 +100,13 @@ int main(int argc, char *argv[])
                 QStringLiteral("path"),
                 QString::fromLatin1(defaultOutputPath));
         parser.addOption(outputOption);
+        const QCommandLineOption postOption(QStringLiteral("post-notification"),
+                                            QStringLiteral("Post one critical inspection alert and exit."));
+        parser.addOption(postOption);
         parser.process(app);
+        if (parser.isSet(postOption))
+                return postInspectionAlert();
+
         const auto outputPath = parser.value(outputOption);
 
         if (!writeSnapshot(outputPath, 0)) {

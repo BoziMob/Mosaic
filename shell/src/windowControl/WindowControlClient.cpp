@@ -159,8 +159,8 @@ public:
                         return;
                 notificationHandle->installEventFilter(&q);
                 watchNotificationRole();
-                notification->show();
-                registerNotification();
+                if (notification->isVisible())
+                        registerNotification();
         }
 
         quint32 nextSerial()

@@ -147,6 +147,7 @@ public:
                 if (desktop)
                         weston_desktop_destroy(desktop);
                 if (layersInitialized) {
+                        weston_layer_fini(&notificationLayer);
                         weston_layer_fini(&visibleLayer);
                         weston_layer_fini(&hiddenLayer);
                         weston_layer_fini(&backgroundLayer);
@@ -203,10 +204,12 @@ private:
         {
                 weston_layer_init(&backgroundLayer, compositor);
                 weston_layer_init(&visibleLayer, compositor);
+                weston_layer_init(&notificationLayer, compositor);
                 weston_layer_init(&hiddenLayer, compositor);
                 layersInitialized = true;
                 weston_layer_set_position(&backgroundLayer, WESTON_LAYER_POSITION_BACKGROUND);
                 weston_layer_set_position(&visibleLayer, WESTON_LAYER_POSITION_FULLSCREEN);
+                weston_layer_set_position(&notificationLayer, WESTON_LAYER_POSITION_TOP_UI);
                 weston_layer_set_position(&hiddenLayer, WESTON_LAYER_POSITION_HIDDEN);
                 weston_layer_unset_position(&hiddenLayer);
         }
@@ -760,6 +763,7 @@ private:
                 if (identity && !valid)
                         identity->owner = WindowOwner::Unassigned;
                 if (identity && identity->owner == WindowOwner::Shell
+                    && window.id != registeredNotification
                     && (!registeredShell || !belongsToRegisteredShell(window)))
                         identity->owner = WindowOwner::Unassigned;
                 return identity;
@@ -801,7 +805,8 @@ private:
                 auto *surface = weston_desktop_surface_get_surface(window.desktop);
                 const bool ready = weston_surface_has_content(surface) && surface->width > 0
                                    && surface->height > 0;
-                policy.updateWindow(*window.id, {*identity, geometry.width, geometry.height, ready});
+                policy.updateWindow(*window.id, {*identity, geometry.width, geometry.height, ready,
+                                                 window.id == registeredNotification});
         }
 
         Window *findWindow(WindowId id) const
@@ -833,20 +838,26 @@ private:
                 positionWindow(window, placement.geometry);
                 window.visible = placement.visible;
                 mapWindowContent(window);
-                moveWindowToLayer(window, placement.visible ? visibleLayer : hiddenLayer);
+                auto &layer = window.id == registeredNotification ? notificationLayer : visibleLayer;
+                moveWindowToLayer(window, placement.visible ? layer : hiddenLayer);
                 setWindowActivated(window, placement.focused);
         }
 
         void configureWindow(Window &window, const WindowPlacement &placement)
         {
                 const bool notification = registeredNotification && window.id == registeredNotification;
-                const bool fullscreen = placement.fullscreen && !notification;
+                const bool fullscreen = placement.fullscreen;
                 if (window.fullscreen != fullscreen) {
                         weston_desktop_surface_set_fullscreen(window.desktop, fullscreen);
                         window.fullscreen = fullscreen;
                 }
                 // A zero configure size lets the notification client choose its card size
-                const auto geometry = notification ? WindowGeometry{} : placement.geometry;
+                auto geometry = placement.geometry;
+                if (notification && output) {
+                        const auto content = weston_desktop_surface_get_geometry(window.desktop);
+                        geometry.width = content.width > output->width ? output->width : 0;
+                        geometry.height = content.height > output->height ? output->height : 0;
+                }
                 if ((notification || (geometry.width > 0 && geometry.height > 0))
                     && (window.configuredWidth != geometry.width
                         || window.configuredHeight != geometry.height)) {
@@ -905,7 +916,7 @@ private:
         std::optional<WindowId> registeredNotification;
         weston_desktop *desktop = nullptr;
         weston_output *output = nullptr;
-        weston_layer backgroundLayer{}, visibleLayer{}, hiddenLayer{};
+        weston_layer backgroundLayer{}, visibleLayer{}, notificationLayer{}, hiddenLayer{};
         std::map<wl_client *, std::unique_ptr<Client>> clients;
         std::map<weston_desktop_surface *, std::unique_ptr<Window>> windows;
         std::map<weston_seat *, std::unique_ptr<Seat>> seats;

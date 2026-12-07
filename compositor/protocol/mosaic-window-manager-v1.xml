@@ -138,6 +138,7 @@
       <description summary="current lock transition">
         Sent after shell registration and on changes, before lock_requested or
         lock_applied. awaiting_lock_screen hides all windows and blocks input.
+        The shell may receive frame callbacks while hidden to prepare its lock UI.
         locked permits only the registered shell tree. Control loss returns to
         awaiting_lock_screen. A zero generation requires compositor restart.
       </description>

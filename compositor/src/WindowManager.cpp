@@ -134,6 +134,8 @@ public:
                 protocol.reset();
                 if (identityTimer)
                         wl_event_source_remove(identityTimer);
+                if (lockFrameTimer)
+                        wl_event_source_remove(lockFrameTimer);
                 if (pendingIdentity.valid())
                         pendingIdentity.wait();
                 seats.clear();
@@ -160,7 +162,7 @@ public:
                 trackExistingClientsAndSeats();
                 updateOutputs();
                 initializeControlApi();
-                if (!initializeIdentityRefresh())
+                if (!initializeIdentityRefresh() || !initializeLockScreenFrames())
                         return false;
                 protocol = std::make_unique<WindowControlServer>(compositor->wl_display, *this);
                 if (!protocol->valid())
@@ -310,6 +312,56 @@ private:
                 if (!trusted || !identities.isShell(*trusted) || !shellIdentity)
                         return std::nullopt;
                 return shellIdentity->invocation;
+        }
+
+        bool initializeLockScreenFrames()
+        {
+                lockFrameTimer = wl_event_loop_add_timer(
+                        wl_display_get_event_loop(compositor->wl_display),
+                        [](void *data) {
+                                return static_cast<WindowManager *>(data)->dispatchLockScreenFrames();
+                        },
+                        this);
+                return lockFrameTimer != nullptr;
+        }
+
+        weston_surface *preparingLockSurface() const
+        {
+                if (!registeredShell || !policy.allowsHiddenFrameCallbacks(*registeredShell))
+                        return nullptr;
+                const auto *window = findWindow(*registeredShell);
+                return window && !window->visible ? window->view->surface : nullptr;
+        }
+
+        void updateLockScreenFrames()
+        {
+                if (!lockFrameTimer)
+                        return;
+                const bool needed = preparingLockSurface() != nullptr;
+                if (needed == lockFrameTimerActive)
+                        return;
+                lockFrameTimerActive = needed;
+                wl_event_source_timer_update(lockFrameTimer, needed ? lockFrameIntervalMs : 0);
+        }
+
+        int dispatchLockScreenFrames()
+        {
+                auto *surface = preparingLockSurface();
+                if (!surface) {
+                        lockFrameTimerActive = false;
+                        return 0;
+                }
+                const auto now = std::chrono::steady_clock::now().time_since_epoch();
+                const auto timestamp = static_cast<std::uint32_t>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+                wl_resource *callback, *next;
+                wl_resource_for_each_safe(callback, next, &surface->frame_callback_list)
+                {
+                        wl_callback_send_done(callback, timestamp);
+                        wl_resource_destroy(callback);
+                }
+                wl_event_source_timer_update(lockFrameTimer, lockFrameIntervalMs);
+                return 0;
         }
 
         bool registerShell(wl_client *client, wl_resource *resource) override
@@ -664,6 +716,7 @@ private:
                         clearHiddenInput(*seat);
                         applyFocus(*seat);
                 }
+                updateLockScreenFrames();
                 weston_compositor_schedule_repaint(compositor);
                 applying = false;
                 if (protocol)
@@ -836,10 +889,13 @@ private:
         std::optional<WindowId> focusedWindow;
         std::future<std::optional<ShellIdentity>> pendingIdentity;
         wl_event_source *identityTimer = nullptr;
+        wl_event_source *lockFrameTimer = nullptr;
+        static constexpr int lockFrameIntervalMs = 16;
         mosaic_window_manager_control_api control{};
         bool layersInitialized = false;
         bool applying = false;
         bool shuttingDown = false;
+        bool lockFrameTimerActive = false;
         Listener destroy{this, [](void *data, void *) {
                                  delete static_cast<WindowManager *>(data);
                          }};

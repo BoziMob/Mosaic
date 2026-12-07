@@ -41,6 +41,15 @@ bool WindowPolicy::isLocked() const
         return lock.state != WindowLockState::Unlocked;
 }
 
+bool WindowPolicy::allowsHiddenFrameCallbacks(WindowId id) const
+{
+        const auto window = windows.find(id);
+        return lock.state == WindowLockState::AwaitingLockScreen && window != windows.end()
+               && window->second.identity.owner == WindowOwner::Shell
+               && window->second.identity.role == WindowRole::Primary
+               && !window->second.identity.parent;
+}
+
 void WindowPolicy::requestLock()
 {
         activateShell();

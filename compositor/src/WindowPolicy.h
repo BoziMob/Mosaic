@@ -49,6 +49,7 @@ public:
         void requestLock();
         bool setLocked(std::uint32_t generation, bool locked);
         [[nodiscard]] bool isLocked() const;
+        [[nodiscard]] bool allowsHiddenFrameCallbacks(WindowId id) const;
         [[nodiscard]] WindowLockStatus lockStatus() const { return lock; }
         [[nodiscard]] std::vector<WindowPlacement> placements() const;
 

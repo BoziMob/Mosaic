@@ -72,16 +72,21 @@ private slots:
                 policy.updateWindow(id(2), window(app));
                 QVERIFY(policy.isLocked());
                 QVERIFY(!placement(policy, id(1)).visible);
+                QVERIFY(policy.allowsHiddenFrameCallbacks(id(1)));
+                QVERIFY(!policy.allowsHiddenFrameCallbacks(id(2)));
+                QVERIFY(!policy.allowsHiddenFrameCallbacks(id(99)));
                 QVERIFY(!policy.activateApplication(app));
                 QVERIFY(!policy.setLocked(1, false));
                 QVERIFY(policy.setLocked(1, true));
                 QVERIFY(placement(policy, id(1)).focused);
+                QVERIFY(!policy.allowsHiddenFrameCallbacks(id(1)));
                 QVERIFY(!placement(policy, id(2)).visible);
                 QVERIFY(policy.setLocked(1, false));
                 QVERIFY(policy.activateApplication(app));
                 QVERIFY(placement(policy, id(2)).focused);
 
                 policy.requestLock();
+                QVERIFY(policy.allowsHiddenFrameCallbacks(id(1)));
                 const auto generation = policy.lockStatus().generation;
                 QVERIFY(generation != 1);
                 auto dialog = window(app);

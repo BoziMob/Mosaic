@@ -28,6 +28,9 @@ public:
                 std::string appId,
                 WindowRole role = WindowRole::Primary,
                 std::optional<WindowId> parent = std::nullopt);
+        bool registerNotification(ClientId shell, WindowId window);
+        void clearNotification() { notification.reset(); }
+        [[nodiscard]] std::optional<WindowId> notificationWindow() const { return notification; }
         bool setAppId(WindowId window, std::string appId);
         bool setRelationship(WindowId window, WindowRole role, std::optional<WindowId> parent);
         void removeWindow(WindowId window);
@@ -59,6 +62,7 @@ private:
         ShellIdentityProvider shellProvider;
         std::optional<ShellIdentity> shellIdentity;
         std::optional<ClientId> shellClient;
+        std::optional<WindowId> notification;
         std::map<ClientId, Client> clients;
         std::map<std::uint64_t, Run> applications;
         std::map<WindowId, WindowIdentity> windows;

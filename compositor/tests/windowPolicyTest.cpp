@@ -231,6 +231,77 @@ private slots:
                 QVERIFY(placement(policy, id(1)).focused);
         }
 
+        void notificationPreemptsDialogAndPopupFocus()
+        {
+                auto policy = unlockedPolicy();
+                policy.setOutput(WindowGeometry{0, 0, 480, 272});
+                const auto app = application("example", 1);
+                policy.updateWindow(id(1), shell());
+                policy.updateWindow(id(2), window(app));
+                auto child = window(app);
+                child.identity.role = WindowRole::Dialog;
+                child.identity.parent = id(2);
+                policy.updateWindow(id(3), child);
+                child.identity.role = WindowRole::Popup;
+                child.identity.parent = id(3);
+                policy.updateWindow(id(4), child);
+                QVERIFY(policy.activateApplication(app));
+
+                auto card = shell();
+                card.notification = true;
+                card.width = 300;
+                card.height = 120;
+                policy.updateWindow(id(5), card);
+                const auto overlay = placement(policy, id(5));
+                QVERIFY(overlay.visible && overlay.focused && !overlay.fullscreen);
+                const WindowGeometry centered{90, 76, 300, 120};
+                QVERIFY(overlay.geometry == centered);
+                QCOMPARE(policy.placements().back().id, id(5));
+                for (const auto item : {id(2), id(3), id(4)}) {
+                        QVERIFY(placement(policy, item).visible);
+                        QVERIFY(!placement(policy, item).focused);
+                }
+
+                policy.removeWindow(id(5));
+                QVERIFY(placement(policy, id(3)).focused);
+                policy.updateWindow(id(5), card);
+                policy.removeWindow(id(2));
+                QVERIFY(placement(policy, id(5)).focused);
+                policy.removeWindow(id(5));
+                QVERIFY(placement(policy, id(1)).focused);
+        }
+
+        void notificationFollowsOutputAndConfirmedLock()
+        {
+                auto policy = unlockedPolicy();
+                auto card = shell();
+                card.notification = true;
+                card.width = 400;
+                card.height = 160;
+                policy.updateWindow(id(1), shell());
+                policy.updateWindow(id(2), card);
+                QVERIFY(!placement(policy, id(2)).visible);
+                policy.setOutput(WindowGeometry{10, 20, 272, 480});
+                const WindowGeometry portrait{10, 180, 272, 160};
+                QVERIFY(placement(policy, id(2)).geometry == portrait);
+                QVERIFY(placement(policy, id(2)).focused);
+                policy.setOutput(std::nullopt);
+                QVERIFY(!placement(policy, id(2)).focused);
+                policy.setOutput(WindowGeometry{0, 0, 480, 272});
+                policy.requestLock();
+                QVERIFY(!placement(policy, id(2)).visible);
+                const auto generation = policy.lockStatus().generation;
+                QVERIFY(policy.setLocked(generation, true));
+                QVERIFY(!placement(policy, id(2)).visible);
+                QVERIFY(placement(policy, id(1)).focused);
+                QVERIFY(policy.setLocked(generation, false));
+                QVERIFY(placement(policy, id(2)).focused);
+                card.ready = false;
+                policy.updateWindow(id(2), card);
+                QVERIFY(!placement(policy, id(2)).visible);
+                QVERIFY(placement(policy, id(1)).focused);
+        }
+
         void staleLaunchesAndSpoofedLabelsStayHidden()
         {
                 auto policy = unlockedPolicy();

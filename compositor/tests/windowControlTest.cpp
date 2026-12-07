@@ -344,16 +344,24 @@ private slots:
                 mosaic_window_manager_v1_register_shell(test.control, 2, test.surface);
                 mosaic_window_manager_v1_register_notification(test.control, 3, test.surface);
                 mosaic_window_manager_v1_register_notification(test.control, 4, overlay);
+                mosaic_window_manager_v1_register_notification(test.control, 5, overlay);
                 wl_surface_destroy(overlay);
                 auto *replacement = test.createSurface();
-                mosaic_window_manager_v1_register_notification(test.control, 5, replacement);
+                mosaic_window_manager_v1_register_notification(test.control, 6, replacement);
                 QVERIFY(test.roundtrip());
                 QCOMPARE(test.results.at(1), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
                 QCOMPARE(test.results.at(2), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
                 QCOMPARE(test.results.at(3), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
                 QCOMPARE(test.results.at(4), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
                 QCOMPARE(test.results.at(5), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                QCOMPARE(test.results.at(6), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
                 QVERIFY(!test.revoked);
+                wl_surface_destroy(test.surface);
+                test.surface = nullptr;
+                mosaic_window_manager_v1_register_notification(test.control, 7, replacement);
+                QVERIFY(test.roundtrip());
+                QVERIFY(test.revoked);
+                QCOMPARE(test.results.at(7), MOSAIC_WINDOW_MANAGER_V1_STATUS_REVOKED);
                 wl_surface_destroy(replacement);
         }
 

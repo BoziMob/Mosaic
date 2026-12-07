@@ -19,6 +19,35 @@ class WindowIdentityTest : public QObject
         }
 
 private slots:
+        void notificationRegistrationFollowsShellAndSurfaceLifetime()
+        {
+                ClientFixture shell, other;
+                QVERIFY(shell.start());
+                QVERIFY(other.start());
+                auto current = service(shell);
+                WindowIdentityRegistry registry([&] { return current; });
+                const auto trusted = registry.addClient(shell.connection());
+                const auto foreign = registry.addClient(other.connection());
+                QVERIFY(trusted && foreign);
+                QVERIFY(registry.authorizeShell(*trusted));
+                const auto first = registry.addWindow(*trusted, "card");
+                const auto second = registry.addWindow(*trusted, "card");
+                const auto unrelated = registry.addWindow(*foreign, "card");
+                QVERIFY(first && second && unrelated);
+                QVERIFY(!registry.registerNotification(*foreign, *unrelated));
+                QVERIFY(!registry.registerNotification(*trusted, *unrelated));
+                QVERIFY(registry.registerNotification(*trusted, *first));
+                QVERIFY(registry.registerNotification(*trusted, *first));
+                QVERIFY(!registry.registerNotification(*trusted, *second));
+                QVERIFY(registry.notificationWindow() == first);
+                registry.removeWindow(*first);
+                QVERIFY(!registry.notificationWindow());
+                QVERIFY(registry.registerNotification(*trusted, *second));
+                current = service(shell, 2);
+                QVERIFY(!registry.isShell(*trusted));
+                QVERIFY(!registry.notificationWindow());
+        }
+
         void processHandlesTrackTheOriginalPeer()
         {
                 ClientFixture client;

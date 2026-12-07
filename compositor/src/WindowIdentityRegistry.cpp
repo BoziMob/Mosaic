@@ -11,6 +11,7 @@ WindowIdentityRegistry::WindowIdentityRegistry(ShellIdentityProvider provider)
 
 void WindowIdentityRegistry::clearAuthorization()
 {
+        clearNotification();
         shellClient.reset();
         shellIdentity.reset();
         applications.clear();
@@ -199,6 +200,18 @@ std::optional<WindowId> WindowIdentityRegistry::addWindow(
         return id;
 }
 
+bool WindowIdentityRegistry::registerNotification(ClientId shell, WindowId candidate)
+{
+        if (!isShell(shell) || (notification && candidate != *notification))
+                return false;
+        const auto it = windows.find(candidate);
+        if (it == windows.end() || it->second.client != shell
+            || it->second.role != WindowRole::Primary || it->second.parent)
+                return false;
+        notification = candidate;
+        return true;
+}
+
 bool WindowIdentityRegistry::setAppId(WindowId window, std::string appId)
 {
         const auto it = windows.find(window);
@@ -222,6 +235,8 @@ bool WindowIdentityRegistry::setRelationship(
 
 void WindowIdentityRegistry::removeWindow(WindowId window)
 {
+        if (notification == window)
+                clearNotification();
         if (windows.erase(window) == 0)
                 return;
         for (auto &[id, child] : windows) {

@@ -9,6 +9,7 @@
 int main(int argc, char *argv[])
 {
         QApplication app(argc, argv);
+        QApplication::setDesktopFileName(QStringLiteral("example-application"));
         QCommandLineParser parser;
         parser.addHelpOption();
         const QCommandLineOption telemetryFileOption(

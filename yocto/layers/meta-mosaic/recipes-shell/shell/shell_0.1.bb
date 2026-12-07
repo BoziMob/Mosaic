@@ -8,6 +8,7 @@ FILESEXTRAPATHS:prepend := "${THISDIR}/../../../../../:"
 SRC_URI = " \
     file://shell/CMakeLists.txt \
     file://shell/src \
+    file://compositor/protocol/mosaic-window-manager-v1.xml \
     file://LICENSE \
     file://mosaic-shell.pam \
 "
@@ -15,15 +16,16 @@ S = "${UNPACKDIR}/shell"
 
 inherit qt6-cmake features_check
 
-REQUIRED_DISTRO_FEATURES = "pam"
+REQUIRED_DISTRO_FEATURES = "pam wayland"
 
 EXTRA_OECMAKE += " \
     -DBUILD_TESTING=OFF \
+    -DMOSAIC_WAYLAND_CONTROL=ON \
     -DMOSAIC_APP_LIFECYCLE:STRING=${MOSAIC_APP_LIFECYCLE} \
     -DMOSAIC_APP_METADATA_DIR:PATH=${datadir}/mosaic/apps \
 "
 
-DEPENDS += "qtbase libpam"
+DEPENDS += "qtbase libpam wayland wayland-native"
 
 RDEPENDS:${PN} += "qtbase-plugins libpam-runtime"
 

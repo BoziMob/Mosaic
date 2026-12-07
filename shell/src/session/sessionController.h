@@ -12,7 +12,7 @@ class SessionController : public QObject
         Q_PROPERTY(QString error_msg READ getErrorMsg NOTIFY errorMsgChanged)
 
 public:
-        enum class State { LOCKED, AUTHENTICATING, UNLOCKED };
+        enum class State { LOCKED, AUTHENTICATING, UNLOCKING, UNLOCKED };
         Q_ENUM(State)
 
         explicit SessionController(AuthenticationBackend &backend, QObject *parent = nullptr);
@@ -21,8 +21,10 @@ public:
         [[nodiscard]] bool isLocked() const;
         [[nodiscard]] State state() const { return m_state; }
 
-        void lock();
+        void lock(const QString &message = {});
         void requestUnlock(const QString &password);
+        void setUnlockConfirmationRequired(bool required);
+        void confirmUnlock();
 
 signals:
         void stateChanged();
@@ -31,6 +33,7 @@ signals:
 private:
         AuthenticationBackend &authenticationBackend;
         quint64 m_requestId = 0;
+        bool unlockConfirmationRequired = false;
         
         State m_state = State::LOCKED;
         QString error_msg;

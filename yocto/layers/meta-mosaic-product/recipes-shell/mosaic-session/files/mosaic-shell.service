@@ -1,9 +1,9 @@
 [Unit]
 Description=Mosaic graphical shell
-Requires=dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
-After=dev-dri-card0.device dev-tty1.device systemd-user-sessions.service
-Conflicts=getty@tty1.service
-Before=getty@tty1.service graphical.target
+BindsTo=mosaic-weston.service
+PartOf=mosaic-weston.service
+After=mosaic-weston.service
+Before=graphical.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
@@ -11,7 +11,7 @@ StartLimitBurst=5
 Type=simple
 User=mosaic
 Group=mosaic
-SupplementaryGroups=video input
+SupplementaryGroups=mosaic-wayland
 StateDirectory=mosaic
 StateDirectoryMode=0750
 CacheDirectory=mosaic
@@ -23,15 +23,14 @@ Environment=HOME=/var/lib/mosaic
 Environment=XDG_CACHE_HOME=/var/cache/mosaic
 EnvironmentFile=/etc/mosaic/session.env
 ExecStart=/usr/bin/mosaic-shell
-TTYPath=/dev/tty1
-StandardInput=tty-fail
-TTYReset=yes
-TTYVHangup=yes
-TTYVTDisallocate=yes
+StandardInput=null
 StandardOutput=journal
 StandardError=journal
 Restart=on-failure
 RestartSec=2
+KillMode=control-group
+SendSIGKILL=yes
+TimeoutStopSec=5
 NoNewPrivileges=no
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 UMask=0077

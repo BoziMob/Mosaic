@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Mosaic LANGUAGES CXX)
+project(Mosaic LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -46,9 +46,34 @@ target_include_directories(shell-ui PUBLIC src/ui)
 target_link_libraries(shell-ui PUBLIC Qt6::Widgets)
 target_compile_options(shell-ui PRIVATE -Wall -Wextra)
 
+option(MOSAIC_WAYLAND_CONTROL "Build the Mosaic Wayland control client" ON)
+qt_add_library(shell-window-control STATIC
+    src/windowControl/WindowControlClient.cpp src/windowControl/WindowControlClient.h
+    src/windowControl/WindowController.cpp src/windowControl/WindowController.h)
+target_include_directories(shell-window-control PUBLIC src/windowControl)
+target_link_libraries(shell-window-control PUBLIC shell-core Qt6::Widgets)
+target_compile_options(shell-window-control PRIVATE -Wall -Wextra)
+if(MOSAIC_WAYLAND_CONTROL)
+    find_package(Qt6 6.7 REQUIRED COMPONENTS WaylandClient GuiPrivate)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+    find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+    set(control_protocol "${CMAKE_CURRENT_SOURCE_DIR}/../compositor/protocol/mosaic-window-manager-v1.xml")
+    set(control_header "${CMAKE_CURRENT_BINARY_DIR}/mosaic-window-manager-v1-client-protocol.h")
+    set(control_source "${CMAKE_CURRENT_BINARY_DIR}/mosaic-window-manager-v1-protocol.c")
+    add_custom_command(OUTPUT "${control_header}" "${control_source}"
+        COMMAND "${WAYLAND_SCANNER}" client-header "${control_protocol}" "${control_header}"
+        COMMAND "${WAYLAND_SCANNER}" private-code "${control_protocol}" "${control_source}"
+        DEPENDS "${control_protocol}" VERBATIM)
+    target_sources(shell-window-control PRIVATE "${control_header}" "${control_source}")
+    target_include_directories(shell-window-control PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_compile_definitions(shell-window-control PRIVATE MOSAIC_WAYLAND_CONTROL)
+    target_link_libraries(shell-window-control PRIVATE Qt6::WaylandClient Qt6::GuiPrivate PkgConfig::WAYLAND_CLIENT)
+endif()
+
 qt_add_executable(app src/main.cpp src/auth/PamAuthenticationBackend.cpp src/auth/PamAuthenticationBackend.h)
 target_include_directories(app PRIVATE ${PAM_INCLUDE_DIR})
-target_link_libraries(app PRIVATE shell-ui shell-core Qt6::Concurrent ${PAM_LIBRARY})
+target_link_libraries(app PRIVATE shell-ui shell-core shell-window-control Qt6::Concurrent ${PAM_LIBRARY})
 target_compile_definitions(app PRIVATE
     "MOSAIC_APP_METADATA_DIR=\"${MOSAIC_APP_METADATA_DIR}\""
     "MOSAIC_APP_POLICY=${lifecycle_policy}")
@@ -60,6 +85,10 @@ if(BUILD_TESTING)
     qt_add_executable(session-test tests/sessionTest.cpp)
     target_link_libraries(session-test PRIVATE shell-core Qt6::Test)
     add_test(NAME session COMMAND session-test)
+
+    qt_add_executable(window-controller-test tests/windowControllerTest.cpp)
+    target_link_libraries(window-controller-test PRIVATE shell-window-control Qt6::Test)
+    add_test(NAME window-controller COMMAND window-controller-test)
 
     qt_add_executable(application-catalog-test tests/applicationCatalogTest.cpp)
     target_link_libraries(application-catalog-test PRIVATE shell-core Qt6::Test)

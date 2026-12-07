@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="mosaic_window_manager_v1">
+  <interface name="mosaic_window_manager_v1" version="1">
+    <description summary="privileged Mosaic window control">
+      Control requires the current mosaic-shell.service main process on its
+      existing Wayland connection. Names, app IDs and user IDs grant no authority.
+
+      Register the shell surface first, one object controls the session. Requests
+      except destroy use nonzero, strictly increasing object-local serials and
+      receive one result. Successful launch registrations use nonzero, strictly
+      increasing unsigned 64-bit run IDs, encoded as high and low 32-bit words.
+
+      Events belong to this object and service invocation. Losing control discards
+      registrations. Destroy revoked objects and bind again to regain control.
+    </description>
+    <enum name="status">
+      <entry name="success" value="0"/>
+      <entry name="rejected" value="1"/>
+      <entry name="not_ready" value="2"/>
+      <entry name="unsupported" value="3"/>
+      <entry name="unauthorized" value="4"/>
+      <entry name="invalid_serial" value="5"/>
+      <entry name="revoked" value="6"/>
+    </enum>
+    <enum name="capability" bitfield="true">
+      <entry name="lock_enforcement" value="1"/>
+      <entry name="global_shortcuts" value="2"/>
+    </enum>
+    <enum name="window_state">
+      <entry name="unavailable" value="0"/>
+      <entry name="ready" value="1"/>
+      <entry name="removed" value="2"/>
+    </enum>
+    <enum name="revocation_reason">
+      <entry name="identity_changed" value="0"/>
+      <entry name="shell_surface_lost" value="1"/>
+    </enum>
+    <enum name="lock_state">
+      <entry name="awaiting_lock_screen" value="0"/>
+      <entry name="locked" value="1"/>
+      <entry name="unlocked" value="2"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="register_shell">
+      <description summary="register the shell window">
+        Use an existing primary desktop surface owned by this connection.
+        Registering it again is allowed, closing it revokes control.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="register_application">
+      <description summary="associate an application launch with its process">
+        One launch per catalogue ID, using a live leader of a new session and
+        process group. Success emits the initial application_window state, then
+        changes. Registration neither starts processes nor activates windows.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="catalogue_id" type="string"/>
+      <arg name="run_hi" type="uint"/>
+      <arg name="run_lo" type="uint"/>
+      <arg name="leader_pid" type="uint"/>
+    </request>
+    <request name="unregister_application">
+      <description summary="forget a completed launch">
+        Success emits removed and ends application_window events for this run.
+        The process is not terminated.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="run_hi" type="uint"/>
+      <arg name="run_lo" type="uint"/>
+    </request>
+    <request name="activate_application">
+      <description summary="show a registered application's windows">
+        Rejected while locked.
+        Requires a usable primary window and output, otherwise returns not_ready
+        without changing selection. Retry after application_window reports ready.
+        Success confirms policy application, not frame presentation.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="run_hi" type="uint"/>
+      <arg name="run_lo" type="uint"/>
+    </request>
+    <request name="activate_shell">
+      <description summary="show and focus the registered shell window">
+        The shell controls whether it displays the launcher or lock screen.
+        Does not unlock or complete a pending lock-screen transition.
+      </description>
+      <arg name="serial" type="uint"/>
+    </request>
+    <request name="set_locked">
+      <description summary="request compositor lock enforcement">
+        Use the generation from lock_state. locked is zero or one. Stale
+        generations are rejected. Confirm locked=1 after committing the lock UI,
+        unlocking is rejected until that confirmation. The shell authenticates.
+        Success and lock_applied confirm policy enforcement, not frame display.
+        Without lock_enforcement, returns unsupported without lock_applied.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="generation" type="uint"/>
+      <arg name="locked" type="uint"/>
+    </request>
+    <event name="capabilities">
+      <description summary="supported optional behavior, sent on bind"/>
+      <arg name="flags" type="uint" enum="capability"/>
+    </event>
+    <event name="authorized">
+      <description summary="the service invocation associated with this object">
+        Sent once before the first authorized result, with a 16-byte invocation.
+        Shell registration is still required.
+      </description>
+      <arg name="invocation" type="array"/>
+    </event>
+    <event name="result">
+      <arg name="serial" type="uint"/>
+      <arg name="status" type="uint" enum="status"/>
+    </event>
+    <event name="application_window">
+      <arg name="run_hi" type="uint"/>
+      <arg name="run_lo" type="uint"/>
+      <arg name="state" type="uint" enum="window_state"/>
+    </event>
+    <event name="revoked">
+      <arg name="reason" type="uint" enum="revocation_reason"/>
+    </event>
+    <event name="lock_applied">
+      <arg name="serial" type="uint"/>
+      <arg name="locked" type="uint"/>
+    </event>
+    <event name="home_requested"/>
+    <event name="lock_requested">
+      <description summary="global lock requested">
+        Applications are already blocked. Prepare the lock UI and confirm it
+        using set_locked with the latest generation from lock_state.
+      </description>
+    </event>
+    <event name="lock_state">
+      <description summary="current lock transition">
+        Sent after shell registration and on changes, before lock_requested or
+        lock_applied. awaiting_lock_screen hides all windows and blocks input.
+        The shell may receive frame callbacks while hidden to prepare its lock UI.
+        locked permits only the registered shell tree. Control loss returns to
+        awaiting_lock_screen. A zero generation requires compositor restart.
+      </description>
+      <arg name="generation" type="uint"/>
+      <arg name="state" type="uint" enum="lock_state"/>
+    </event>
+  </interface>
+</protocol>

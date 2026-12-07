@@ -323,7 +323,11 @@ public:
                                 retryRequest.elapsed = pending.elapsed;
                                 notificationSerial = enqueue(std::move(retryRequest), false);
                         } else if (!notificationRegistered) {
-                                qWarning("Notification surface registration failed (%d)", int(result));
+                                if (result == Result::TimedOut || result == Result::NotReady)
+                                        fail(QStringLiteral("Notification surface registration timed out"));
+                                else
+                                        fail(QStringLiteral("Compositor rejected notification surface registration (%1)")
+                                                     .arg(int(result)));
                         }
                 } else if (pending.action == Action::Lock) {
                         cancelLockRequest();

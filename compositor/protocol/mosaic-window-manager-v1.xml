@@ -5,7 +5,7 @@
       Control requires the current mosaic-shell.service main process on its
       existing Wayland connection. Names, app IDs and user IDs grant no authority.
 
-      Register the shell surface first; one object controls the session. Requests
+      Register the shell surface first, one object controls the session. Requests
       except destroy use nonzero, strictly increasing object-local serials and
       receive one result. Successful launch registrations use nonzero, strictly
       increasing unsigned 64-bit run IDs, encoded as high and low 32-bit words.
@@ -44,7 +44,7 @@
     <request name="register_shell">
       <description summary="register the shell window">
         Use an existing primary desktop surface owned by this connection.
-        Registering it again is allowed; losing it revokes control.
+        Registering it again is allowed, closing it revokes control.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="surface" type="object" interface="wl_surface"/>
@@ -73,7 +73,7 @@
     <request name="activate_application">
       <description summary="show a registered application's windows">
         Rejected while locked.
-        Requires a usable primary window and output; otherwise returns not_ready
+        Requires a usable primary window and output, otherwise returns not_ready
         without changing selection. Retry after application_window reports ready.
         Success confirms policy application, not frame presentation.
       </description>
@@ -91,7 +91,7 @@
     <request name="set_locked">
       <description summary="request compositor lock enforcement">
         Use the generation from lock_state. locked is zero or one. Stale
-        generations are rejected. Confirm locked=1 after committing the lock UI;
+        generations are rejected. Confirm locked=1 after committing the lock UI,
         unlocking is rejected until that confirmation. The shell authenticates.
         Success and lock_applied confirm policy enforcement, not frame display.
         Without lock_enforcement, returns unsupported without lock_applied.

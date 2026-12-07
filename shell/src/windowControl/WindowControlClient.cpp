@@ -151,7 +151,7 @@ public:
 
         void startNotificationWindow()
         {
-                if (!notification || !control || mosaic_window_manager_v1_get_version(control) < 2)
+                if (!notification || !q.supportsNotificationOverlay())
                         return;
                 notification->winId();
                 notificationHandle = notification->windowHandle();
@@ -531,6 +531,16 @@ WindowControlClient::WindowControlClient(QObject *parent)
 {}
 
 WindowControlClient::~WindowControlClient() = default;
+
+bool WindowControlClient::supportsNotificationOverlay() const
+{
+#ifdef MOSAIC_WAYLAND_CONTROL
+        return d->mode == Mode::Managed && d->control
+               && mosaic_window_manager_v1_get_version(d->control) >= 2;
+#else
+        return false;
+#endif
+}
 
 bool WindowControlClient::eventFilter(QObject *object, QEvent *event)
 {

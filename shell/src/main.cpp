@@ -33,7 +33,6 @@ int main(int argc, char *argv[])
         NotificationCard overlay;
         overlay.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         overlay.setAttribute(Qt::WA_ShowWithoutActivating);
-        overlay.resize(400, overlay.preferredHeight(400));
         WindowControlClient windowClient;
         WindowController windowController(session, applicationController, windowClient);
         QObject::connect(
@@ -71,16 +70,35 @@ int main(int argc, char *argv[])
                          &notifications, &NotificationController::close);
         QObject::connect(&window, &ShellWindow::notificationHandleRequested,
                          &notifications, &NotificationController::handle);
+        QObject::connect(&overlay, &NotificationCard::closeRequested,
+                         &notifications, &NotificationController::close);
+        QObject::connect(&overlay, &NotificationCard::handleRequested,
+                         &notifications, &NotificationController::handle);
         QObject::connect(&notifications, &NotificationController::authenticationRequested,
                          &window, &ShellWindow::focusPassword);
-        QObject::connect(&notifications, &NotificationController::currentChanged, &window, [&] {
-                if (const auto alert = notifications.current()) {
-                        window.showNotification(alert->title, alert->description,
-                                                alert->priority == NotificationController::Priority::Critical);
-                } else {
+        const auto presentNotification = [&] {
+                const auto alert = notifications.current();
+                if (!alert) {
+                        overlay.hide();
                         window.clearNotification();
+                        return;
                 }
-        });
+                const bool critical = alert->priority == NotificationController::Priority::Critical;
+                if (session.isLocked() || !windowClient.supportsNotificationOverlay()) {
+                        overlay.hide();
+                        window.showNotification(alert->title, alert->description, critical);
+                        return;
+                }
+                window.clearNotification();
+                overlay.setContent(alert->title, alert->description, critical);
+                const int width = qBound(1, window.width() - 24, 400);
+                overlay.resize(width, qMin(overlay.preferredHeight(width), qMax(1, window.height() - 24)));
+                overlay.show();
+        };
+        QObject::connect(&notifications, &NotificationController::currentChanged,
+                         &window, presentNotification);
+        QObject::connect(&windowClient, &WindowControlClient::modeChanged,
+                         &window, presentNotification);
         QObject::connect(
                 &window,
                 &ShellWindow::homeRequested,

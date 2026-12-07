@@ -36,6 +36,7 @@ signals:
         void homeRequested();
         void notificationCloseRequested();
         void notificationHandleRequested();
+        void logoutRequested();
 
 protected:
         void showEvent(QShowEvent *event) override;

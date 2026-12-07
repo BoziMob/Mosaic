@@ -38,8 +38,10 @@ void ApplicationProcessRunner::start(const ApplicationInfo &application, quint64
         runs.insert(runId, {process});
 
         connect(process, &QProcess::started, this, [this, runId, process] {
-                runs[runId].processGroup = static_cast<pid_t>(process->processId());
+                const auto processId = process->processId();
+                runs[runId].processGroup = static_cast<pid_t>(processId);
                 controller.reportStarted(runId);
+                emit processStarted(runId, processId);
         });
         connect(process,
                 &QProcess::errorOccurred,

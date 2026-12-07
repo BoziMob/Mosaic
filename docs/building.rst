@@ -158,54 +158,48 @@ Image filenames include the profile, for example a basename of
 Yocto artifact suffixes. Use the corresponding multiconfig directory when
 exporting artifacts.
 
-QEMU startup
-----------------------
+Graphical session and QEMU
+--------------------------
 
-QEMU images boot to ``graphical.target``, which starts ``mosaic-shell.service``.
-The service runs ``/usr/bin/mosaic-shell`` on VT1 as the locked,
-non-login ``mosaic`` account with ``video`` and ``input`` group membership. It waits
-for DRM card0, VT1, and systemd user-session initialization, and conflicts with
-``getty@tty1.service``. If VT1 already has a controlling process, startup fails
-instead of waiting for that process to release it. Use the serial console for
-administration and diagnostics.
-systemd creates ``/run/mosaic`` with mode ``0700`` and sets ``XDG_RUNTIME_DIR``
-to that directory.
-It also creates ``/var/lib/mosaic`` with mode ``0750`` as ``HOME`` and
-``/var/cache/mosaic`` with mode ``0700`` as ``XDG_CACHE_HOME``. These directories
-are owned by ``mosaic`` and persist across service restarts and boots.
-Output goes to journald, and failures restart after two seconds, with at most
-five starts per minute.
+QEMU and STM32 images start Weston with Mosaic's window policy, then the locked
+Qt Widgets shell. Weston owns DRM, VT1 and input devices through seatd and uses
+the Pixman software renderer. The shell and applications share a Wayland display.
 
-The product layer installs ``/etc/mosaic/session.env`` with:
+Start QEMU from the repository root:
 
-.. code-block:: text
+.. code-block:: bash
 
-   QT_QPA_PLATFORM=linuxfb
-   QT_QPA_FB_DRM=1
-   QT_QUICK_BACKEND=software
+   docker compose run --rm -p 127.0.0.1:5900:5900 builder \
+     runqemu tmp-qemu-dev/deploy/images/qemuarm64/mosaic-image-dev-qemuarm64.rootfs.qemuboot.conf \
+     slirp snapshot publicvnc serialstdio
 
-The shell uses Qt Widgets raster painting. LinuxFB uses DRM dumb buffers and
-page flipping instead of EGL/OpenGL. This requires DRM dumb-buffer support from
-the display driver. Qt Quick applications use their dedicated software renderer.
-The session owns the display directly and is not a multi-process compositor.
+Connect a VNC viewer to ``localhost:5900``. The terminal provides the guest's
+serial console for administration. ``snapshot`` discards guest changes on exit.
 
-The QEMU distro no longer enables OpenGL. The pinned Qt recipe supplies
-``no-opengl``, ``linuxfb``, ``kms``, ``libinput`` and ``udev`` support. The session
-selects Qt platform plugins and DejaVu Sans, without explicitly selecting Mesa
-drivers or QML packages. Upstream Qt plugin packages remain aggregates with
-their normal dependencies and recommendations. STM32 startup configuration is
-unchanged.
+Display settings are installed as ``/etc/mosaic/weston.ini`` and
+``/etc/mosaic/session.env``. The latter sets the shared Qt environment:
 
-Product graphics policy belongs in ``meta-mosaic-product``, including the service,
-environment file and udev rules under ``recipes-shell/mosaic-session/``. To change
-the display setup, edit ``/etc/mosaic/session.env`` and restart the service.
-A missing environment file or failed display startup fails the service.
+.. literalinclude:: ../yocto/layers/meta-mosaic-product/recipes-shell/mosaic-session/files/session.env
+   :language: text
+
+``mosaic-weston.service`` runs as ``mosaic-weston``. ``mosaic-shell.service`` and
+its applications run as ``mosaic`` after the compositor is ready. Systemd creates
+their runtime directories and cleans up application processes when restarting
+the shell. Fatal display errors return to a fresh login screen.
+
+From the guest's root console, inspect both services with:
+
+.. code-block:: bash
+
+   journalctl -b -u mosaic-weston.service -u mosaic-shell.service --no-pager
 
 Native shell development
 ------------------------
 
-With Qt 6.7 or newer, CMake, a C++17 compiler and PAM development files installed,
-build the shell independently of Yocto from the repository root:
+For Wayland development, use the target's Qt release with Widgets, Concurrent,
+Test, WaylandClient and matching GUI private headers. Also install CMake, C and
+C++17 compilers, PAM and Wayland client development files, ``pkg-config`` and
+``wayland-scanner``. Build from the repository root:
 
 .. code-block:: bash
 
@@ -214,7 +208,9 @@ build the shell independently of Yocto from the repository root:
    ctest --test-dir shell/build --output-on-failure
    ./shell/build/app
 
-Use the native desktop platform on macOS, without the Linux session environment.
+For desktop development without Wayland integration, add
+``-DMOSAIC_WAYLAND_CONTROL=OFF`` to the configure command and use the native Qt
+desktop platform, without the target's session environment.
 The tests use a fake authentication backend. The application uses the real PAM
 backend and does not provide a development password or bypass. Native UI checks
 do not require changing the host's PAM configuration and do not establish target
@@ -230,7 +226,7 @@ application selected, checking that each includes its required services and
 runtime. Investigate transitive dependencies and recommendations rather than
 assuming that removing an explicit package removes it from the image.
 
-On the reference device, verify boot, display, keyboard/touch input and PAM.
+On the reference device, verify boot, display, keyboard input and PAM.
 Measure platform memory against the below-100 MiB normal-use and below-150 MiB
 scenario limits. Include the kernel, required platform services, Qt and any
 compositor, excluding product-specific applications and services. Report total
@@ -254,9 +250,10 @@ modules, and password-checking helper. Local edits to the Mosaic policy are
 preserved during package upgrades.
 
 Under ``mosaic-shell.service``, the authenticated user is ``mosaic``. The current
-boot configuration still locks that account's password and sets
-``NoNewPrivileges=yes``. Password provisioning and permission for PAM's
-``unix_chkpwd`` helper must be configured before unlocking can work in the image.
+product recipe provisions that account's password, and the service permits PAM's
+password-checking helper. Set the device password with ``passwd mosaic`` from
+the root console. The graphical shell continues running as ``mosaic`` after
+unlocking.
 
 Add another machine
 -------------------

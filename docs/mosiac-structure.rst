@@ -8,7 +8,12 @@ Project layout
 --------------
 
 ``shell/``
-    The Widgets system shell and its authentication/session logic.
+    The Widgets system shell, including authentication, session state and
+    application process management.
+
+``compositor/``
+    Mosaic's Weston module, which manages window placement, visibility,
+    keyboard focus and lock enforcement.
 
 ``apps/``
     User applications, each in its own folder. Applications must use Qt and
@@ -23,14 +28,14 @@ Project layout
 ``docs/``
     Project documentation.
 
-Application packaging supports Widgets and Quick. Displaying independent
-application windows alongside the shell requires a compositor. Systemd manages
-background services independently.
+Applications support Widgets and Qt Quick and share a Wayland display through
+Weston. Systemd manages background services independently.
 
 Shell components
 ----------------
 
 ``shell-core`` manages the application catalogue, application processes and
 session state. ``shell-ui`` presents the lock screen and application launcher
-with Qt Widgets. ``src/main.cpp`` connects the two and selects the PAM
-authentication backend.
+with Qt Widgets. ``shell-window-control`` connects the application and session
+controllers to the compositor. ``src/main.cpp`` wires these components together
+and selects the PAM authentication backend.

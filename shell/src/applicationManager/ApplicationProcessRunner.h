@@ -17,6 +17,9 @@ public:
         explicit ApplicationProcessRunner(ApplicationController &controller);
         ~ApplicationProcessRunner() override;
 
+signals:
+        void processStarted(quint64 runId, qint64 processId);
+
 private:
         struct Run
         {

@@ -41,7 +41,7 @@ client from the Mosaic checkout. This requires Qt and PAM development files.
 
 .. code-block:: sh
 
-   qt-cmake -S shell -B build/notification-client -DBUILD_TESTING=OFF
+   qt-cmake -S shell -B build/notification-client -DBUILD_TESTING=OFF -DMOSAIC_WAYLAND_CONTROL=OFF
    cmake --install build/notification-client --prefix "$PWD/build/notification-sdk"
 
 Set ``CMAKE_PREFIX_PATH`` in the service's CMake configuration to the

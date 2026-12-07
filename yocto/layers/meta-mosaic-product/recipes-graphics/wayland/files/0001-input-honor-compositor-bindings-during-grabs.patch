@@ -1,0 +1,26 @@
+Subject: [PATCH] input: honor compositor bindings during keyboard grabs
+
+Mosaic reserves Home and Lock shortcuts at compositor level. Popup keyboard
+grabs must not prevent these bindings from running. Refresh the grab after
+dispatch because a binding may cancel the popup grab.
+
+Upstream-Status: Inappropriate [Mosaic global navigation policy]
+
+--- a/libweston/input.c
++++ b/libweston/input.c
+@@ -2703,12 +2703,9 @@
+ 		weston_compositor_idle_release(compositor);
+ 	}
+ 
+-	if (grab == &keyboard->default_grab ||
+-	    grab == &keyboard->input_method_grab) {
+-		weston_compositor_run_key_binding(compositor, keyboard, time,
+-						  key, state);
+-		grab = keyboard->grab;
+-	}
++	weston_compositor_run_key_binding(compositor, keyboard, time,
++					  key, state);
++	grab = keyboard->grab;
+ 
+ 	grab->interface->key(grab, time, key, state);
+ 

@@ -7,6 +7,10 @@ MainWindow::MainWindow(QWidget *parent)
 {
     QLabel *label = new QLabel(this);
     label->setText("Hello, World!");
+    label->setAlignment(Qt::AlignCenter);
+    QFont font = label->font();
+    font.setPointSize(32);
+    label->setFont(font);
     setCentralWidget(label);
 }
 

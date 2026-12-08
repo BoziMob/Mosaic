@@ -32,7 +32,7 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         auto *form = new QVBoxLayout;
         form->setSpacing(16);
         lockLayout->addLayout(form, 1);
-        lockLayout->addWidget(notification, 1);
+        lockLayout->addWidget(notification, 1, Qt::AlignCenter);
         form->addStretch(1);
         clock->setAlignment(Qt::AlignCenter);
         clock->setStyleSheet("font-size: 64px;");
@@ -90,7 +90,7 @@ void ShellWindow::setLocked(bool locked)
         pages->setCurrentIndex(locked ? 0 : 1);
         password->clear();
         if (locked) {
-                lockLayout->addWidget(notification, 1);
+                lockLayout->addWidget(notification, 1, Qt::AlignCenter);
                 password->setFocus();
                 refreshClock();
         } else {
@@ -147,8 +147,20 @@ void ShellWindow::focusPassword()
 void ShellWindow::layoutNotification()
 {
         if (locked) {
-                lockLayout->setDirection(width() > height() ? QBoxLayout::LeftToRight
-                                                            : QBoxLayout::TopToBottom);
+                const bool landscape = width() > height();
+                lockLayout->setDirection(landscape ? QBoxLayout::LeftToRight
+                                                   : QBoxLayout::TopToBottom);
+                const auto margins = lockLayout->contentsMargins();
+                const int availableWidth = width() - margins.left() - margins.right();
+                const int availableHeight = height() - margins.top() - margins.bottom();
+                const int maxWidth = landscape ? (availableWidth - lockLayout->spacing()) / 2
+                                               : availableWidth;
+                const int maxHeight = landscape ? availableHeight
+                                                : (availableHeight - lockLayout->spacing()) / 2;
+                const int cardWidth = qBound(1, maxWidth, 400);
+                const int cardHeight = qMin(notification->preferredHeight(cardWidth),
+                                            qMax(1, maxHeight));
+                notification->setFixedSize(cardWidth, cardHeight);
                 return;
         }
         if (notification->isHidden())
@@ -156,6 +168,7 @@ void ShellWindow::layoutNotification()
         const int cardWidth = qBound(1, width() - 24, 400);
         const int cardHeight = qMin(notification->preferredHeight(cardWidth),
                                     qMax(1, height() - 24));
+        notification->setFixedSize(cardWidth, cardHeight);
         notification->setGeometry((width() - cardWidth) / 2, (height() - cardHeight) / 2,
                                   cardWidth, cardHeight);
 }

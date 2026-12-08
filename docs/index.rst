@@ -1,6 +1,10 @@
 Mosaic documentation
 ====================
 
+.. image:: mosaic-logo.jpg
+   :alt: Mosaic logo
+   :width: 72px
+
 Mosaic is a lightweight Linux system shell built with Yocto Project and Qt 6
 Widgets for industrial embedded devices. Its architecture separates the shell,
 user applications and background services. Developers package Qt Widgets or

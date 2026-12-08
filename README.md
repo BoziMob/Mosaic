@@ -1,4 +1,7 @@
-<h1 align="center">Mosaic</h1>
+<h1 align="center">
+  <img src="docs/mosaic-logo.jpg" alt="" width="40" height="40" align="middle">
+  Mosaic
+</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status: In development">

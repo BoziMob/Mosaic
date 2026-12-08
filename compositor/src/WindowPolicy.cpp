@@ -82,6 +82,10 @@ bool WindowPolicy::belongsToSelection(const WindowIdentity &window, bool applica
 
 bool WindowPolicy::visible(WindowId id, bool applicationReady) const
 {
+        const auto &window = windows.at(id);
+        if (window.notification)
+                return !isLocked() && window.ready && window.identity.owner == WindowOwner::Shell
+                       && !window.identity.parent;
         std::set<WindowId> visited;
         auto current = std::optional<WindowId>(id);
         while (current) {
@@ -117,7 +121,7 @@ WindowGeometry WindowPolicy::geometry(WindowId id) const
         if (!output)
                 return {};
         const auto &window = windows.at(id);
-        if (window.identity.role == WindowRole::Primary)
+        if (window.identity.role == WindowRole::Primary && !window.notification)
                 return *output;
         const auto width = std::clamp(window.width, 0, output->width);
         const auto height = std::clamp(window.height, 0, output->height);
@@ -164,14 +168,18 @@ std::vector<WindowPlacement> WindowPolicy::placements() const
                 result.push_back(
                         {id,
                          geometry(id),
-                         window.identity.role == WindowRole::Primary,
+                         window.identity.role == WindowRole::Primary && !window.notification,
                          output && visible(id, applicationReady),
                          false});
         std::stable_sort(result.begin(), result.end(), [this](const auto &left, const auto &right) {
+                const bool leftNotification = windows.at(left.id).notification;
+                if (leftNotification != windows.at(right.id).notification)
+                        return !leftNotification;
                 return depth(left.id) < depth(right.id);
         });
         for (auto it = result.rbegin(); it != result.rend(); ++it) {
-                if (it->visible && windows.at(it->id).identity.role != WindowRole::Popup) {
+                const auto &window = windows.at(it->id);
+                if (it->visible && window.identity.role != WindowRole::Popup) {
                         it->focused = true;
                         break;
                 }

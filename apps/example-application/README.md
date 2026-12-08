@@ -22,11 +22,11 @@ cmake --install /tmp/mosaic-example-app-build
 
 Change `CMAKE_PREFIX_PATH` to the Qt 6 installation on other systems. The app uses QWidget software painting. On the target image, systemd starts the telemetry service and it writes `/run/example-application/telemetry.json`.
 
-To run both processes locally, build the service in a second directory:
+For a local run, install the client using the [native notification SDK instructions](../../docs/notifications.rst#native-editor-setup), then build the telemetry service:
 
 ```sh
 cmake -S apps/example-application/services/telemetry -B /tmp/mosaic-example-telemetry-build \
-  -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_PREFIX_PATH="$PWD/build/notification-sdk;/opt/homebrew/opt/qt" -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/mosaic-example-telemetry-build -j4
 ```
 
@@ -46,7 +46,7 @@ Run the GUI in another terminal:
 
 The service writes an atomic JSON snapshot immediately and once per second. Its contract is documented in `services/telemetry/README.md`. The app rereads the file once per second. It shows **available** for a valid snapshot no more than 3 seconds old, **stale** for an older snapshot, and **unavailable** when the file is missing or invalid. Stop the writer and wait four seconds to see stale data; restart it to return to available. The writer is independent of the GUI: close the app while leaving the service running, then inspect the JSON file again after a few seconds to see its sequence advance.
 
-The example manifest declares the app and boot-start service. The current shell does not yet compose or launch the GUI.
+On the target, selecting Example Application in the Mosaic launcher opens its inspection window. The telemetry service starts at boot.
 
 ## Standalone app tests
 

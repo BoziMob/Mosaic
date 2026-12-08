@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mosaic_window_manager_v1">
-  <interface name="mosaic_window_manager_v1" version="1">
+  <interface name="mosaic_window_manager_v1" version="2">
     <description summary="privileged Mosaic window control">
       Control requires the current mosaic-shell.service main process on its
       existing Wayland connection. Names, app IDs and user IDs grant no authority.
@@ -145,5 +145,16 @@
       <arg name="generation" type="uint"/>
       <arg name="state" type="uint" enum="lock_state"/>
     </event>
+    <request name="register_notification" since="2">
+      <description summary="register the shell notification window">
+        Requires the active shell control object and a separate, parentless
+        desktop surface on its connection. A surface whose desktop role is not
+        ready returns not_ready. Repeating the same registration succeeds.
+        Removing its desktop role or surface releases only this registration.
+        Registration does not activate the surface or select an application.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
   </interface>
 </protocol>

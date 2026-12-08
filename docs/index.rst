@@ -13,5 +13,6 @@ See :doc:`applications` for the toolkit and display integration contract.
    mosiac-structure
    building
    applications
+   notifications
    app-generation
    documentation

@@ -2,7 +2,8 @@
 Description=Mosaic graphical shell
 BindsTo=mosaic-weston.service
 PartOf=mosaic-weston.service
-After=mosaic-weston.service
+Wants=dbus.socket
+After=mosaic-weston.service dbus.socket
 Before=graphical.target
 StartLimitIntervalSec=60
 StartLimitBurst=5

@@ -1,6 +1,9 @@
 #include "ApplicationCatalog.h"
 #include "ApplicationController.h"
 #include "ApplicationProcessRunner.h"
+#include "NotificationCard.h"
+#include "NotificationController.h"
+#include "NotificationService.h"
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
 #include "WindowControlClient.h"
@@ -23,8 +26,12 @@ int main(int argc, char *argv[])
 
         PamAuthenticationBackend backend;
         SessionController session(backend);
+        NotificationController notifications;
 
         ShellWindow window(catalog);
+        NotificationCard overlay;
+        overlay.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+        overlay.setAttribute(Qt::WA_ShowWithoutActivating);
         WindowControlClient windowClient;
         WindowController windowController(session, applicationController, windowClient);
         QObject::connect(
@@ -48,16 +55,52 @@ int main(int argc, char *argv[])
                 &ShellWindow::logoutRequested,
                 &windowController,
                 &WindowController::requestLock);
-        QObject::connect(
-                &window,
-                &ShellWindow::applicationRequested,
-                &windowController,
-                [&](const QString &id) {
-                        if (!windowController.canLaunchApplications())
-                                return;
-                        window.setApplicationError({}, {});
-                        windowController.requestApplication(id);
-                });
+        const auto selectApplication = [&](const QString &id) {
+                if (!windowController.canLaunchApplications())
+                        return;
+                window.setApplicationError({}, {});
+                windowController.requestApplication(id);
+        };
+        QObject::connect(&window, &ShellWindow::applicationRequested, &windowController,
+                         selectApplication);
+        QObject::connect(&notifications, &NotificationController::applicationRequested,
+                         &windowController, selectApplication);
+        QObject::connect(&window, &ShellWindow::notificationCloseRequested,
+                         &notifications, &NotificationController::close);
+        QObject::connect(&window, &ShellWindow::notificationHandleRequested,
+                         &notifications, &NotificationController::handle);
+        QObject::connect(&overlay, &NotificationCard::closeRequested,
+                         &notifications, &NotificationController::close);
+        QObject::connect(&overlay, &NotificationCard::handleRequested,
+                         &notifications, &NotificationController::handle);
+        QObject::connect(&notifications, &NotificationController::passwordFocusRequested,
+                         &window, &ShellWindow::focusPassword);
+        const auto presentNotification = [&] {
+                const auto alert = notifications.current();
+                if (!alert) {
+                        overlay.hide();
+                        window.clearNotification();
+                        return;
+                }
+                const bool critical = alert->priority == NotificationController::Priority::Critical;
+                if (session.isLocked() || !windowClient.supportsNotificationOverlay()) {
+                        overlay.hide();
+                        window.showNotification(alert->title, alert->description, critical);
+                        return;
+                }
+                window.clearNotification();
+                overlay.setContent(alert->title, alert->description, critical);
+                const int width = qBound(1, window.width() - 24, 400);
+                overlay.resize(width, qMin(overlay.preferredHeight(width), qMax(1, window.height() - 24)));
+                if (overlay.isHidden()) {
+                        overlay.setFocus(Qt::OtherFocusReason);
+                        overlay.show();
+                }
+        };
+        QObject::connect(&notifications, &NotificationController::currentChanged,
+                         &window, presentNotification);
+        QObject::connect(&windowClient, &WindowControlClient::modeChanged,
+                         &window, presentNotification);
         QObject::connect(
                 &window,
                 &ShellWindow::homeRequested,
@@ -121,6 +164,7 @@ int main(int argc, char *argv[])
         const auto refreshSession = [&] {
                 window.setLocked(session.isLocked());
                 window.setUnlockEnabled(windowController.canUnlock());
+                notifications.setLocked(session.isLocked());
         };
 
         QObject::connect(&session, &SessionController::stateChanged, &window, refreshSession);
@@ -137,7 +181,9 @@ int main(int argc, char *argv[])
 
         window.setErrorMessage(session.getErrorMsg());
         window.show();
-        windowClient.start(window);
+        windowClient.start(window, overlay);
+
+        NotificationService notificationService(catalog, notifications);
 
         return QApplication::exec();
 }

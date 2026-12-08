@@ -27,6 +27,7 @@ struct PolicyWindow
         int width = 0;
         int height = 0;
         bool ready = false;
+        bool notification = false;
 };
 
 struct WindowPlacement

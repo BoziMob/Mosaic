@@ -17,6 +17,7 @@ Build selection uses the manifest:
 - ``include_in_prod``: also include the enabled bundle in PROD.
 
 Selection includes the bundle's required services. Services run independently.
+See :doc:`notifications` to post alerts from an application service.
 
 Application lifecycle
 ---------------------
@@ -120,6 +121,11 @@ to the product session.
 Services may set ``qt: true`` to use Qt's CMake cross-compilation setup. It
 defaults to ``false`` and is only supported for CMake services. Declare the
 required target Qt recipes, such as ``qtbase``, in ``build_dependencies``.
+
+Services may set ``"notifications": true`` to post :doc:`notifications`.
+It defaults to ``false``. Opted-in services require at least one ``.service``
+unit. Leave ``User=`` and ``DynamicUser=`` unset in those units so Mosaic
+can provision the service account.
 
 All source, license, and unit paths are relative to the manifest's directory.
 They must exist and stay within that directory after resolving symlinks, as must

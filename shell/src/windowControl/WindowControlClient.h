@@ -31,7 +31,8 @@ public:
 
         explicit WindowControlClient(QObject *parent = nullptr);
         ~WindowControlClient() override;
-        virtual void start(QWidget &window);
+        [[nodiscard]] bool supportsNotificationOverlay() const;
+        virtual void start(QWidget &window, QWidget &notification);
         virtual quint32 setLocked(quint32 generation, bool locked);
         virtual quint32 registerApplication(const QString &id, quint64 runId, qint64 processId);
         virtual quint32 unregisterApplication(quint64 runId);
@@ -49,6 +50,9 @@ signals:
         void applicationWindowChanged(quint64 runId, WindowState state);
         void homeRequested();
         void lockRequested();
+
+protected:
+        bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
         class Private;

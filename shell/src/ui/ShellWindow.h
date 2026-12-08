@@ -6,10 +6,12 @@
 #include <QWidget>
 
 class LauncherPage;
+class NotificationCard;
 class QAbstractItemModel;
 class QLabel;
 class QLineEdit;
 class QStackedWidget;
+class QBoxLayout;
 
 class ShellWindow : public QWidget
 {
@@ -23,25 +25,34 @@ public:
         void setErrorMessage(const QString &message);
         void setApplicationStates(const QList<ApplicationPresentationState> &states);
         void setApplicationError(const QString &applicationName, const QString &message);
+        void showNotification(const QString &title, const QString &description, bool critical);
+        void clearNotification();
+        void focusPassword();
 
 signals:
         void unlockRequested(const QString &password);
         void applicationRequested(const QString &id);
         void applicationStopRequested(const QString &id);
         void homeRequested();
+        void notificationCloseRequested();
+        void notificationHandleRequested();
         void logoutRequested();
 
 protected:
         void showEvent(QShowEvent *event) override;
         void hideEvent(QHideEvent *event) override;
+        void resizeEvent(QResizeEvent *event) override;
 
 private:
         void refreshClock();
+        void layoutNotification();
         bool locked = true;
         QStackedWidget *pages;
         LauncherPage *launcher;
         QLineEdit *password;
         QLabel *clock;
         QLabel *error;
+        QBoxLayout *lockLayout;
+        NotificationCard *notification;
         QTimer clockTimer;
 };

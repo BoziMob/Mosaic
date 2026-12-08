@@ -16,6 +16,7 @@ public:
         virtual ~WindowControlBackend() = default;
         virtual std::optional<InvocationId> authorize(wl_client *client) = 0;
         virtual bool registerShell(wl_client *client, wl_resource *surface) = 0;
+        virtual ControlResult registerNotification(wl_client *client, wl_resource *surface) = 0;
         virtual bool registerApplication(
                 wl_client *client, const char *catalogueId, std::uint64_t runId, pid_t leaderPid)
                 = 0;

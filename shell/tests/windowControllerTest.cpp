@@ -1,8 +1,10 @@
 #include "WindowController.h"
 #include "ApplicationCatalog.h"
+#include "NotificationController.h"
 #include "sessionController.h"
 #include <QDir>
 #include <QFile>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -88,11 +90,14 @@ private slots:
                 QVERIFY(QDir().mkpath(directory.filePath("a")));
                 QFile file(directory.filePath("a/info.json"));
                 QVERIFY(file.open(QIODevice::WriteOnly));
-                const QByteArray metadata = R"({
+                const auto executable = QStandardPaths::findExecutable("true", {"/usr/bin", "/bin"});
+                QVERIFY(!executable.isEmpty());
+                QByteArray metadata = R"({
                     "id":"a", "name":{"en":"A"}, "version":"1",
-                    "applications":[{"id":"a", "runtime":"native", "code":"/bin/true",
+                    "applications":[{"id":"a", "runtime":"native", "code":"@executable@",
                                      "runtimeParameters":{"arguments":[]}}]
                 })";
+                metadata.replace("@executable@", executable.toUtf8());
                 QCOMPARE(file.write(metadata), metadata.size());
                 file.close();
                 ApplicationCatalog catalog(directory.path());
@@ -139,6 +144,42 @@ private slots:
                 QVERIFY(!controller.canUnlock());
                 client.acknowledge();
                 QVERIFY(controller.canUnlock());
+        }
+
+        void handledAlertWaitsForConfirmedUnlock()
+        {
+                Authentication backend;
+                SessionController session(backend);
+                Client client;
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController applications(catalog);
+                WindowController windows(session, applications, client);
+                NotificationController alerts;
+                connect(&session, &SessionController::stateChanged, &alerts,
+                        [&] { alerts.setLocked(session.isLocked()); });
+                connect(&alerts, &NotificationController::applicationRequested,
+                        &windows, &WindowController::requestApplication);
+                QSignalSpy launches(&alerts, &NotificationController::applicationRequested);
+                emit client.modeChanged(Client::Mode::Managed);
+                client.beginLock(1);
+                client.acknowledge();
+
+                QVERIFY(alerts.post({"a", "Alarm", "Check", NotificationController::Priority::Critical}));
+                alerts.handle();
+                QVERIFY(!alerts.current());
+                QCOMPARE(backend.request, 0);
+                windows.requestUnlock("wrong");
+                backend.finish(Authentication::Result::REJECTED);
+                QVERIFY(session.isLocked());
+                QVERIFY(launches.isEmpty());
+                windows.requestUnlock("password");
+                backend.finish(Authentication::Result::SUCCESS);
+                QVERIFY(session.isLocked());
+                QVERIFY(launches.isEmpty());
+                client.acknowledge();
+                QCOMPARE(launches.count(), 1);
+                QCOMPARE(launches.first().first().toString(), QStringLiteral("a"));
+                QCOMPARE(applications.applicationState("a")->state, ApplicationController::State::Starting);
         }
 
         void lockCancelsPendingUnlock()

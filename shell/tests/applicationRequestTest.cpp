@@ -14,6 +14,8 @@
 #include <QListView>
 #include <QPointer>
 #include <QProcess>
+#include <QPushButton>
+#include <QStringListModel>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -114,6 +116,26 @@ class ApplicationRequestTest : public QObject
         }
 
 private slots:
+        void logoutFromLauncher()
+        {
+                QStringListModel applications({"Example"});
+                ShellWindow window(applications);
+                QSignalSpy logouts(&window, &ShellWindow::logoutRequested);
+                auto *logout = window.findChild<QPushButton *>("logoutButton");
+                QVERIFY(logout);
+                window.show();
+                QVERIFY(!logout->isVisible());
+                window.setLocked(false);
+                auto *list = window.findChild<QListView *>("applicationList");
+                QTRY_VERIFY(list->hasFocus());
+                QTest::keyClick(list, Qt::Key_Tab);
+                QTRY_VERIFY(logout->hasFocus());
+                QTest::keyClick(logout, Qt::Key_Return);
+                QCOMPARE(logouts.count(), 1);
+                window.setLocked(true);
+                QVERIFY(!logout->isVisible());
+        }
+
         void failedLaunchRecovery_data() { policyData(); }
 
         void failedLaunchRecovery()

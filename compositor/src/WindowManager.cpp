@@ -147,6 +147,7 @@ public:
                 if (desktop)
                         weston_desktop_destroy(desktop);
                 if (layersInitialized) {
+                        weston_layer_fini(&notificationLayer);
                         weston_layer_fini(&visibleLayer);
                         weston_layer_fini(&hiddenLayer);
                         weston_layer_fini(&backgroundLayer);
@@ -203,10 +204,12 @@ private:
         {
                 weston_layer_init(&backgroundLayer, compositor);
                 weston_layer_init(&visibleLayer, compositor);
+                weston_layer_init(&notificationLayer, compositor);
                 weston_layer_init(&hiddenLayer, compositor);
                 layersInitialized = true;
                 weston_layer_set_position(&backgroundLayer, WESTON_LAYER_POSITION_BACKGROUND);
                 weston_layer_set_position(&visibleLayer, WESTON_LAYER_POSITION_FULLSCREEN);
+                weston_layer_set_position(&notificationLayer, WESTON_LAYER_POSITION_TOP_UI);
                 weston_layer_set_position(&hiddenLayer, WESTON_LAYER_POSITION_HIDDEN);
                 weston_layer_unset_position(&hiddenLayer);
         }
@@ -380,6 +383,25 @@ private:
                 return false;
         }
 
+        ControlResult registerNotification(wl_client *client, wl_resource *resource) override
+        {
+                if (!registeredShell || !authorize(client) || wl_resource_get_client(resource) != client)
+                        return ControlResult::Rejected;
+                const auto shell = clientIdentity(client);
+                if (!shell)
+                        return ControlResult::Rejected;
+                for (const auto &[handle, window] : windows) {
+                        if (weston_desktop_surface_get_surface(handle)->resource != resource)
+                                continue;
+                        if (!window->id || window->parent || window->id == registeredShell
+                            || !identities.registerNotification(*shell, *window->id))
+                                return ControlResult::Rejected;
+                        apply();
+                        return ControlResult::Success;
+                }
+                return ControlResult::NotReady;
+        }
+
         std::uint32_t capabilities() const override
         {
                 return MOSAIC_WINDOW_MANAGER_V1_CAPABILITY_LOCK_ENFORCEMENT
@@ -434,6 +456,7 @@ private:
         void releaseControl() override
         {
                 registeredShell.reset();
+                identities.clearNotification();
                 policy.requestLock();
                 resetFocus();
                 apply();
@@ -649,7 +672,8 @@ private:
                         seat->focused.reset();
         }
 
-        bool allowedFocus(weston_surface *surface) const
+        bool allowedFocus(weston_surface *surface,
+                          std::optional<WindowId> requiredWindow = std::nullopt) const
         {
                 if (!surface)
                         return false;
@@ -660,7 +684,8 @@ private:
                 while (desktopSurface) {
                         const auto it = windows.find(desktopSurface);
                         if (it != windows.end())
-                                return it->second->visible;
+                                return it->second->visible
+                                       && (!requiredWindow || it->second->id == requiredWindow);
                         desktopSurface = weston_desktop_surface_get_parent(desktopSurface);
                 }
                 return false;
@@ -685,7 +710,9 @@ private:
                 auto *keyboard = weston_seat_get_keyboard(seat.handle);
                 if (!keyboard)
                         return;
-                if (seat.focused == focusedWindow && allowedFocus(keyboard->focus))
+                const auto requiredWindow = focusedWindow == identities.notificationWindow()
+                                                    ? identities.notificationWindow() : std::nullopt;
+                if (seat.focused == focusedWindow && allowedFocus(keyboard->focus, requiredWindow))
                         return;
                 const bool previous = applying;
                 applying = true;
@@ -740,6 +767,7 @@ private:
                 if (identity && !valid)
                         identity->owner = WindowOwner::Unassigned;
                 if (identity && identity->owner == WindowOwner::Shell
+                    && window.id != identities.notificationWindow()
                     && (!registeredShell || !belongsToRegisteredShell(window)))
                         identity->owner = WindowOwner::Unassigned;
                 return identity;
@@ -781,7 +809,8 @@ private:
                 auto *surface = weston_desktop_surface_get_surface(window.desktop);
                 const bool ready = weston_surface_has_content(surface) && surface->width > 0
                                    && surface->height > 0;
-                policy.updateWindow(*window.id, {*identity, geometry.width, geometry.height, ready});
+                policy.updateWindow(*window.id, {*identity, geometry.width, geometry.height, ready,
+                                                 window.id == identities.notificationWindow()});
         }
 
         Window *findWindow(WindowId id) const
@@ -813,18 +842,27 @@ private:
                 positionWindow(window, placement.geometry);
                 window.visible = placement.visible;
                 mapWindowContent(window);
-                moveWindowToLayer(window, placement.visible ? visibleLayer : hiddenLayer);
+                auto &layer = window.id == identities.notificationWindow() ? notificationLayer : visibleLayer;
+                moveWindowToLayer(window, placement.visible ? layer : hiddenLayer);
                 setWindowActivated(window, placement.focused);
         }
 
         void configureWindow(Window &window, const WindowPlacement &placement)
         {
-                if (window.fullscreen != placement.fullscreen) {
-                        weston_desktop_surface_set_fullscreen(window.desktop, placement.fullscreen);
-                        window.fullscreen = placement.fullscreen;
+                const bool notification = identities.notificationWindow() && window.id == identities.notificationWindow();
+                const bool fullscreen = placement.fullscreen;
+                if (window.fullscreen != fullscreen) {
+                        weston_desktop_surface_set_fullscreen(window.desktop, fullscreen);
+                        window.fullscreen = fullscreen;
                 }
-                const auto &geometry = placement.geometry;
-                if (geometry.width > 0 && geometry.height > 0
+                // A zero configure size lets the notification client choose its card size
+                auto geometry = placement.geometry;
+                if (notification && output) {
+                        const auto content = weston_desktop_surface_get_geometry(window.desktop);
+                        geometry.width = content.width > output->width ? output->width : 0;
+                        geometry.height = content.height > output->height ? output->height : 0;
+                }
+                if ((notification || (geometry.width > 0 && geometry.height > 0))
                     && (window.configuredWidth != geometry.width
                         || window.configuredHeight != geometry.height)) {
                         weston_desktop_surface_set_size(
@@ -881,7 +919,7 @@ private:
         std::optional<WindowId> registeredShell;
         weston_desktop *desktop = nullptr;
         weston_output *output = nullptr;
-        weston_layer backgroundLayer{}, visibleLayer{}, hiddenLayer{};
+        weston_layer backgroundLayer{}, visibleLayer{}, notificationLayer{}, hiddenLayer{};
         std::map<wl_client *, std::unique_ptr<Client>> clients;
         std::map<weston_desktop_surface *, std::unique_ptr<Window>> windows;
         std::map<weston_seat *, std::unique_ptr<Seat>> seats;

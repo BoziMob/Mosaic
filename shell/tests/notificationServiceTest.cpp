@@ -106,9 +106,9 @@ private slots:
                 });
                 QTRY_VERIFY_WITH_TIMEOUT(daemon.canReadLine() || daemon.state() == QProcess::NotRunning,
                                          3000);
-                const auto address = QString::fromUtf8(daemon.readLine().trimmed());
+                auto address = QString::fromUtf8(daemon.readLine().trimmed());
                 QVERIFY2(!address.isEmpty(), daemon.readAllStandardError().constData());
-                const auto client = QDBusConnection::connectToBus(address, "notification-client");
+                auto client = QDBusConnection::connectToBus(address, "notification-client");
                 const auto disconnect = qScopeGuard([] {
                         QDBusConnection::disconnectFromBus("notification-client");
                 });
@@ -116,7 +116,7 @@ private slots:
                 QTRY_VERIFY_WITH_TIMEOUT(
                         client.interface()->isServiceRegistered(QStringLiteral("org.mosaic.Notifications")).value(),
                         5000);
-                const Mosaic::NotificationClient proxy("example", client);
+                Mosaic::NotificationClient proxy("example", client);
                 const auto errorName = [](const QDBusPendingReply<> &reply) {
                         if (!QTest::qWaitFor([&] { return reply.isFinished(); }, 1500))
                                 return QStringLiteral("D-Bus call timed out");
@@ -161,6 +161,28 @@ private slots:
                 QCOMPARE(notifications.current()->appId, QStringLiteral("example"));
                 QCOMPARE(notifications.current()->title, QStringLiteral("Title"));
                 QCOMPARE(notifications.current()->priority, NotificationController::Priority::Normal);
+
+                daemon.terminate();
+                QVERIFY(daemon.waitForFinished());
+                QTRY_VERIFY(!client.isConnected());
+                QDBusConnection::disconnectFromBus("notification-client");
+                daemon.start();
+                QVERIFY(daemon.waitForStarted());
+                QTRY_VERIFY_WITH_TIMEOUT(daemon.canReadLine() || daemon.state() == QProcess::NotRunning,
+                                         3000);
+                address = QString::fromUtf8(daemon.readLine().trimmed());
+                QVERIFY2(!address.isEmpty(), daemon.readAllStandardError().constData());
+                client = QDBusConnection::connectToBus(address, "notification-client");
+                QVERIFY(client.isConnected());
+                QTRY_VERIFY_WITH_TIMEOUT(
+                        client.interface()->isServiceRegistered(QStringLiteral("org.mosaic.Notifications")).value(),
+                        5000);
+                proxy = Mosaic::NotificationClient("example", client);
+                QCOMPARE(errorName(proxy.post("Recovered", "After restart", Mosaic::Priority::Critical)),
+                         QString());
+                QCOMPARE(notifications.current()->title, QStringLiteral("Recovered"));
+                notifications.close();
+                QCOMPARE(notifications.current()->title, QStringLiteral("Title"));
                 notifications.close();
 
                 for (int i = 0; i < 17; ++i)

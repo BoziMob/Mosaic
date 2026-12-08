@@ -3,7 +3,6 @@
 #include "ApplicationCatalog.h"
 #include "NotificationController.h"
 #include <QDBusConnection>
-#include <QTimer>
 
 #include <algorithm>
 
@@ -31,6 +30,8 @@ NotificationService::NotificationService(
         const ApplicationCatalog &catalog, NotificationController &notifications)
         : catalog(catalog), notifications(notifications)
 {
+        registrationRetryTimer.setSingleShot(true);
+        connect(&registrationRetryTimer, &QTimer::timeout, this, &NotificationService::attemptRegistration);
         attemptRegistration();
 }
 
@@ -43,15 +44,26 @@ void NotificationService::attemptRegistration()
 {
         const auto name = QString::fromLatin1(connectionName);
         auto bus = QDBusConnection::connectToBus(QDBusConnection::SystemBus, name);
-        if (bus.isConnected() && registerOnBus(bus))
+        if (bus.isConnected() && registerOnBus(bus)
+            && bus.connect(QString(), QStringLiteral("/org/freedesktop/DBus/Local"),
+                           QStringLiteral("org.freedesktop.DBus.Local"),
+                           QStringLiteral("Disconnected"), this, SLOT(handleDisconnection()))) {
+                registrationRetryDelayMs = 250;
                 return;
+        }
 
         QDBusConnection::disconnectFromBus(name);
         if (registrationRetryDelayMs == 250)
                 qWarning() << "Could not register org.mosaic.Notifications. Retrying."
                            << bus.lastError().message();
-        QTimer::singleShot(registrationRetryDelayMs, this, &NotificationService::attemptRegistration);
+        registrationRetryTimer.start(registrationRetryDelayMs);
         registrationRetryDelayMs = qMin(registrationRetryDelayMs * 2, maximumRetryDelayMs);
+}
+
+void NotificationService::handleDisconnection()
+{
+        QDBusConnection::disconnectFromBus(QString::fromLatin1(connectionName));
+        registrationRetryTimer.start(0);
 }
 
 bool NotificationService::registerOnBus(QDBusConnection &bus)

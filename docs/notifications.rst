@@ -49,7 +49,9 @@ service account:
 
 Press **Close** on the **Inspection required** card to dismiss it and leave
 Example Application stopped. Run the command again and press **Handle** to
-open the application. While locked, **Handle** waits for a successful unlock.
+open the application. While locked, **Handle** dismisses the card and returns focus
+to the password field. After successful login, the shell opens the application
+from the last alert you chose to handle.
 
 Native editor setup
 -------------------

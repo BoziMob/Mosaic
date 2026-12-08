@@ -73,7 +73,7 @@ int main(int argc, char *argv[])
                          &notifications, &NotificationController::close);
         QObject::connect(&overlay, &NotificationCard::handleRequested,
                          &notifications, &NotificationController::handle);
-        QObject::connect(&notifications, &NotificationController::authenticationRequested,
+        QObject::connect(&notifications, &NotificationController::passwordFocusRequested,
                          &window, &ShellWindow::focusPassword);
         const auto presentNotification = [&] {
                 const auto alert = notifications.current();

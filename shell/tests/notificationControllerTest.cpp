@@ -45,13 +45,14 @@ private slots:
         void remembersExactAlertWhileLocked()
         {
                 NotificationController controller;
-                QSignalSpy authentication(&controller, &NotificationController::authenticationRequested);
+                QSignalSpy authentication(&controller, &NotificationController::passwordFocusRequested);
                 QSignalSpy requested(&controller, &NotificationController::applicationRequested);
                 QVERIFY(controller.post(alert("normal", Priority::Normal)));
                 QVERIFY(!controller.current());
                 QVERIFY(controller.post(alert("chosen", Priority::Critical)));
                 controller.handle();
                 QCOMPARE(authentication.count(), 1);
+                QVERIFY(!controller.current());
                 QVERIFY(controller.post(alert("newer", Priority::Critical)));
                 controller.setLocked(true);
                 QVERIFY(requested.isEmpty());
@@ -64,16 +65,25 @@ private slots:
                 QCOMPARE(controller.current()->appId, QStringLiteral("normal"));
         }
 
-        void closeCancelsDeferredHandle()
+        void latestHandledApplicationSurvivesClosingAnotherAlert()
         {
                 NotificationController controller;
                 QSignalSpy requested(&controller, &NotificationController::applicationRequested);
-                QVERIFY(controller.post(alert("chosen", Priority::Critical)));
+                QVERIFY(controller.post(alert("third", Priority::Critical)));
+                QVERIFY(controller.post(alert("second", Priority::Critical)));
+                QVERIFY(controller.post(alert("first", Priority::Critical)));
                 controller.handle();
+                QCOMPARE(controller.current()->appId, QStringLiteral("second"));
+                controller.handle();
+                QCOMPARE(controller.current()->appId, QStringLiteral("third"));
                 controller.close();
-                controller.setLocked(false);
-                QVERIFY(requested.isEmpty());
                 QVERIFY(!controller.current());
+                QVERIFY(requested.isEmpty());
+                controller.setLocked(false);
+                controller.setLocked(true);
+                controller.setLocked(false);
+                QCOMPARE(requested.count(), 1);
+                QCOMPARE(requested.first().first().toString(), QStringLiteral("second"));
         }
 
         void queuesAreBoundedIndependently()

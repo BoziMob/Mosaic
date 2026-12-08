@@ -30,22 +30,12 @@ public:
 
 signals:
         void currentChanged();
-        void authenticationRequested();
+        void passwordFocusRequested();
         void applicationRequested(const QString &id);
 
 private:
-        struct Entry
-        {
-                quint64 id;
-                Alert alert;
-        };
-
-        [[nodiscard]] const Entry *currentEntry() const;
-        void openApplication(const Entry &entry);
-
-        QList<Entry> normal;
-        QList<Entry> critical;
-        quint64 lastNotificationId = 0;
-        std::optional<quint64> pendingHandle;
+        QList<Alert> normal;
+        QList<Alert> critical;
+        std::optional<QString> pendingApplication;
         bool locked = true;
 };

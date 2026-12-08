@@ -1,5 +1,6 @@
 #include "WindowController.h"
 #include "ApplicationCatalog.h"
+#include "NotificationController.h"
 #include "sessionController.h"
 #include <QDir>
 #include <QFile>
@@ -143,6 +144,42 @@ private slots:
                 QVERIFY(!controller.canUnlock());
                 client.acknowledge();
                 QVERIFY(controller.canUnlock());
+        }
+
+        void handledAlertWaitsForConfirmedUnlock()
+        {
+                Authentication backend;
+                SessionController session(backend);
+                Client client;
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController applications(catalog);
+                WindowController windows(session, applications, client);
+                NotificationController alerts;
+                connect(&session, &SessionController::stateChanged, &alerts,
+                        [&] { alerts.setLocked(session.isLocked()); });
+                connect(&alerts, &NotificationController::applicationRequested,
+                        &windows, &WindowController::requestApplication);
+                QSignalSpy launches(&alerts, &NotificationController::applicationRequested);
+                emit client.modeChanged(Client::Mode::Managed);
+                client.beginLock(1);
+                client.acknowledge();
+
+                QVERIFY(alerts.post({"a", "Alarm", "Check", NotificationController::Priority::Critical}));
+                alerts.handle();
+                QVERIFY(!alerts.current());
+                QCOMPARE(backend.request, 0);
+                windows.requestUnlock("wrong");
+                backend.finish(Authentication::Result::REJECTED);
+                QVERIFY(session.isLocked());
+                QVERIFY(launches.isEmpty());
+                windows.requestUnlock("password");
+                backend.finish(Authentication::Result::SUCCESS);
+                QVERIFY(session.isLocked());
+                QVERIFY(launches.isEmpty());
+                client.acknowledge();
+                QCOMPARE(launches.count(), 1);
+                QCOMPARE(launches.first().first().toString(), QStringLiteral("a"));
+                QCOMPARE(applications.applicationState("a")->state, ApplicationController::State::Starting);
         }
 
         void lockCancelsPendingUnlock()

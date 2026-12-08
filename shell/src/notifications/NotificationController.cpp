@@ -1,6 +1,6 @@
 #include "NotificationController.h"
 
-#include <algorithm>
+#include <utility>
 
 bool NotificationController::post(const Alert &alert)
 {
@@ -11,31 +11,23 @@ bool NotificationController::post(const Alert &alert)
         if (queue.size() >= capacityPerPriority)
                 return false;
 
-        const Entry entry{++lastNotificationId, alert};
         if (urgent) {
-                queue.prepend(entry);
+                critical.prepend(alert);
                 emit currentChanged();
         } else {
-                queue.append(entry);
-                if (currentEntry() == &queue.constLast())
+                normal.append(alert);
+                if (normal.size() == 1 && critical.isEmpty() && !locked)
                         emit currentChanged();
         }
         return true;
 }
 
-const NotificationController::Entry *NotificationController::currentEntry() const
-{
-        if (!critical.isEmpty())
-                return &critical.constFirst();
-        if (!locked && !normal.isEmpty())
-                return &normal.constFirst();
-        return nullptr;
-}
-
 std::optional<NotificationController::Alert> NotificationController::current() const
 {
-        if (const auto *entry = currentEntry())
-                return entry->alert;
+        if (!critical.isEmpty())
+                return critical.first();
+        if (!locked && !normal.isEmpty())
+                return normal.first();
         return std::nullopt;
 }
 
@@ -44,51 +36,35 @@ void NotificationController::setLocked(const bool locked)
         if (this->locked == locked)
                 return;
         this->locked = locked;
-        if (pendingHandle && !locked) {
-                const auto entry
-                        = std::find_if(critical.cbegin(), critical.cend(), [this](const Entry &item) {
-                                  return item.id == pendingHandle;
-                          });
-                if (entry != critical.cend()) {
-                        openApplication(*entry);
-                        return;
-                }
-                pendingHandle.reset();
-        }
+        const auto selected = std::exchange(pendingApplication, std::nullopt);
         emit currentChanged();
+        if (!locked && selected)
+                emit applicationRequested(*selected);
 }
 
 void NotificationController::close()
 {
-        const auto *entry = currentEntry();
-        if (!entry)
+        if (!critical.isEmpty()) {
+                critical.removeFirst();
+        } else if (!locked && !normal.isEmpty()) {
+                normal.removeFirst();
+        } else {
                 return;
-        if (pendingHandle == entry->id)
-                pendingHandle.reset();
-        auto &queue = entry->alert.priority == Priority::Critical ? critical : normal;
-        queue.removeFirst();
+        }
         emit currentChanged();
 }
 
 void NotificationController::handle()
 {
-        const auto *entry = currentEntry();
-        if (!entry)
+        const auto alert = current();
+        if (!alert)
                 return;
         if (locked) {
-                pendingHandle = entry->id;
-                emit authenticationRequested();
-                return;
+                pendingApplication = alert->appId;
+                close();
+                emit passwordFocusRequested();
+        } else {
+                close();
+                emit applicationRequested(alert->appId);
         }
-        openApplication(*entry);
-}
-
-void NotificationController::openApplication(const Entry &entry)
-{
-        const QString appId = entry.alert.appId;
-        auto &queue = entry.alert.priority == Priority::Critical ? critical : normal;
-        queue.removeIf([id = entry.id](const Entry &item) { return item.id == id; });
-        pendingHandle.reset();
-        emit currentChanged();
-        emit applicationRequested(appId);
 }

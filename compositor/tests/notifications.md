@@ -51,7 +51,8 @@ post() {
 5. Press Super+L during an alert. Only the lock screen and eligible critical
    card should be visible. Close outstanding cards, then post a normal alert
    while locked and confirm it waits. Post a critical alert and choose Handle.
-   A wrong password must leave the device locked. After successful unlock,
+   Confirm the card disappears, the password field keeps its text and receives focus,
+   and the app stays stopped. A wrong password must leave the device locked. After successful unlock,
    confirm the app opens and the pending normal alert becomes available.
 6. Repeat at 480×272 and 272×480 logical output sizes. Check the full card,
    both buttons and password field are reachable. Record unavailable input

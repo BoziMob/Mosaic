@@ -14,7 +14,7 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         , password(new QLineEdit)
         , clock(new QLabel)
         , error(new QLabel)
-        , lockLayout(new QVBoxLayout)
+        , lockLayout(new QBoxLayout(QBoxLayout::LeftToRight))
         , notification(new NotificationCard(this))
 {
         setWindowTitle(tr("Mosaic"));
@@ -23,15 +23,20 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
                       "QLineEdit { border: 2px solid gainsboro; padding: 12px; }");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
+        pages->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         layout->addWidget(pages);
         auto *lock = new QWidget;
         lock->setLayout(lockLayout);
         lockLayout->setContentsMargins(20, 20, 20, 20);
         lockLayout->setSpacing(16);
-        lockLayout->addStretch(1);
+        auto *form = new QVBoxLayout;
+        form->setSpacing(16);
+        lockLayout->addLayout(form, 1);
+        lockLayout->addWidget(notification, 1);
+        form->addStretch(1);
         clock->setAlignment(Qt::AlignCenter);
         clock->setStyleSheet("font-size: 64px;");
-        lockLayout->addWidget(clock);
+        form->addWidget(clock);
         password->setObjectName("password");
         password->setMaximumWidth(320);
         password->setAlignment(Qt::AlignCenter);
@@ -40,12 +45,12 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
         password->setEchoMode(QLineEdit::Password);
         password->setInputMethodHints(
                 Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
-        lockLayout->addWidget(password, 0, Qt::AlignHCenter);
+        form->addWidget(password, 0, Qt::AlignHCenter);
         error->setObjectName("authenticationError");
         error->setWordWrap(true);
         error->setAlignment(Qt::AlignCenter);
-        lockLayout->addWidget(error);
-        lockLayout->addStretch(1);
+        form->addWidget(error);
+        form->addStretch(1);
         pages->addWidget(lock);
         pages->addWidget(launcher);
         connect(launcher,
@@ -74,18 +79,23 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
                 emit unlockRequested(input);
                 password->setFocus();
         });
-        setLocked(true);
+        password->setFocus();
 }
 
 void ShellWindow::setLocked(bool locked)
 {
+        if (this->locked == locked)
+                return;
         this->locked = locked;
         pages->setCurrentIndex(locked ? 0 : 1);
         password->clear();
         if (locked) {
+                lockLayout->addWidget(notification, 1);
                 password->setFocus();
                 refreshClock();
         } else {
+                lockLayout->removeWidget(notification);
+                notification->setParent(this);
                 clockTimer.stop();
                 launcher->setFocus();
         }
@@ -94,6 +104,8 @@ void ShellWindow::setLocked(bool locked)
 
 void ShellWindow::setUnlockEnabled(const bool enabled)
 {
+        if (password->isEnabled() == enabled)
+                return;
         password->setEnabled(enabled);
         if (enabled && locked)
                 password->setFocus();
@@ -102,7 +114,6 @@ void ShellWindow::setUnlockEnabled(const bool enabled)
 void ShellWindow::setErrorMessage(const QString &message)
 {
         error->setText(message);
-        layoutNotification();
 }
 
 void ShellWindow::setApplicationStates(const QList<ApplicationPresentationState> &states)
@@ -126,7 +137,6 @@ void ShellWindow::showNotification(const QString &title, const QString &descript
 void ShellWindow::clearNotification()
 {
         notification->hide();
-        layoutNotification();
 }
 
 void ShellWindow::focusPassword()
@@ -136,25 +146,16 @@ void ShellWindow::focusPassword()
 
 void ShellWindow::layoutNotification()
 {
-        const bool showing = !notification->isHidden();
-        const bool showPasswordAboveCard = showing && locked;
-        if (showPasswordAboveCard != clock->isHidden()) {
-                clock->setVisible(!showPasswordAboveCard);
-                password->setStyleSheet(showPasswordAboveCard ? "font-size: 22px; padding: 4px;"
-                                                               : "font-size: 34px;");
-                lockLayout->setStretch(0, showPasswordAboveCard ? 0 : 1);
-                lockLayout->setContentsMargins(20, showPasswordAboveCard ? 8 : 20, 20, 20);
-                lockLayout->setSpacing(showPasswordAboveCard ? 4 : 16);
-        }
-        if (!showing)
+        if (locked) {
+                lockLayout->setDirection(width() > height() ? QBoxLayout::LeftToRight
+                                                            : QBoxLayout::TopToBottom);
                 return;
-
-        int verticalMargin = 12;
-        if (showPasswordAboveCard)
-                verticalMargin += password->sizeHint().height() + error->sizeHint().height();
+        }
+        if (notification->isHidden())
+                return;
         const int cardWidth = qBound(1, width() - 24, 400);
         const int cardHeight = qMin(notification->preferredHeight(cardWidth),
-                                    qMax(1, height() - 2 * verticalMargin));
+                                    qMax(1, height() - 24));
         notification->setGeometry((width() - cardWidth) / 2, (height() - cardHeight) / 2,
                                   cardWidth, cardHeight);
 }
@@ -171,7 +172,7 @@ void ShellWindow::refreshClock()
 void ShellWindow::showEvent(QShowEvent *event)
 {
         QWidget::showEvent(event);
-        setLocked(locked);
+        refreshClock();
 }
 
 void ShellWindow::hideEvent(QHideEvent *event)

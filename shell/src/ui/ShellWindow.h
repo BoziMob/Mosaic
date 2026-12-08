@@ -11,7 +11,7 @@ class QAbstractItemModel;
 class QLabel;
 class QLineEdit;
 class QStackedWidget;
-class QVBoxLayout;
+class QBoxLayout;
 
 class ShellWindow : public QWidget
 {
@@ -52,7 +52,7 @@ private:
         QLineEdit *password;
         QLabel *clock;
         QLabel *error;
-        QVBoxLayout *lockLayout;
+        QBoxLayout *lockLayout;
         NotificationCard *notification;
         QTimer clockTimer;
 };

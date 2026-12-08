@@ -1,10 +1,8 @@
 # Mosaic
 
 A lightweight Linux system shell built with Qt 6 Widgets for industrial
-embedded devices.
+embedded devices, where it's easy to add custom Qt applicatios to run with minimal configuration.
 
 ## Documentation
 
-- [Documentation index](docs/index.rst)
-- [Build guide](docs/building.rst)
-- [Build and publish documentation](docs/documentation.rst)
+The documentation is hosted [here](https://pages.git.ntnu.no/sindrelm/Mosaic/index.html).

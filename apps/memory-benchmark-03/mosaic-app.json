@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "memory-benchmark-03",
+  "name": "Memory Benchmark 03",
+  "version": "0.1.0",
+  "enabled": true,
+  "include_in_prod": false,
+  "license": "GPL-3.0-only",
+  "license_file": "LICENSE",
+  "app": {
+    "ui_toolkit": "widgets",
+    "source_dir": "app",
+    "executable": "memory-benchmark-03",
+    "arguments": ["--memory-mib", "24"]
+  }
+}

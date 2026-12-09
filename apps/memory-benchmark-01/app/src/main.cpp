@@ -1,5 +1,10 @@
 #include <QApplication>
+#include <QByteArray>
+#include <QCommandLineParser>
 #include <QLabel>
+
+#include <cstdlib>
+#include <new>
 
 int main(int argc, char *argv[])
 {
@@ -7,7 +12,34 @@ int main(int argc, char *argv[])
     const auto id = QStringLiteral(MOSAIC_APP_ID);
     QApplication::setDesktopFileName(id);
 
-    QLabel window(id);
+    constexpr int maxMemoryMiB = 32;
+    constexpr qsizetype bytesPerMiB = 1024 * 1024;
+    const QCommandLineOption memoryOption(
+            QStringLiteral("memory-mib"),
+            QStringLiteral("Private memory to retain, from 1 to %1 MiB").arg(maxMemoryMiB),
+            QStringLiteral("MiB"),
+            QStringLiteral("24"));
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    parser.addOption(memoryOption);
+    parser.process(app);
+
+    bool parsed = false;
+    const int memoryMiB = parser.value(memoryOption).toInt(&parsed);
+    if (!parsed || memoryMiB < 1 || memoryMiB > maxMemoryMiB) {
+        qCritical("--memory-mib must be an integer from 1 to %d", maxMemoryMiB);
+        return EXIT_FAILURE;
+    }
+
+    QByteArray payload;
+    try {
+        payload = QByteArray(memoryMiB * bytesPerMiB, 'M');
+    } catch (const std::bad_alloc &) {
+        qCritical("Could not allocate %d MiB of benchmark memory", memoryMiB);
+        return EXIT_FAILURE;
+    }
+
+    QLabel window(QStringLiteral("%1\n%2 MiB private memory").arg(id).arg(memoryMiB));
     window.setWindowTitle(id);
     window.setAlignment(Qt::AlignCenter);
     window.resize(320, 120);

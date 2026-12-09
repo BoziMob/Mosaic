@@ -13,6 +13,15 @@
     "executable": "pet-simulator-application",
     "arguments": []
   },
+  "services": [
+    {
+      "id": "pet",
+      "source_dir": "services/pet",
+      "unit": "services/pet/systemd/pet-simulator.service",
+      "start": "boot",
+      "notifications": true
+    }
+  ],
   "profiles": {
     "dev": {
       "settings": {

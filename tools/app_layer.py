@@ -93,7 +93,7 @@ inherit qt6-cmake
 
 DEPENDS += "{' '.join(build_dependencies)}"
 RDEPENDS:${{PN}} += "{' '.join(runtime_dependencies)}"
-EXTRA_OECMAKE += "-DMOSAIC_APP_EXECUTABLE={manifest.app.executable}"
+EXTRA_OECMAKE += "-DMOSAIC_APP_EXECUTABLE={manifest.app.executable} -DMOSAIC_APP_ID={manifest.id}"
 
 python mosaic_install_app_metadata() {{
     import json

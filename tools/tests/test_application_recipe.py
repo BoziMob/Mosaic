@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import textwrap
@@ -26,11 +27,13 @@ def manifest(tmp_path: Path) -> Manifest:
         project(example LANGUAGES CXX)
         include(GNUInstallDirs)
         add_executable(internal_target main.cpp)
+        target_compile_definitions(internal_target PRIVATE MOSAIC_APP_ID="${MOSAIC_APP_ID}")
         set_target_properties(internal_target PROPERTIES OUTPUT_NAME "${MOSAIC_APP_EXECUTABLE}")
         install(TARGETS internal_target RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
         install(FILES resource.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/mosaic/apps/example")
         '''), encoding="utf-8")
-    (source / "main.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
+    (source / "main.cpp").write_text(
+        '#include <cstdio>\nint main() { std::puts(MOSAIC_APP_ID); }\n', encoding="utf-8")
     (source / "resource.txt").write_text("Application resource\n", encoding="utf-8")
     (bundle / "LICENSE").write_text("Synthetic test license\n", encoding="utf-8")
     path = bundle / "mosaic-app.json"
@@ -88,7 +91,8 @@ def test_recipe_and_no_writes(manifest: Manifest, toolkit: str) -> None:
     assert f'DEPENDS += "{build}"' in recipe
     assert f'RDEPENDS:${{PN}} += "{runtime}"' in recipe
     assert "qtwayland-plugins" not in recipe
-    assert 'EXTRA_OECMAKE += "-DMOSAIC_APP_EXECUTABLE=visible-app"' in recipe
+    assert ('EXTRA_OECMAKE += "-DMOSAIC_APP_EXECUTABLE=visible-app -DMOSAIC_APP_ID=example"'
+            in recipe)
     assert 'do_install[postfuncs] += "mosaic_install_app_metadata"' in recipe
     assert 'FILES:${PN} += "${datadir}/mosaic/apps/example"' in recipe
     assert not re.search(r"^do_(configure|compile|install).*\(\)", recipe, re.M)
@@ -239,10 +243,12 @@ def test_bundle_root_source_and_nested_license(manifest: Manifest) -> None:
 def test_native_cmake_install(manifest: Manifest, tmp_path: Path) -> None:
     build = tmp_path / "cmake-build"
     stage = tmp_path / "image"
+    recipe = render_application_files(manifest)[0][1]
+    cmake_options = shlex.split(re.search(r'^EXTRA_OECMAKE \+= "(.*)"$', recipe, re.M)[1])
     subprocess.run([
         "cmake", "-S", str(manifest.app.source_dir), "-B", str(build),
         "-DCMAKE_INSTALL_PREFIX=/usr", "-DCMAKE_INSTALL_BINDIR=bin",
-        "-DCMAKE_INSTALL_DATADIR=share", f"-DMOSAIC_APP_EXECUTABLE={manifest.app.executable}",
+        "-DCMAKE_INSTALL_DATADIR=share", *cmake_options,
     ], check=True, capture_output=True, text=True)
     subprocess.run(["cmake", "--build", str(build)], check=True, capture_output=True, text=True)
     subprocess.run(["cmake", "--install", str(build)], env={**os.environ, "DESTDIR": str(stage)},
@@ -251,6 +257,7 @@ def test_native_cmake_install(manifest: Manifest, tmp_path: Path) -> None:
     assert executable.is_file() and os.access(executable, os.X_OK)
     assert not (stage / "usr/bin/internal_target").exists()
     assert (stage / "usr/share/mosaic/apps/example/resource.txt").read_text() == "Application resource\n"
-    recipe = render_application_files(manifest)[0][1]
     metadata = read_metadata(install_metadata(recipe, stage))
     assert metadata["applications"][0]["code"] == "/usr/bin/visible-app"
+    result = subprocess.run([str(executable)], check=True, capture_output=True, text=True)
+    assert result.stdout.strip() == metadata["id"]

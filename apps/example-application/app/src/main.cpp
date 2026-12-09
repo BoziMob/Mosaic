@@ -9,7 +9,7 @@
 int main(int argc, char *argv[])
 {
         QApplication app(argc, argv);
-        QApplication::setDesktopFileName(QStringLiteral("example-application"));
+        QApplication::setDesktopFileName(QStringLiteral(MOSAIC_APP_ID));
         QCommandLineParser parser;
         parser.addHelpOption();
         const QCommandLineOption telemetryFileOption(

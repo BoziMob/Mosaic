@@ -1,7 +1,9 @@
 #include <QApplication>
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QCommandLineParser>
 #include <QLabel>
+#include <QTimer>
 
 #include <cstdlib>
 #include <new>
@@ -44,5 +46,19 @@ int main(int argc, char *argv[])
     window.setAlignment(Qt::AlignCenter);
     window.resize(320, 120);
     window.show();
+
+    const QByteArrayView workload(payload);
+    qsizetype nextOffset = 0;
+    volatile quint16 lastChecksum = 0;
+    QTimer timer;
+    QObject::connect(&timer, &QTimer::timeout, &app, [workload, &nextOffset, &lastChecksum] {
+        // Make each checksum result observable to the compiler
+        lastChecksum = qChecksum(workload.sliced(nextOffset, bytesPerMiB));
+        nextOffset += bytesPerMiB;
+        if (nextOffset == workload.size())
+            nextOffset = 0;
+    });
+    timer.start(1000);
+
     return app.exec();
 }

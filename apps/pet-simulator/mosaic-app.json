@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "pet-simulator-application",
+  "name": "Pet Simulator Application",
+  "version": "0.1.0",
+  "enabled": true,
+  "include_in_prod": true,
+  "license": "GPL-3.0-only",
+  "license_file": "LICENSE",
+  "app": {
+    "ui_toolkit": "widgets",
+    "source_dir": "app",
+    "executable": "pet-simulator-application",
+    "arguments": []
+  },
+  "services": [
+    {
+      "id": "pet",
+      "source_dir": "services/pet",
+      "unit": "services/pet/systemd/pet-simulator.service",
+      "start": "boot",
+      "notifications": true
+    }
+  ],
+  "profiles": {
+    "dev": {
+      "settings": {
+        "log_level": "debug"
+      }
+    },
+    "prod": {
+      "settings": {
+        "log_level": "warning"
+      }
+    }
+  }
+}

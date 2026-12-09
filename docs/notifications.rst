@@ -33,6 +33,25 @@ wait until unlock. Critical alerts take precedence and can appear while locked.
 A post can fail if the caller lacks permission, the application ID is unknown,
 the text is invalid or the queue for that priority is full.
 
+Rust services
+-------------
+
+For a Cargo service in ``apps/<app>/services/<service>/``, add the shared client:
+
+.. code-block:: toml
+
+   [dependencies]
+   mosaic-notifications = { path = "../../../../shell/rust/mosaic-notifications" }
+
+Regenerate ``Cargo.lock`` after adding the dependency.
+
+.. code-block:: rust
+
+   use mosaic_notifications::{NotificationClient, Priority};
+
+   let client = NotificationClient::new("pet-simulator-application");
+   client.post("Feed me!", "Your pet is hungry.", Priority::Critical)?;
+
 Post from Example Application
 -----------------------------
 

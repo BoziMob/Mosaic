@@ -10,6 +10,7 @@
   "app": {
     "ui_toolkit": "widgets",
     "source_dir": "app",
-    "executable": "memory-benchmark-06"
+    "executable": "memory-benchmark-06",
+    "arguments": ["--memory-mib", "24"]
   }
 }

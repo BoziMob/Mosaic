@@ -12,6 +12,8 @@ if __package__:
 else:
     from app_manifest import Manifest, Service
 
+RUST_CLIENTS_DIR = Path(__file__).resolve().parents[1] / "shell/rust"
+
 
 def _recipe_path(
     manifest: Manifest, field: str, path: Path, *, is_unit_path: bool = False,
@@ -141,7 +143,13 @@ def render_service_files(manifest: Manifest, service: Service) -> list[tuple[Pat
     ]
 
     package = f"mosaic-service-{manifest.id}-{service.id}"
-    unpacked_bundle = "${UNPACKDIR}/" + bundle.name
+    rust_notifications = service.build_system == "cargo" and service.notifications
+    unpacked_bundle = "${UNPACKDIR}/" + ("apps/" if rust_notifications else "") + bundle.name
+    search_paths = f"{bundle.parent.as_posix()}:"
+    source_uri = f"file://{bundle.name};unpack=0"
+    if rust_notifications:
+        search_paths += f"{RUST_CLIENTS_DIR.as_posix()}:"
+        source_uri += ";subdir=apps file://mosaic-notifications;unpack=0;subdir=shell/rust"
     build_class = "qt6-cmake" if service.qt else service.build_system
     user_class = " useradd" if service.notifications else ""
 
@@ -149,8 +157,8 @@ def render_service_files(manifest: Manifest, service: Service) -> list[tuple[Pat
 LICENSE = "{manifest.license}"
 LIC_FILES_CHKSUM = "file://{unpacked_bundle}/{license_file};md5={checksum}"
 
-FILESEXTRAPATHS:prepend := "{bundle.parent.as_posix()}:"
-SRC_URI = "file://{bundle.name};unpack=0"
+FILESEXTRAPATHS:prepend := "{search_paths}"
+SRC_URI = "{source_uri}"
 S = "{unpacked_bundle}/{source}"
 
 inherit {build_class} pkgconfig systemd{user_class}

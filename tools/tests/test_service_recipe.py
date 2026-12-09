@@ -212,12 +212,61 @@ def test_crates_are_sorted_deduplicated_and_local_packages_are_omitted(bundle: P
     assert render(bundle) == recipe
 
 
-def stage_units(recipe: str, bundle: Path, stage: Path) -> None:
+def stage_units(recipe: str, bundle: Path, stage: Path, unpack_dir: Path | None = None) -> None:
     body = re.search(r"do_install:append\(\) \{\n(.*?)\n\}", recipe, re.S)[1]
-    for variable, value in {"UNPACKDIR": str(bundle.parent), "D": str(stage),
+    for variable, value in {"UNPACKDIR": str(unpack_dir or bundle.parent), "D": str(stage),
                             "systemd_system_unitdir": "/usr/lib/systemd/system"}.items():
         body = body.replace("${" + variable + "}", value)
     subprocess.run(["sh", "-eu", "-c", body], check=True, capture_output=True, text=True)
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="Cargo is not installed")
+def test_rust_notification_client_is_available_after_unpack(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cargo(bundle, [
+        {"name": "worker", "version": "1.0.0", "dependencies": ["mosaic-notifications"]},
+        {"name": "mosaic-notifications", "version": "0.1.0"},
+    ])
+    with (bundle / "service/Cargo.toml").open("a") as manifest:
+        manifest.write('[dependencies]\nmosaic-notifications = { path = "../../../shell/rust/mosaic-notifications" }\n')
+    (bundle / "service/src").mkdir()
+    (bundle / "service/src/main.rs").write_text(
+        'fn main() { println!("{}", mosaic_notifications::identity()); }\n')
+    data = json.loads((bundle / "mosaic-app.json").read_text())
+    data["services"][0]["notifications"] = True
+    update(bundle, services=data["services"])
+
+    clients = tmp_path / "clients"
+    library = clients / "mosaic-notifications"
+    (library / "src").mkdir(parents=True)
+    (library / "Cargo.toml").write_text(
+        '[package]\nname = "mosaic-notifications"\nversion = "0.1.0"\nedition = "2021"\n')
+    (library / "src/lib.rs").write_text('pub fn identity() -> &\'static str { "shared client" }\n')
+    monkeypatch.setattr("tools.app_layer.RUST_CLIENTS_DIR", clients)
+    recipe = render(bundle)
+    assert 'inherit cargo pkgconfig systemd useradd' in recipe
+
+    unpack = tmp_path / "unpacked"
+    search = re.search(r'^FILESEXTRAPATHS:prepend := "(.*)"$', recipe, re.M)[1].strip(":").split(":")
+    uris = re.search(r'^SRC_URI = "(.*)"$', recipe, re.M)[1].split()
+    for uri in uris:
+        name, *parameters = uri.removeprefix("file://").split(";")
+        options = dict(parameter.split("=", 1) for parameter in parameters)
+        source = next(Path(path) / name for path in search if (Path(path) / name).is_dir())
+        shutil.copytree(source, unpack / options.get("subdir", "") / name)
+    source = Path(re.search(r'^S = "(.*)"$', recipe, re.M)[1].replace("${UNPACKDIR}", str(unpack)))
+    target = tmp_path / "target"
+    subprocess.run(["cargo", "build", "--frozen", "--offline", "--manifest-path",
+                    str(source / "Cargo.toml"), "--target-dir", str(target)],
+                   env={**os.environ, "CARGO_HOME": str(tmp_path / "cargo-home")},
+                   check=True, capture_output=True, text=True)
+    result = subprocess.run([str(target / "debug/worker")], check=True, capture_output=True, text=True)
+    assert result.stdout.strip() == "shared client"
+    stage = tmp_path / "stage"
+    stage_units(recipe, bundle, stage, unpack)
+    assert (stage / "usr/lib/systemd/system/worker.service").read_bytes() == (bundle / "worker.service").read_bytes()
+    assert (stage / "usr/lib/systemd/system/worker.service.d/mosaic-notifications.conf").is_file()
 
 
 def test_notification_opt_in_installs_service_account_dropin(bundle: Path, tmp_path: Path) -> None:

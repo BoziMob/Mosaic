@@ -10,6 +10,13 @@ qt_add_executable(pet_simulator_application
     src/mainwindow.cpp
     src/mainwindow.h
 )
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/pet.png")
+    qt_add_resources(pet_simulator_application "pet_resources"
+        PREFIX "/pet-simulator"
+        BASE resources
+        FILES resources/pet.png
+    )
+endif()
 target_link_libraries(pet_simulator_application PRIVATE Qt6::Widgets)
 set_target_properties(pet_simulator_application PROPERTIES
     OUTPUT_NAME "${MOSAIC_APP_EXECUTABLE}")

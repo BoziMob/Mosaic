@@ -2,6 +2,7 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPixmap>
 #include <QPushButton>
 #include <QVBoxLayout>
 
@@ -12,6 +13,12 @@ MainWindow::MainWindow(QWidget *parent)
 
     auto *content = new QWidget(this);
     auto *layout = new QVBoxLayout(content);
+    auto *image = new QLabel(content);
+    const QPixmap photo(":/pet-simulator/pet.png");
+    if (!photo.isNull())
+        image->setPixmap(photo.scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    image->setAlignment(Qt::AlignCenter);
+    image->setVisible(!photo.isNull());
     auto *status = new QLabel(tr("Your pet is ready."), content);
     status->setAlignment(Qt::AlignCenter);
     status->setWordWrap(true);
@@ -25,6 +32,7 @@ MainWindow::MainWindow(QWidget *parent)
     buttons->addStretch();
 
     layout->addStretch();
+    layout->addWidget(image);
     layout->addWidget(status);
     layout->addLayout(buttons);
     layout->addStretch();

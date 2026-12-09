@@ -141,29 +141,48 @@ CMake build and installation
 ----------------------------
 
 Use ``MOSAIC_APP_EXECUTABLE`` as the executable target's ``OUTPUT_NAME``. Mosaic
-sets it from ``app.executable``. Install the target into
+sets it from ``app.executable`` and supplies ``MOSAIC_APP_ID`` from the manifest's
+top-level ``id``. Install the target into
 ``${CMAKE_INSTALL_BINDIR}`` and required resources into
 ``${CMAKE_INSTALL_DATADIR}/mosaic/apps/<id>``. For example, an application with ID
-``example``, ``main.cpp``, and ``resources/`` can use:
+``example`` and an ``app/`` source directory containing ``main.cpp`` and
+``resources/`` can use:
 
 .. code-block:: cmake
 
-   cmake_minimum_required(VERSION 3.16)
+   cmake_minimum_required(VERSION 3.19)
    project(example LANGUAGES CXX)
    include(GNUInstallDirs)
    find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+   qt_standard_project_setup(REQUIRES 6.5)
 
    set(MOSAIC_APP_EXECUTABLE "example" CACHE STRING "Installed application name")
+   if(NOT DEFINED MOSAIC_APP_ID)
+       set(manifest "${CMAKE_CURRENT_SOURCE_DIR}/../mosaic-app.json")
+       set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+       file(READ "${manifest}" manifest_contents)
+       string(JSON MOSAIC_APP_ID GET "${manifest_contents}" id)
+   endif()
+
    qt_add_executable(example_target main.cpp)
    target_link_libraries(example_target PRIVATE Qt6::Widgets)
+   target_compile_definitions(example_target PRIVATE MOSAIC_APP_ID="${MOSAIC_APP_ID}")
    set_target_properties(example_target PROPERTIES
        OUTPUT_NAME "${MOSAIC_APP_EXECUTABLE}")
    install(TARGETS example_target RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
    install(DIRECTORY resources/
-       DESTINATION "${CMAKE_INSTALL_DATADIR}/mosaic/apps/example")
+       DESTINATION "${CMAKE_INSTALL_DATADIR}/mosaic/apps/${MOSAIC_APP_ID}")
 
-This example uses ``ui_toolkit: "widgets"``. Its ``main.cpp`` creates a
-``QApplication`` and shows a widget. For ``ui_toolkit: "quick"``, replace the Qt
+The fallback reads the same manifest for native builds and requires CMake 3.19.
+Set Qt's identity after creating the application:
+
+.. code-block:: cpp
+
+   QApplication app(argc, argv);
+   QGuiApplication::setDesktopFileName(QStringLiteral(MOSAIC_APP_ID));
+
+This example uses ``ui_toolkit: "widgets"`` and shows a widget.
+For ``ui_toolkit: "quick"``, replace the Qt
 discovery and executable setup above with:
 
 .. code-block:: cmake
@@ -176,7 +195,7 @@ discovery and executable setup above with:
        QML_FILES Main.qml)
    target_link_libraries(example_target PRIVATE Qt6::Quick)
 
-Keep the same output-name and installation rules. The Quick entry point creates
+Keep the same identity definition, output-name and installation rules. The Quick entry point creates
 a ``QGuiApplication`` and ``QQmlApplicationEngine``, then loads ``Example.Main``
 with ``engine.loadFromModule("Example", "Main")``. Declare additional Qt modules
 in CMake when used.

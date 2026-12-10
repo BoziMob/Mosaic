@@ -3,6 +3,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListView>
+#include <QScroller>
 #include <QVBoxLayout>
 
 ApplicationListWidget::ApplicationListWidget(QAbstractItemModel &model, QWidget *parent)
@@ -19,8 +20,9 @@ ApplicationListWidget::ApplicationListWidget(QAbstractItemModel &model, QWidget 
         list->setObjectName("applicationList");
         list->setModel(&applicationModel);
         list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
         list->installEventFilter(this);
-        list->viewport()->installEventFilter(this);
+        QScroller::grabGesture(list->viewport(), QScroller::TouchGesture);
         list->setStyleSheet("QListView { font-size: 24px; } QListView::item { padding: 12px; }");
         layout->addWidget(list);
 
@@ -28,6 +30,24 @@ ApplicationListWidget::ApplicationListWidget(QAbstractItemModel &model, QWidget 
         emptyState->setAlignment(Qt::AlignCenter);
         emptyState->setWordWrap(true);
         layout->addWidget(emptyState);
+
+        connect(list, &QListView::pressed, this, [this] { scrollGesture = false; });
+        connect(QScroller::scroller(list->viewport()),
+                &QScroller::stateChanged,
+                this,
+                [this](QScroller::State state) {
+                        if (state == QScroller::Pressed)
+                                scrollGesture = false;
+                        else if (state == QScroller::Dragging || state == QScroller::Scrolling)
+                                scrollGesture = true;
+                });
+        connect(list, &QListView::clicked, this, [this](const QModelIndex &index) {
+                if (scrollGesture)
+                        return;
+                const QString id = applicationId(index);
+                if (!id.isEmpty())
+                        emit applicationRequested(id);
+        });
 
         connect(&model,
                 &QAbstractItemModel::modelReset,
@@ -47,17 +67,6 @@ ApplicationListWidget::ApplicationListWidget(QAbstractItemModel &model, QWidget 
 
 bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
 {
-        if (watched == list->viewport()) {
-                switch (event->type()) {
-                case QEvent::MouseButtonPress:
-                case QEvent::MouseButtonRelease:
-                case QEvent::MouseButtonDblClick:
-                case QEvent::Wheel:
-                        return true;
-                default:
-                        break;
-                }
-        }
         if (watched != list || event->type() != QEvent::KeyPress)
                 return QWidget::eventFilter(watched, event);
 
@@ -68,7 +77,7 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
         if (keyEvent->isAutoRepeat())
                 return true;
 
-        const QString id = currentApplicationId();
+        const QString id = applicationId(list->currentIndex());
         if (id.isEmpty())
                 return true;
 
@@ -80,9 +89,8 @@ bool ApplicationListWidget::eventFilter(QObject *watched, QEvent *event)
         return true;
 }
 
-QString ApplicationListWidget::currentApplicationId() const
+QString ApplicationListWidget::applicationId(const QModelIndex &index) const
 {
-        const auto index = list->currentIndex();
         if (!index.isValid() || index.model() != &applicationModel)
                 return {};
         const int idRole = applicationModel.roleNames().key("id", -1);

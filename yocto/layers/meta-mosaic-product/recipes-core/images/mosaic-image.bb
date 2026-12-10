@@ -10,7 +10,8 @@ IMAGE_INSTALL:append = " packagegroup-mosaic packagegroup-mosaic-apps"
 SYSTEMD_DEFAULT_TARGET = "graphical.target"
 IMAGE_FEATURES:append:mosaic-dev = " tools-debug dbg-pkgs"
 IMAGE_FEATURES:append:mosaic-prod = " read-only-rootfs"
-IMAGE_FEATURES:remove:mosaic-prod = " tools-debug dbg-pkgs"
+IMAGE_FEATURES:remove:mosaic-prod = "tools-debug dbg-pkgs \
+    allow-empty-password empty-root-password allow-root-login serial-autologin-root"
 
 # Allow console access for devolpment.
 IMAGE_FEATURES:append:mosaic-dev = " empty-root-password serial-autologin-root"

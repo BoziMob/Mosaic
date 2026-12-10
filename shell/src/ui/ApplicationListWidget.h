@@ -6,6 +6,7 @@
 class QAbstractItemModel;
 class QLabel;
 class QListView;
+class QModelIndex;
 
 class ApplicationListWidget : public QWidget
 {
@@ -22,10 +23,11 @@ protected:
         bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-        [[nodiscard]] QString currentApplicationId() const;
+        [[nodiscard]] QString applicationId(const QModelIndex &index) const;
         void refreshEmptyState();
 
         QAbstractItemModel &applicationModel;
         QListView *list;
         QLabel *emptyState;
+        bool scrollGesture = false;
 };

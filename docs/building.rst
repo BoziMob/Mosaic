@@ -251,9 +251,10 @@ preserved during package upgrades.
 
 Under ``mosaic-shell.service``, the authenticated user is ``mosaic``. The current
 product recipe provisions that account's password, and the service permits PAM's
-password-checking helper. Set the device password with ``passwd mosaic`` from
-the root console. The graphical shell continues running as ``mosaic`` after
-unlocking.
+password-checking helper. On a dev image, set the device password with
+``passwd mosaic`` from the root console. The prod image mounts its root
+filesystem read-only, so provision the password when building the image.
+The graphical shell continues running as ``mosaic`` after unlocking.
 
 Add another machine
 -------------------

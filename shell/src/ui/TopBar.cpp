@@ -13,7 +13,7 @@ TopBar::TopBar()
         setObjectName("topBar");
         setAttribute(Qt::WA_ShowWithoutActivating);
         resize(480, 48);
-        setStyleSheet("QWidget { background: white; color: black; font-size: 20px; }"
+        setStyleSheet("QWidget { background: #f0f3f6; color: black; font-size: 20px; }"
                       "QPushButton { border: 1px solid black; padding: 0 12px; }"
                       "QPushButton:pressed { background: black; color: white; }");
 

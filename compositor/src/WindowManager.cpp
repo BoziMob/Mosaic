@@ -147,6 +147,7 @@ public:
                 if (desktop)
                         weston_desktop_destroy(desktop);
                 if (layersInitialized) {
+                        weston_layer_fini(&topBarLayer);
                         weston_layer_fini(&notificationLayer);
                         weston_layer_fini(&visibleLayer);
                         weston_layer_fini(&hiddenLayer);
@@ -205,11 +206,13 @@ private:
                 weston_layer_init(&backgroundLayer, compositor);
                 weston_layer_init(&visibleLayer, compositor);
                 weston_layer_init(&notificationLayer, compositor);
+                weston_layer_init(&topBarLayer, compositor);
                 weston_layer_init(&hiddenLayer, compositor);
                 layersInitialized = true;
                 weston_layer_set_position(&backgroundLayer, WESTON_LAYER_POSITION_BACKGROUND);
                 weston_layer_set_position(&visibleLayer, WESTON_LAYER_POSITION_FULLSCREEN);
                 weston_layer_set_position(&notificationLayer, WESTON_LAYER_POSITION_TOP_UI);
+                weston_layer_set_position(&topBarLayer, WESTON_LAYER_POSITION_TOP_UI);
                 weston_layer_set_position(&hiddenLayer, WESTON_LAYER_POSITION_HIDDEN);
                 weston_layer_unset_position(&hiddenLayer);
         }
@@ -731,7 +734,13 @@ private:
                         return;
                 const auto requiredWindow = focusedWindow == identities.notificationWindow()
                                                     ? identities.notificationWindow() : std::nullopt;
-                if (seat.focused == focusedWindow && allowedFocus(keyboard->focus, requiredWindow))
+                const auto barId = identities.topBarWindow();
+                const auto *bar = barId ? findWindow(*barId) : nullptr;
+                const bool barHasFocus = bar && keyboard->focus
+                                         && weston_surface_get_main_surface(keyboard->focus)
+                                                    == bar->view->surface;
+                if (!barHasFocus && seat.focused == focusedWindow
+                    && allowedFocus(keyboard->focus, requiredWindow))
                         return;
                 const bool previous = applying;
                 applying = true;
@@ -786,9 +795,9 @@ private:
                 if (identity && !valid)
                         identity->owner = WindowOwner::Unassigned;
                 if (identity && identity->owner == WindowOwner::Shell
-                    && (window.id == identities.topBarWindow()
-                        || (window.id != identities.notificationWindow()
-                            && (!registeredShell || !belongsToRegisteredShell(window)))))
+                    && window.id != identities.topBarWindow()
+                    && window.id != identities.notificationWindow()
+                    && (!registeredShell || !belongsToRegisteredShell(window)))
                         identity->owner = WindowOwner::Unassigned;
                 return identity;
         }
@@ -829,8 +838,14 @@ private:
                 auto *surface = weston_desktop_surface_get_surface(window.desktop);
                 const bool ready = weston_surface_has_content(surface) && surface->width > 0
                                    && surface->height > 0;
-                policy.updateWindow(*window.id, {*identity, geometry.width, geometry.height, ready,
-                                                 window.id == identities.notificationWindow()});
+                policy.updateWindow(
+                        *window.id,
+                        {*identity,
+                         geometry.width,
+                         geometry.height,
+                         ready,
+                         window.id == identities.notificationWindow(),
+                         window.id == identities.topBarWindow()});
         }
 
         Window *findWindow(WindowId id) const
@@ -856,14 +871,22 @@ private:
                 }
         }
 
+        weston_layer &windowLayer(const Window &window)
+        {
+                if (window.id == identities.topBarWindow())
+                        return topBarLayer;
+                if (window.id == identities.notificationWindow())
+                        return notificationLayer;
+                return visibleLayer;
+        }
+
         void applyWindowPlacement(Window &window, const WindowPlacement &placement)
         {
                 configureWindow(window, placement);
                 positionWindow(window, placement.geometry);
                 window.visible = placement.visible;
                 mapWindowContent(window);
-                auto &layer = window.id == identities.notificationWindow() ? notificationLayer : visibleLayer;
-                moveWindowToLayer(window, placement.visible ? layer : hiddenLayer);
+                moveWindowToLayer(window, placement.visible ? windowLayer(window) : hiddenLayer);
                 setWindowActivated(window, placement.focused);
         }
 
@@ -879,8 +902,9 @@ private:
                 auto geometry = placement.geometry;
                 if (notification && output) {
                         const auto content = weston_desktop_surface_get_geometry(window.desktop);
-                        geometry.width = content.width > output->width ? output->width : 0;
-                        geometry.height = content.height > output->height ? output->height : 0;
+                        const auto area = policy.workArea();
+                        geometry.width = content.width > area.width ? area.width : 0;
+                        geometry.height = content.height > area.height ? area.height : 0;
                 }
                 if ((notification || (geometry.width > 0 && geometry.height > 0))
                     && (window.configuredWidth != geometry.width
@@ -899,13 +923,17 @@ private:
                 position.c.x = geometry.x - content.x;
                 position.c.y = geometry.y - content.y;
                 weston_view_set_position(window.view, position);
-                if (output)
+                if (output) {
+                        const auto bounds = window.id == identities.topBarWindow()
+                                                    ? geometry
+                                                    : policy.workArea();
                         weston_view_set_mask(
                                 window.view,
-                                static_cast<int>(output->pos.c.x - position.c.x),
-                                static_cast<int>(output->pos.c.y - position.c.y),
-                                output->width,
-                                output->height);
+                                static_cast<int>(bounds.x - position.c.x),
+                                static_cast<int>(bounds.y - position.c.y),
+                                bounds.width,
+                                bounds.height);
+                }
                 weston_view_set_output(window.view, output);
         }
 
@@ -939,7 +967,8 @@ private:
         std::optional<WindowId> registeredShell;
         weston_desktop *desktop = nullptr;
         weston_output *output = nullptr;
-        weston_layer backgroundLayer{}, visibleLayer{}, notificationLayer{}, hiddenLayer{};
+        weston_layer backgroundLayer{}, visibleLayer{}, notificationLayer{}, topBarLayer{},
+                hiddenLayer{};
         std::map<wl_client *, std::unique_ptr<Client>> clients;
         std::map<weston_desktop_surface *, std::unique_ptr<Window>> windows;
         std::map<weston_seat *, std::unique_ptr<Seat>> seats;

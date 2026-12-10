@@ -5,42 +5,28 @@ This layer owns Mosaic product images, distro profiles, application selection,
 and machine integration. It uses the upstream revisions pinned by the repository
 and targets Yocto Project 6.0 (wrynose).
 
-QEMU session
-============
+Graphical session
+=================
 
-The packagegroup-mosaic append selects mosaic-session only for qemuarm64.
-Both qemu-dev and qemu-prod use 512 MiB RAM and the upstream virtio GPU,
-USB keyboard, and USB tablet configuration. STM32 profiles include the shell
-without this graphical startup package.
+The QEMU and STM32MP135F-DK images include mosaic-session and boot to
+graphical.target in both dev and prod. The QEMU profiles allocate 512 MiB of RAM.
 
-mosaic-session installs and enables mosaic-shell.service on graphical.target.
-The QEMU image boots to graphical.target in both dev and prod profiles.
-The service runs /usr/bin/mosaic-shell as the locked, non-login mosaic account,
-with video and input group membership. A udev rule grants that account
-exclusive access to tty1 and grants the video group read/write access to DRM card0.
-Input access uses the standard udev input group permissions.
+mosaic-weston.service runs Weston as mosaic-weston. Weston owns VT1, accesses
+the display and input devices through seatd, and uses DRM with the Pixman
+software renderer. /etc/mosaic/weston.ini loads the Mosaic window policy module.
 
-The service waits for card0, tty1, and systemd-user-sessions.service. It owns VT1
-and conflicts with getty@tty1.service. The serial console remains available.
-If another process already controls VT1, startup fails instead of waiting for it.
-systemd creates /run/mosaic with mode 0700 and sets XDG_RUNTIME_DIR to that path.
-It also creates /var/lib/mosaic with mode 0750 as HOME and /var/cache/mosaic
-with mode 0700 as XDG_CACHE_HOME. Both persist across service restarts and boots.
+Once Weston is ready, mosaic-shell.service starts the shell in its locked state.
+The shell and its user applications run as mosaic and connect to the same
+Wayland display. /etc/mosaic/session.env selects Qt's Wayland platform and
+software rendering for Qt Quick applications.
 
-/etc/mosaic/session.env selects LinuxFB with DRM dumb buffers for CPU raster
-painting and QT_QUICK_BACKEND=software for Quick applications. The display
-driver must support dumb buffers. The session owns the display directly and
-does not compose independent application processes.
+Systemd creates the shell's runtime, home, and cache directories at /run/mosaic,
+/var/lib/mosaic, and /var/cache/mosaic. The prod profile mounts the root filesystem
+read-only and uses volatile storage for /var/lib and /var/cache.
 
-QEMU no longer enables the OpenGL distro feature. The session selects Qt
-platform plugins and DejaVu Sans without explicit Mesa drivers or QML packages.
-Qt packages remain upstream aggregates with their normal dependencies and
-recommendations. STM32 startup policy is unchanged.
+Both services log to journald and restart on failure. Inspect the current boot
+with:
 
-Output goes to journald. Failed processes restart after two seconds, with at most
-five starts in a 60-second interval. After correcting a persistent failure, use
-systemctl reset-failed mosaic-shell.service and restart the service.
+  journalctl -b -u mosaic-weston.service -u mosaic-shell.service
 
-See ../../../docs/building.rst for configuration, diagnostics, and the Linux
-builder acceptance procedure. Image builds and graphical boot acceptance have
-not been verified locally.
+See ../../../docs/building.rst for build commands and target verification.

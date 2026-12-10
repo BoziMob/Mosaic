@@ -28,6 +28,7 @@ struct PolicyWindow
         int height = 0;
         bool ready = false;
         bool notification = false;
+        bool topBar = false;
 };
 
 struct WindowPlacement
@@ -42,6 +43,8 @@ struct WindowPlacement
 class WindowPolicy
 {
 public:
+        static constexpr int topBarHeight = 48;
+
         void setOutput(std::optional<WindowGeometry> output);
         void updateWindow(WindowId id, PolicyWindow window);
         void removeWindow(WindowId id);
@@ -52,9 +55,13 @@ public:
         [[nodiscard]] bool isLocked() const;
         [[nodiscard]] bool allowsHiddenFrameCallbacks(WindowId id) const;
         [[nodiscard]] WindowLockStatus lockStatus() const { return lock; }
+        [[nodiscard]] WindowGeometry workArea() const;
         [[nodiscard]] std::vector<WindowPlacement> placements() const;
 
 private:
+        static bool isShellSurface(const PolicyWindow &window);
+        bool hasReadyTopBar() const;
+        WindowGeometry topBarGeometry() const;
         bool belongsToSelection(const WindowIdentity &window, bool applicationReady) const;
         bool visible(WindowId id, bool applicationReady) const;
         WindowGeometry geometry(WindowId id) const;

@@ -69,7 +69,6 @@ ShellWindow::ShellWindow(QAbstractItemModel &applications, QWidget *parent)
                 &ShellWindow::notificationCloseRequested);
         connect(notification, &NotificationCard::handleRequested, this,
                 &ShellWindow::notificationHandleRequested);
-        connect(launcher, &LauncherPage::logoutRequested, this, &ShellWindow::logoutRequested);
         clockTimer.setSingleShot(true);
         clockTimer.setTimerType(Qt::PreciseTimer);
         connect(&clockTimer, &QTimer::timeout, this, &ShellWindow::refreshClock);

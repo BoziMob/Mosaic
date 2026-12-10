@@ -21,7 +21,6 @@ signals:
         void applicationRequested(const QString &id);
         void applicationStopRequested(const QString &id);
         void homeRequested();
-        void logoutRequested();
 
 protected:
         bool eventFilter(QObject *watched, QEvent *event) override;

@@ -53,10 +53,12 @@ int main(int argc, char *argv[])
                 &windowController,
                 &WindowController::requestUnlock);
         QObject::connect(
-                &window,
-                &ShellWindow::logoutRequested,
+                &topBar,
+                &TopBar::logoutRequested,
                 &windowController,
                 &WindowController::requestLock);
+        QObject::connect(
+                &topBar, &TopBar::homeRequested, &windowController, &WindowController::requestHome);
         const auto selectApplication = [&](const QString &id) {
                 if (!windowController.canLaunchApplications())
                         return;
@@ -167,12 +169,17 @@ int main(int argc, char *argv[])
                 window.setLocked(session.isLocked());
                 window.setUnlockEnabled(windowController.canUnlock());
                 notifications.setLocked(session.isLocked());
+                topBar.setApplicationVisible(windowController.isApplicationVisible());
+                topBar.setVisible(
+                        windowClient.supportsTopBar() && windowController.canLaunchApplications());
         };
 
         QObject::connect(&session, &SessionController::stateChanged, &window, refreshSession);
         QObject::connect(&windowController, &WindowController::stateChanged, &window, refreshSession);
+        QObject::connect(&windowClient, &WindowControlClient::modeChanged, &topBar, refreshSession);
         QObject::connect(&windowController, &WindowController::lockScreenRequested, &window, [&] {
                 window.setLocked(true);
+                topBar.hide();
         });
         QObject::connect(&session, &SessionController::errorMsgChanged, &window, [&] {
                 window.setErrorMessage(session.getErrorMsg());
@@ -183,7 +190,7 @@ int main(int argc, char *argv[])
 
         window.setErrorMessage(session.getErrorMsg());
         window.show();
-        windowClient.start(window, overlay);
+        windowClient.start(window, overlay, &topBar);
 
         NotificationService notificationService(catalog, notifications);
 

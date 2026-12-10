@@ -1,6 +1,7 @@
 #include "ApplicationCatalog.h"
 #include "ApplicationController.h"
 #include "ApplicationProcessRunner.h"
+#include "BatteryStatus.h"
 #include "NotificationCard.h"
 #include "NotificationController.h"
 #include "NotificationService.h"
@@ -35,6 +36,9 @@ int main(int argc, char *argv[])
         WifiStatus wifi;
         QObject::connect(&wifi, &WifiStatus::connectedChanged, &topBar, &TopBar::setWifiConnected);
         topBar.setWifiConnected(wifi.isConnected());
+        BatteryStatus battery;
+        QObject::connect(&battery, &BatteryStatus::statusChanged, &topBar, &TopBar::setBatteryStatus);
+        topBar.setBatteryStatus(battery.percentage(), battery.isCharging());
         NotificationCard overlay;
         overlay.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         overlay.setAttribute(Qt::WA_ShowWithoutActivating);

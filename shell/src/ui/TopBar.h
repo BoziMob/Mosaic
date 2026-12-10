@@ -15,6 +15,7 @@ public:
 
         void setApplicationVisible(bool visible);
         void setWifiConnected(bool connected);
+        void setBatteryStatus(int percentage, bool charging);
 
 signals:
         void logoutRequested();
@@ -29,6 +30,7 @@ private:
 
         QLabel *clock;
         QLabel *wifi;
+        QLabel *battery;
         QPushButton *closeButton;
         QTimer clockTimer;
 };

@@ -45,6 +45,7 @@ install(FILES cmake/MosaicNotificationsConfig.cmake
 install(FILES include/mosaic/NotificationClient.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/mosaic")
 
 qt_add_library(shell-core STATIC
+    src/power/BatteryStatus.cpp src/power/BatteryStatus.h
     src/applicationManager/ApplicationProcessRunner.cpp src/applicationManager/ApplicationProcessRunner.h
     src/applicationManager/ApplicationController.cpp src/applicationManager/ApplicationController.h
     src/applicationManager/ApplicationCatalog.cpp src/applicationManager/ApplicationCatalog.h
@@ -52,7 +53,7 @@ qt_add_library(shell-core STATIC
     src/notifications/NotificationController.cpp src/notifications/NotificationController.h
     src/session/sessionController.cpp src/session/sessionController.h
     src/auth/AuthenticationBackend.h)
-target_include_directories(shell-core PUBLIC src/applicationManager src/notifications src/session src/auth)
+target_include_directories(shell-core PUBLIC src/applicationManager src/notifications src/session src/auth src/power)
 target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
@@ -113,6 +114,10 @@ target_compile_options(app PRIVATE -Wall -Wextra)
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 6.7 REQUIRED COMPONENTS Test)
+    qt_add_executable(battery-status-test tests/batteryStatusTest.cpp)
+    target_link_libraries(battery-status-test PRIVATE shell-core Qt6::Test)
+    add_test(NAME battery-status COMMAND battery-status-test)
+
     qt_add_executable(top-bar-test tests/topBarTest.cpp)
     target_link_libraries(top-bar-test PRIVATE shell-ui Qt6::Test)
     add_test(NAME top-bar COMMAND top-bar-test -platform offscreen -style Fusion)

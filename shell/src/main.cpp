@@ -6,6 +6,7 @@
 #include "NotificationService.h"
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
+#include "TopBar.h"
 #include "WindowControlClient.h"
 #include "WindowController.h"
 #include "sessionController.h"
@@ -29,6 +30,7 @@ int main(int argc, char *argv[])
         NotificationController notifications;
 
         ShellWindow window(catalog);
+        TopBar topBar;
         NotificationCard overlay;
         overlay.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         overlay.setAttribute(Qt::WA_ShowWithoutActivating);

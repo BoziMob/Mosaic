@@ -383,7 +383,10 @@ private:
                 return false;
         }
 
-        ControlResult registerNotification(wl_client *client, wl_resource *resource) override
+        enum class ShellSurface { Notification, TopBar };
+
+        ControlResult registerShellSurface(
+                wl_client *client, wl_resource *resource, ShellSurface role)
         {
                 if (!registeredShell || !authorize(client) || wl_resource_get_client(resource) != client)
                         return ControlResult::Rejected;
@@ -393,13 +396,28 @@ private:
                 for (const auto &[handle, window] : windows) {
                         if (weston_desktop_surface_get_surface(handle)->resource != resource)
                                 continue;
-                        if (!window->id || window->parent || window->id == registeredShell
-                            || !identities.registerNotification(*shell, *window->id))
+                        if (!window->id || window->parent || window->id == registeredShell)
+                                return ControlResult::Rejected;
+                        const bool accepted
+                                = role == ShellSurface::TopBar
+                                          ? identities.registerTopBar(*shell, *window->id)
+                                          : identities.registerNotification(*shell, *window->id);
+                        if (!accepted)
                                 return ControlResult::Rejected;
                         apply();
                         return ControlResult::Success;
                 }
                 return ControlResult::NotReady;
+        }
+
+        ControlResult registerNotification(wl_client *client, wl_resource *resource) override
+        {
+                return registerShellSurface(client, resource, ShellSurface::Notification);
+        }
+
+        ControlResult registerTopBar(wl_client *client, wl_resource *resource) override
+        {
+                return registerShellSurface(client, resource, ShellSurface::TopBar);
         }
 
         std::uint32_t capabilities() const override
@@ -457,6 +475,7 @@ private:
         {
                 registeredShell.reset();
                 identities.clearNotification();
+                identities.clearTopBar();
                 policy.requestLock();
                 resetFocus();
                 apply();
@@ -767,8 +786,9 @@ private:
                 if (identity && !valid)
                         identity->owner = WindowOwner::Unassigned;
                 if (identity && identity->owner == WindowOwner::Shell
-                    && window.id != identities.notificationWindow()
-                    && (!registeredShell || !belongsToRegisteredShell(window)))
+                    && (window.id == identities.topBarWindow()
+                        || (window.id != identities.notificationWindow()
+                            && (!registeredShell || !belongsToRegisteredShell(window)))))
                         identity->owner = WindowOwner::Unassigned;
                 return identity;
         }

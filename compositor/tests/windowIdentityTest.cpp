@@ -19,6 +19,48 @@ class WindowIdentityTest : public QObject
         }
 
 private slots:
+        void topBarRegistrationIsExclusiveAndFollowsLifetime()
+        {
+                ClientFixture shell, other;
+                QVERIFY(shell.start());
+                QVERIFY(other.start());
+                auto current = service(shell);
+                WindowIdentityRegistry registry([&] { return current; });
+                const auto trusted = registry.addClient(shell.connection());
+                const auto foreign = registry.addClient(other.connection());
+                QVERIFY(trusted && foreign);
+                const auto bar = registry.addWindow(*trusted, "top-bar");
+                const auto replacement = registry.addWindow(*trusted, "top-bar");
+                const auto notification = registry.addWindow(*trusted, "notification");
+                const auto unrelated = registry.addWindow(*foreign, "top-bar");
+                QVERIFY(bar && replacement && notification && unrelated);
+                QVERIFY(!registry.registerTopBar(*trusted, *bar));
+                QVERIFY(registry.authorizeShell(*trusted));
+                QVERIFY(!registry.registerTopBar(*foreign, *unrelated));
+                QVERIFY(!registry.registerTopBar(*trusted, *unrelated));
+                QVERIFY(registry.registerNotification(*trusted, *notification));
+                QVERIFY(!registry.registerTopBar(*trusted, *notification));
+                const auto dialog = registry.addWindow(*trusted, "dialog", WindowRole::Dialog, *bar);
+                QVERIFY(dialog);
+                QVERIFY(!registry.registerTopBar(*trusted, *dialog));
+                QVERIFY(registry.registerTopBar(*trusted, *bar));
+                QVERIFY(registry.registerTopBar(*trusted, *bar));
+                QVERIFY(!registry.registerTopBar(*trusted, *replacement));
+                QVERIFY(!registry.registerNotification(*trusted, *bar));
+                registry.removeWindow(*bar);
+                QVERIFY(!registry.topBarWindow());
+                QVERIFY(registry.notificationWindow() == notification);
+                QVERIFY(registry.registerTopBar(*trusted, *replacement));
+                current = service(shell, 2);
+                QVERIFY(!registry.isShell(*trusted));
+                QVERIFY(!registry.topBarWindow());
+                QVERIFY(!registry.notificationWindow());
+                QVERIFY(registry.authorizeShell(*trusted));
+                QVERIFY(registry.registerTopBar(*trusted, *replacement));
+                registry.removeClient(*trusted);
+                QVERIFY(!registry.topBarWindow());
+        }
+
         void notificationRegistrationFollowsShellAndSurfaceLifetime()
         {
                 ClientFixture shell, other;

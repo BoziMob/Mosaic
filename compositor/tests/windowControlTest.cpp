@@ -3,6 +3,7 @@
 #include "WindowPolicy.h"
 #include "mosaic-window-manager-v1-client-protocol.h"
 
+#include <algorithm>
 #include <cstring>
 #include <poll.h>
 #include <string>
@@ -35,6 +36,11 @@ public:
         {
                 ++requests;
                 return ControlResult::Success;
+        }
+        ControlResult registerTopBar(wl_client *, wl_resource *) override
+        {
+                ++requests;
+                return topBarResult;
         }
         bool registerApplication(wl_client *, const char *id, std::uint64_t run, pid_t) override
         {
@@ -103,6 +109,7 @@ public:
         bool ready = false;
         bool enforceLock = false;
         WindowPolicy locking;
+        ControlResult topBarResult = ControlResult::Success;
         int requests = 0, releases = 0;
 };
 
@@ -128,8 +135,9 @@ public:
                 }
         }
 
-        bool start(bool trusted = true, bool enforceLock = false)
+        bool start(bool trusted = true, bool enforceLock = false, std::uint32_t version = 3)
         {
+                maximumVersion = version;
                 backend.enforceLock = enforceLock;
                 display = wl_display_create();
                 if (!display
@@ -165,7 +173,7 @@ public:
                                                         registry,
                                                         id,
                                                         &mosaic_window_manager_v1_interface,
-                                                        version));
+                                                        std::min(version, self.maximumVersion)));
                                         self.listen();
                                 } else if (std::strcmp(name, "wl_compositor") == 0) {
                                         self.compositor = static_cast<wl_compositor *>(
@@ -325,6 +333,7 @@ private:
         wl_display *display = nullptr, *client = nullptr;
         wl_registry *registry = nullptr;
         wl_compositor *compositor = nullptr;
+        std::uint32_t maximumVersion = 3;
 };
 
 }
@@ -334,6 +343,57 @@ class WindowControlTest : public QObject
         Q_OBJECT
 
 private slots:
+        void topBarRegistration()
+        {
+                Fixture test;
+                QVERIFY(test.start());
+                QCOMPARE(mosaic_window_manager_v1_get_version(test.control), 3u);
+                auto *bar = test.createSurface();
+                QVERIFY(bar);
+                mosaic_window_manager_v1_register_top_bar(test.control, 1, bar);
+                mosaic_window_manager_v1_register_shell(test.control, 2, test.surface);
+                mosaic_window_manager_v1_register_top_bar(test.control, 3, test.surface);
+                test.backend.topBarResult = ControlResult::NotReady;
+                mosaic_window_manager_v1_register_top_bar(test.control, 4, bar);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.results.at(1), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
+                QCOMPARE(test.results.at(2), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                QCOMPARE(test.results.at(3), MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED);
+                QCOMPARE(test.results.at(4), MOSAIC_WINDOW_MANAGER_V1_STATUS_NOT_READY);
+                test.backend.topBarResult = ControlResult::Success;
+                mosaic_window_manager_v1_register_top_bar(test.control, 5, bar);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.results.at(5), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                wl_surface_destroy(bar);
+                QVERIFY(test.roundtrip());
+                QVERIFY(!test.revoked);
+                QCOMPARE(test.backend.releases, 0);
+                auto *replacement = test.createSurface();
+                mosaic_window_manager_v1_register_top_bar(test.control, 6, replacement);
+                QVERIFY(test.roundtrip());
+                QCOMPARE(test.results.at(6), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                wl_surface_destroy(test.surface);
+                test.surface = nullptr;
+                mosaic_window_manager_v1_register_top_bar(test.control, 7, replacement);
+                QVERIFY(test.roundtrip());
+                QVERIFY(test.revoked);
+                QCOMPARE(test.results.at(7), MOSAIC_WINDOW_MANAGER_V1_STATUS_REVOKED);
+                wl_surface_destroy(replacement);
+        }
+
+        void olderClientsStillRegisterShell()
+        {
+                for (std::uint32_t version : {1u, 2u}) {
+                        Fixture test;
+                        QVERIFY(test.start(true, false, version));
+                        QCOMPARE(mosaic_window_manager_v1_get_version(test.control), version);
+                        QVERIFY(test.registerShell());
+                        mosaic_window_manager_v1_activate_shell(test.control, 2);
+                        QVERIFY(test.roundtrip());
+                        QCOMPARE(test.results.at(2), MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS);
+                }
+        }
+
         void notificationRegistration()
         {
                 Fixture test;
@@ -409,8 +469,9 @@ private slots:
                 mosaic_window_manager_v1_activate_shell(test.control, 5);
                 mosaic_window_manager_v1_set_locked(test.control, 6, 1, 0);
                 mosaic_window_manager_v1_register_notification(test.control, 7, test.surface);
+                mosaic_window_manager_v1_register_top_bar(test.control, 8, test.surface);
                 QVERIFY(test.roundtrip());
-                QCOMPARE(test.results.size(), std::size_t(7));
+                QCOMPARE(test.results.size(), std::size_t(8));
                 for (const auto &[serial, status] : test.results)
                         QCOMPARE(status, MOSAIC_WINDOW_MANAGER_V1_STATUS_UNAUTHORIZED);
                 QCOMPARE(test.backend.requests, 0);

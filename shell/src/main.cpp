@@ -1,11 +1,14 @@
 #include "ApplicationCatalog.h"
 #include "ApplicationController.h"
 #include "ApplicationProcessRunner.h"
+#include "BatteryStatus.h"
 #include "NotificationCard.h"
 #include "NotificationController.h"
 #include "NotificationService.h"
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
+#include "TopBar.h"
+#include "WifiStatus.h"
 #include "WindowControlClient.h"
 #include "WindowController.h"
 #include "sessionController.h"
@@ -29,6 +32,13 @@ int main(int argc, char *argv[])
         NotificationController notifications;
 
         ShellWindow window(catalog);
+        TopBar topBar;
+        WifiStatus wifi;
+        QObject::connect(&wifi, &WifiStatus::connectedChanged, &topBar, &TopBar::setWifiConnected);
+        topBar.setWifiConnected(wifi.isConnected());
+        BatteryStatus battery;
+        QObject::connect(&battery, &BatteryStatus::statusChanged, &topBar, &TopBar::setBatteryStatus);
+        topBar.setBatteryStatus(battery.percentage(), battery.isCharging());
         NotificationCard overlay;
         overlay.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         overlay.setAttribute(Qt::WA_ShowWithoutActivating);
@@ -51,10 +61,12 @@ int main(int argc, char *argv[])
                 &windowController,
                 &WindowController::requestUnlock);
         QObject::connect(
-                &window,
-                &ShellWindow::logoutRequested,
+                &topBar,
+                &TopBar::logoutRequested,
                 &windowController,
                 &WindowController::requestLock);
+        QObject::connect(
+                &topBar, &TopBar::homeRequested, &windowController, &WindowController::requestHome);
         const auto selectApplication = [&](const QString &id) {
                 if (!windowController.canLaunchApplications())
                         return;
@@ -165,12 +177,17 @@ int main(int argc, char *argv[])
                 window.setLocked(session.isLocked());
                 window.setUnlockEnabled(windowController.canUnlock());
                 notifications.setLocked(session.isLocked());
+                topBar.setApplicationVisible(windowController.isApplicationVisible());
+                topBar.setVisible(
+                        windowClient.supportsTopBar() && windowController.canLaunchApplications());
         };
 
         QObject::connect(&session, &SessionController::stateChanged, &window, refreshSession);
         QObject::connect(&windowController, &WindowController::stateChanged, &window, refreshSession);
+        QObject::connect(&windowClient, &WindowControlClient::modeChanged, &topBar, refreshSession);
         QObject::connect(&windowController, &WindowController::lockScreenRequested, &window, [&] {
                 window.setLocked(true);
+                topBar.hide();
         });
         QObject::connect(&session, &SessionController::errorMsgChanged, &window, [&] {
                 window.setErrorMessage(session.getErrorMsg());
@@ -181,7 +198,7 @@ int main(int argc, char *argv[])
 
         window.setErrorMessage(session.getErrorMsg());
         window.show();
-        windowClient.start(window, overlay);
+        windowClient.start(window, overlay, &topBar);
 
         NotificationService notificationService(catalog, notifications);
 

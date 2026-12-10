@@ -12,6 +12,7 @@ WindowIdentityRegistry::WindowIdentityRegistry(ShellIdentityProvider provider)
 void WindowIdentityRegistry::clearAuthorization()
 {
         clearNotification();
+        clearTopBar();
         shellClient.reset();
         shellIdentity.reset();
         applications.clear();
@@ -202,13 +203,28 @@ std::optional<WindowId> WindowIdentityRegistry::addWindow(
 
 bool WindowIdentityRegistry::registerNotification(ClientId shell, WindowId candidate)
 {
-        if (!isShell(shell) || (notification && candidate != *notification))
+        if (!isShell(shell) || topBar == candidate)
+                return false;
+        return registerShellSurface(shell, candidate, notification);
+}
+
+bool WindowIdentityRegistry::registerTopBar(ClientId shell, WindowId candidate)
+{
+        if (!isShell(shell) || notification == candidate)
+                return false;
+        return registerShellSurface(shell, candidate, topBar);
+}
+
+bool WindowIdentityRegistry::registerShellSurface(
+        ClientId shell, WindowId candidate, std::optional<WindowId> &slot)
+{
+        if (slot && candidate != *slot)
                 return false;
         const auto it = windows.find(candidate);
         if (it == windows.end() || it->second.client != shell
             || it->second.role != WindowRole::Primary || it->second.parent)
                 return false;
-        notification = candidate;
+        slot = candidate;
         return true;
 }
 
@@ -237,6 +253,8 @@ void WindowIdentityRegistry::removeWindow(WindowId window)
 {
         if (notification == window)
                 clearNotification();
+        if (topBar == window)
+                clearTopBar();
         if (windows.erase(window) == 0)
                 return;
         for (auto &[id, child] : windows) {

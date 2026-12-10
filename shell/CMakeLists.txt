@@ -25,7 +25,7 @@ if(NOT PAM_INCLUDE_DIR OR NOT PAM_LIBRARY)
     message(FATAL_ERROR "PAM development files not found")
 endif()
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent DBus)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent DBus Network)
 qt_standard_project_setup(REQUIRES 6.7)
 
 add_library(mosaic-notifications INTERFACE)
@@ -45,6 +45,7 @@ install(FILES cmake/MosaicNotificationsConfig.cmake
 install(FILES include/mosaic/NotificationClient.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/mosaic")
 
 qt_add_library(shell-core STATIC
+    src/power/BatteryStatus.cpp src/power/BatteryStatus.h
     src/applicationManager/ApplicationProcessRunner.cpp src/applicationManager/ApplicationProcessRunner.h
     src/applicationManager/ApplicationController.cpp src/applicationManager/ApplicationController.h
     src/applicationManager/ApplicationCatalog.cpp src/applicationManager/ApplicationCatalog.h
@@ -52,11 +53,12 @@ qt_add_library(shell-core STATIC
     src/notifications/NotificationController.cpp src/notifications/NotificationController.h
     src/session/sessionController.cpp src/session/sessionController.h
     src/auth/AuthenticationBackend.h)
-target_include_directories(shell-core PUBLIC src/applicationManager src/notifications src/session src/auth)
+target_include_directories(shell-core PUBLIC src/applicationManager src/notifications src/session src/auth src/power)
 target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
 qt_add_library(shell-ui STATIC
+    src/ui/TopBar.cpp src/ui/TopBar.h
     src/ui/ApplicationPresentationState.h
     src/ui/NotificationCard.cpp src/ui/NotificationCard.h
     src/ui/ShellWindow.cpp src/ui/ShellWindow.h
@@ -65,6 +67,11 @@ qt_add_library(shell-ui STATIC
 target_include_directories(shell-ui PUBLIC src/ui)
 target_link_libraries(shell-ui PUBLIC Qt6::Widgets)
 target_compile_options(shell-ui PRIVATE -Wall -Wextra)
+
+qt_add_library(shell-network STATIC src/network/WifiStatus.cpp src/network/WifiStatus.h)
+target_include_directories(shell-network PUBLIC src/network)
+target_link_libraries(shell-network PUBLIC Qt6::Core PRIVATE Qt6::Network)
+target_compile_options(shell-network PRIVATE -Wall -Wextra)
 
 qt_add_library(shell-notification-service STATIC
     src/notifications/NotificationService.cpp src/notifications/NotificationService.h)
@@ -98,7 +105,7 @@ endif()
 
 qt_add_executable(app src/main.cpp src/auth/PamAuthenticationBackend.cpp src/auth/PamAuthenticationBackend.h)
 target_include_directories(app PRIVATE ${PAM_INCLUDE_DIR})
-target_link_libraries(app PRIVATE shell-ui shell-notification-service shell-window-control Qt6::Concurrent ${PAM_LIBRARY})
+target_link_libraries(app PRIVATE shell-ui shell-network shell-notification-service shell-window-control Qt6::Concurrent ${PAM_LIBRARY})
 target_compile_definitions(app PRIVATE
     "MOSAIC_APP_METADATA_DIR=\"${MOSAIC_APP_METADATA_DIR}\""
     "MOSAIC_APP_POLICY=${lifecycle_policy}")
@@ -107,6 +114,14 @@ target_compile_options(app PRIVATE -Wall -Wextra)
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 6.7 REQUIRED COMPONENTS Test)
+    qt_add_executable(battery-status-test tests/batteryStatusTest.cpp)
+    target_link_libraries(battery-status-test PRIVATE shell-core Qt6::Test)
+    add_test(NAME battery-status COMMAND battery-status-test)
+
+    qt_add_executable(top-bar-test tests/topBarTest.cpp)
+    target_link_libraries(top-bar-test PRIVATE shell-ui Qt6::Test)
+    add_test(NAME top-bar COMMAND top-bar-test -platform offscreen -style Fusion)
+
     qt_add_executable(session-test tests/sessionTest.cpp)
     target_link_libraries(session-test PRIVATE shell-core Qt6::Test)
     add_test(NAME session COMMAND session-test)

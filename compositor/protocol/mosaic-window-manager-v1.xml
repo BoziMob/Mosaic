@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="mosaic_window_manager_v1">
-  <interface name="mosaic_window_manager_v1" version="2">
+  <interface name="mosaic_window_manager_v1" version="3">
     <description summary="privileged Mosaic window control">
       Control requires the current mosaic-shell.service main process on its
       existing Wayland connection. Names, app IDs and user IDs grant no authority.
@@ -152,6 +152,16 @@
         ready returns not_ready. Repeating the same registration succeeds.
         Removing its desktop role or surface releases only this registration.
         Registration does not activate the surface or select an application.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="register_top_bar" since="3">
+      <description summary="register the shell top bar">
+        Requires active shell control and a separate parentless surface on its
+        connection. Returns not_ready without a desktop role. Repeating registration
+        is allowed. Role or surface loss clears only this registration.
+        Does not activate the surface. Hidden on lock or control loss.
       </description>
       <arg name="serial" type="uint"/>
       <arg name="surface" type="object" interface="wl_surface"/>

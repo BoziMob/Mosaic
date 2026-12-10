@@ -31,6 +31,9 @@ public:
         bool registerNotification(ClientId shell, WindowId window);
         void clearNotification() { notification.reset(); }
         [[nodiscard]] std::optional<WindowId> notificationWindow() const { return notification; }
+        bool registerTopBar(ClientId shell, WindowId window);
+        void clearTopBar() { topBar.reset(); }
+        [[nodiscard]] std::optional<WindowId> topBarWindow() const { return topBar; }
         bool setAppId(WindowId window, std::string appId);
         bool setRelationship(WindowId window, WindowRole role, std::optional<WindowId> parent);
         void removeWindow(WindowId window);
@@ -50,6 +53,7 @@ private:
         };
 
         bool refreshShell();
+        bool registerShellSurface(ClientId shell, WindowId candidate, std::optional<WindowId> &slot);
         void clearAuthorization();
         void associate(Client &client);
         WindowOwner owner(ClientId client) const;
@@ -63,6 +67,7 @@ private:
         std::optional<ShellIdentity> shellIdentity;
         std::optional<ClientId> shellClient;
         std::optional<WindowId> notification;
+        std::optional<WindowId> topBar;
         std::map<ClientId, Client> clients;
         std::map<std::uint64_t, Run> applications;
         std::map<WindowId, WindowIdentity> windows;

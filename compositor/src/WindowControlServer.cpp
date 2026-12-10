@@ -114,6 +114,19 @@ struct WindowControlServer::Session
                 result(resource, serial, std::uint32_t(status));
         }
 
+        static void registerTopBar(
+                wl_client *, wl_resource *resource, std::uint32_t serial, wl_resource *surface)
+        {
+                auto &session = from(resource);
+                if (!session.server->begin(session, serial))
+                        return;
+                auto status = ControlResult::Rejected;
+                if (surface != session.surface
+                    && wl_resource_get_client(surface) == session.client())
+                        status = session.server->backend.registerTopBar(session.client(), surface);
+                result(resource, serial, std::uint32_t(status));
+        }
+
         static void registerApplication(
                 wl_client *,
                 wl_resource *resource,
@@ -232,7 +245,12 @@ WindowControlServer::WindowControlServer(wl_display *display, WindowControlBacke
         : backend(backend)
         , loop(wl_display_get_event_loop(display))
 {
-        global = wl_global_create(display, &mosaic_window_manager_v1_interface, 2, this, bind);
+        global = wl_global_create(
+                display,
+                &mosaic_window_manager_v1_interface,
+                mosaic_window_manager_v1_interface.version,
+                this,
+                bind);
 }
 
 WindowControlServer::~WindowControlServer()
@@ -249,7 +267,10 @@ void WindowControlServer::bind(wl_client *client, void *data, std::uint32_t vers
 {
         auto &server = *static_cast<WindowControlServer *>(data);
         auto *resource = wl_resource_create(
-                client, &mosaic_window_manager_v1_interface, std::min(version, 2u), id);
+                client,
+                &mosaic_window_manager_v1_interface,
+                std::min(version, std::uint32_t(mosaic_window_manager_v1_interface.version)),
+                id);
         if (!resource) {
                 wl_client_post_no_memory(client);
                 return;
@@ -259,7 +280,8 @@ void WindowControlServer::bind(wl_client *client, void *data, std::uint32_t vers
                 [](wl_client *, wl_resource *resource) { wl_resource_destroy(resource); },
                         Session::registerShell, Session::registerApplication,
                         Session::unregisterApplication, Session::activateApplication,
-                        Session::activateShell, Session::setLocked, Session::registerNotification
+                        Session::activateShell, Session::setLocked, Session::registerNotification,
+                        Session::registerTopBar
         };
         try {
                 auto session = std::make_unique<Session>(&server, resource);

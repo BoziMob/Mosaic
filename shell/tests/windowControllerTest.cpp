@@ -301,9 +301,11 @@ private slots:
                 if (loseWindow) {
                         emit client.applicationWindowChanged(run, Client::WindowState::Ready);
                         client.complete();
+                        QVERIFY(controller.isApplicationVisible());
                         QTest::qWait(40);
                         QCOMPARE(stops.count(), 0);
                         emit client.applicationWindowChanged(run, Client::WindowState::Unavailable);
+                        QVERIFY(!controller.isApplicationVisible());
                         QCOMPARE(client.calls.last().action, Client::Action::Shell);
                 }
                 QTRY_COMPARE(stops.count(), 1);
@@ -315,6 +317,60 @@ private slots:
                 emit client.applicationWindowChanged(run, Client::WindowState::Ready);
                 QCOMPARE(client.calls.size(), count);
                 QCOMPARE(stops.count(), 1);
+                QVERIFY(!controller.isApplicationVisible());
+        }
+
+        void presentationFailures_data()
+        {
+                QTest::addColumn<bool>("rejected");
+                QTest::newRow("activation-rejected") << true;
+                QTest::newRow("late-activation-reply") << false;
+        }
+
+        void presentationFailures()
+        {
+                QFETCH(bool, rejected);
+                Authentication backend;
+                SessionController session(backend);
+                ApplicationCatalog catalog(directory.path());
+                ApplicationController
+                        applications(catalog, ApplicationController::Policy::Background);
+                Client client;
+                WindowController controller(session, applications, client);
+                emit client.modeChanged(Client::Mode::Managed);
+                client.beginLock(1);
+                client.acknowledge();
+                controller.requestUnlock("password");
+                backend.finish(Authentication::Result::SUCCESS);
+                client.acknowledge();
+                QVERIFY(controller.requestApplication("a"));
+                const auto run = applications.applicationState("a")->runId;
+                applications.reportStarted(run);
+                controller.reportProcessStarted(run, 101);
+                client.complete();
+                emit client.applicationWindowChanged(run, Client::WindowState::Ready);
+                const auto activation = client.calls.last().serial;
+                QVERIFY(!controller.isApplicationVisible());
+                if (rejected)
+                        client.complete(Client::Result::Rejected);
+                else
+                        controller.requestHome();
+                QCOMPARE(client.calls.last().action, Client::Action::Shell);
+                QVERIFY(!controller.isApplicationVisible());
+                client.complete();
+                emit client.requestFinished(activation, Client::Result::Success);
+                QVERIFY(!controller.isApplicationVisible());
+                if (!rejected) {
+                        QVERIFY(controller.requestApplication("a"));
+                        const auto beforeLock = client.calls.last().serial;
+                        controller.requestLock();
+                        client.acknowledge();
+                        controller.requestUnlock("password");
+                        backend.finish(Authentication::Result::SUCCESS);
+                        client.acknowledge();
+                        emit client.requestFinished(beforeLock, Client::Result::Success);
+                        QVERIFY(!controller.isApplicationVisible());
+                }
         }
 
         void applicationLifecycle_data()
@@ -338,6 +394,7 @@ private slots:
                 WindowController controller(session, applications, client);
                 QSignalSpy starts(&applications, &ApplicationController::startRequested);
                 QSignalSpy stops(&applications, &ApplicationController::stopRequested);
+                QSignalSpy changes(&controller, &WindowController::stateChanged);
                 emit client.modeChanged(Client::Mode::Managed);
                 client.beginLock(1);
                 client.acknowledge();
@@ -354,14 +411,20 @@ private slots:
                 client.complete();
                 emit client.applicationWindowChanged(run, Client::WindowState::Ready);
                 QCOMPARE(client.calls.last().action, Client::Action::Activate);
+                QVERIFY(!controller.isApplicationVisible());
+                changes.clear();
                 client.complete();
+                QVERIFY(controller.isApplicationVisible());
+                QVERIFY(!changes.isEmpty());
                 const auto count = client.calls.size();
                 QVERIFY(controller.requestApplication("a"));
                 QCOMPARE(client.calls.size(), count);
                 emit client.homeRequested();
                 QCOMPARE(client.calls.last().action, Client::Action::Shell);
                 QCOMPARE(stops.count(), background ? 0 : 1);
+                QVERIFY(controller.isApplicationVisible());
                 client.complete();
+                QVERIFY(!controller.isApplicationVisible());
                 if (!background) {
                         applications.reportFinished(run);
                         QCOMPARE(client.calls.last().action, Client::Action::Unregister);
@@ -381,13 +444,16 @@ private slots:
                         emit client.applicationWindowChanged(run, Client::WindowState::Ready);
                 }
                 QCOMPARE(client.calls.last().action, Client::Action::Activate);
+                QVERIFY(!controller.isApplicationVisible());
                 client.complete();
+                QVERIFY(controller.isApplicationVisible());
                 QVERIFY(controller.requestStop("a"));
                 QCOMPARE(
                         applications.applicationState("a")->state,
                         ApplicationController::State::Stopping);
                 QCOMPARE(client.calls.last().action, Client::Action::Shell);
                 client.complete();
+                QVERIFY(!controller.isApplicationVisible());
                 applications.reportFinished(run);
                 QCOMPARE(client.calls.last().action, Client::Action::Unregister);
                 client.complete();

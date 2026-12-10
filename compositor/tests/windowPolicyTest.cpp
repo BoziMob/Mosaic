@@ -63,6 +63,119 @@ class WindowPolicyTest : public QObject
         }
 
 private slots:
+        void topBarReservesSpaceWithoutTakingFocus()
+        {
+                auto policy = unlockedPolicy();
+                const WindowGeometry output{20, 30, 480, 272};
+                policy.setOutput(output);
+                policy.updateWindow(id(1), shell());
+                const auto app = application("example", 1);
+                policy.updateWindow(id(2), window(app));
+                auto bar = shell();
+                bar.topBar = true;
+                bar.ready = false;
+                policy.updateWindow(id(3), bar);
+                QVERIFY(policy.workArea() == output);
+                QVERIFY(!placement(policy, id(3)).visible);
+                const WindowGeometry barGeometry{20, 30, 480, 48};
+                QVERIFY(placement(policy, id(3)).geometry == barGeometry);
+
+                bar.ready = true;
+                policy.updateWindow(id(3), bar);
+                const WindowGeometry area{20, 78, 480, 224};
+                QVERIFY(policy.workArea() == area);
+                QVERIFY(placement(policy, id(1)).geometry == area);
+                QVERIFY(placement(policy, id(1)).focused);
+                QVERIFY(placement(policy, id(3)).visible);
+                QVERIFY(!placement(policy, id(3)).focused);
+                QVERIFY(!placement(policy, id(3)).fullscreen);
+                QVERIFY(policy.activateApplication(app));
+                QVERIFY(placement(policy, id(2)).geometry == area);
+                QVERIFY(placement(policy, id(2)).focused);
+                QVERIFY(placement(policy, id(3)).visible);
+
+                policy.setOutput(WindowGeometry{0, 0, 640, 480});
+                QVERIFY((policy.workArea() == WindowGeometry{0, 48, 640, 432}));
+                QVERIFY((placement(policy, id(3)).geometry == WindowGeometry{0, 0, 640, 48}));
+                QVERIFY(placement(policy, id(2)).focused);
+                policy.removeWindow(id(3));
+                QVERIFY((placement(policy, id(2)).geometry == WindowGeometry{0, 0, 640, 480}));
+        }
+
+        void dialogsAndNotificationsStayBelowTheBar()
+        {
+                auto policy = unlockedPolicy();
+                policy.setOutput(WindowGeometry{20, 30, 480, 272});
+                policy.updateWindow(id(1), shell());
+                const auto app = application("example", 1);
+                policy.updateWindow(id(2), window(app));
+                auto bar = shell();
+                bar.topBar = true;
+                policy.updateWindow(id(3), bar);
+                auto dialog = window(app);
+                dialog.identity.role = WindowRole::Dialog;
+                dialog.identity.parent = id(2);
+                policy.updateWindow(id(4), dialog);
+                auto popup = dialog;
+                popup.identity.role = WindowRole::Popup;
+                popup.identity.parent = id(4);
+                policy.updateWindow(id(5), popup);
+                auto card = shell();
+                card.notification = true;
+                card.width = 400;
+                policy.updateWindow(id(6), card);
+                QVERIFY(policy.activateApplication(app));
+                const auto area = policy.workArea();
+                for (const auto window : {id(2), id(4), id(5), id(6)}) {
+                        const auto item = placement(policy, window);
+                        QVERIFY(item.visible);
+                        QVERIFY(item.geometry.x >= area.x && item.geometry.y >= area.y);
+                        QVERIFY(item.geometry.x + item.geometry.width <= area.x + area.width);
+                        QVERIFY(item.geometry.y + item.geometry.height <= area.y + area.height);
+                }
+                QVERIFY(placement(policy, id(4)).geometry == area);
+                QVERIFY(placement(policy, id(6)).focused);
+                QVERIFY(!placement(policy, id(3)).focused);
+                QCOMPARE(policy.placements().back().id, id(3));
+        }
+
+        void lockingAndUnavailableBarsRestoreTheFullOutput()
+        {
+                auto policy = unlockedPolicy();
+                const WindowGeometry output{0, 0, 480, 272};
+                policy.setOutput(output);
+                policy.updateWindow(id(1), shell());
+                auto bar = shell();
+                bar.topBar = true;
+                policy.updateWindow(id(2), bar);
+                policy.requestLock();
+                QVERIFY(policy.workArea() == output);
+                QVERIFY(placement(policy, id(1)).geometry == output);
+                QVERIFY(!placement(policy, id(2)).visible);
+                QVERIFY(!policy.allowsHiddenFrameCallbacks(id(2)));
+                const auto generation = policy.lockStatus().generation;
+                QVERIFY(policy.setLocked(generation, true));
+                QVERIFY(placement(policy, id(1)).focused);
+                QVERIFY(!placement(policy, id(2)).visible);
+                QVERIFY(policy.setLocked(generation, false));
+                QVERIFY(placement(policy, id(2)).visible);
+                bar.ready = false;
+                policy.updateWindow(id(2), bar);
+                QVERIFY(policy.workArea() == output);
+                bar.ready = true;
+                bar.identity.owner = WindowOwner::Unassigned;
+                policy.updateWindow(id(2), bar);
+                QVERIFY(policy.workArea() == output);
+                QVERIFY(!placement(policy, id(2)).visible);
+                bar.identity.owner = WindowOwner::Shell;
+                policy.updateWindow(id(2), bar);
+                policy.setOutput(std::nullopt);
+                QVERIFY(!placement(policy, id(2)).visible);
+                policy.setOutput(WindowGeometry{0, 0, 20, 20});
+                QCOMPARE(policy.workArea().height, 1);
+                QCOMPARE(placement(policy, id(2)).geometry.height, 19);
+        }
+
         void lockingHidesApplicationsUntilTheLockScreenIsConfirmed()
         {
                 WindowPolicy policy;
@@ -85,6 +198,8 @@ private slots:
                 QVERIFY(policy.activateApplication(app));
                 QVERIFY(placement(policy, id(2)).focused);
 
+                QVERIFY(!placement(policy, id(1)).visible);
+                QVERIFY(policy.allowsHiddenFrameCallbacks(id(1)));
                 policy.requestLock();
                 QVERIFY(policy.allowsHiddenFrameCallbacks(id(1)));
                 const auto generation = policy.lockStatus().generation;

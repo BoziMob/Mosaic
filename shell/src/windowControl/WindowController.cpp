@@ -71,6 +71,13 @@ bool WindowController::canLaunchApplications() const
                        && compositorState == WindowControlClient::LockState::Unlocked));
 }
 
+bool WindowController::isApplicationVisible() const
+{
+        const auto run = runs.constFind(activeRun);
+        return mode == WindowControlClient::Mode::Managed && canLaunchApplications()
+               && run != runs.cend() && run->windowState == WindowControlClient::WindowState::Ready;
+}
+
 void WindowController::requestUnlock(const QString &password)
 {
         if (canUnlock())
@@ -182,7 +189,9 @@ void WindowController::sendLock(bool locked)
         pendingGeneration = generation;
         pendingLocked = locked;
         pendingSerial = client.setLocked(generation, locked);
-        if (!pendingSerial)
+        if (pendingSerial)
+                lastPresentationSerial = pendingSerial;
+        else
                 fail(QStringLiteral("Could not request compositor lock transition"));
 }
 
@@ -233,6 +242,7 @@ void WindowController::sessionChanged()
 
 void WindowController::synchronizeApplications()
 {
+        bool presentationLost = false;
         QSet<quint64> live;
         const auto *catalog = applications.catalog();
         for (int row = 0; row < catalog->rowCount(); ++row) {
@@ -253,6 +263,7 @@ void WindowController::synchronizeApplications()
                         continue;
                 cancelWindowTimeout(runId);
                 const auto run = runs.take(runId);
+                presentationLost = presentationLost || activeRun == runId;
                 if (mode == WindowControlClient::Mode::Managed && run.registrationRequested) {
                         const auto serial = client.unregisterApplication(runId);
                         if (!serial) {
@@ -264,6 +275,8 @@ void WindowController::synchronizeApplications()
         }
         registerApplications();
         reconcilePresentation();
+        if (presentationLost)
+                emit stateChanged();
 }
 
 void WindowController::registerApplications()
@@ -318,9 +331,10 @@ void WindowController::reconcilePresentation()
         applicationRequests.insert(serial, {Action::Activate, runId});
 }
 
-void WindowController::activateShell()
+void WindowController::activateShell(bool force)
 {
-        if ((presentationSerial && !presentationRun) || (!presentationSerial && !activeRun))
+        if ((presentationSerial && !presentationRun)
+            || (!force && !presentationSerial && !activeRun))
                 return;
         const auto serial = client.activateShell();
         if (!serial) {
@@ -335,8 +349,13 @@ void WindowController::activateShell()
 void WindowController::changeApplicationWindow(quint64 runId, WindowControlClient::WindowState state)
 {
         const auto run = runs.find(runId);
-        if (mode != WindowControlClient::Mode::Managed || run == runs.end() || run->rejected
-            || run->state == ApplicationController::State::Stopping)
+        if (mode != WindowControlClient::Mode::Managed || run == runs.end())
+                return;
+        if (state != WindowControlClient::WindowState::Ready && activeRun == runId) {
+                run->windowState = state;
+                emit stateChanged();
+        }
+        if (run->rejected || run->state == ApplicationController::State::Stopping)
                 return;
         run->windowState = state;
         if (state == WindowControlClient::WindowState::Ready) {
@@ -431,8 +450,12 @@ void WindowController::registrationFinished(quint64 runId, WindowControlClient::
 void WindowController::activationFinished(
         quint32 serial, quint64 runId, WindowControlClient::Result result)
 {
-        if (result == WindowControlClient::Result::Success && canLaunchApplications())
+        if (result == WindowControlClient::Result::Success && canLaunchApplications()
+            && serial > lastPresentationSerial) {
+                lastPresentationSerial = serial;
                 activeRun = runId;
+                emit stateChanged();
+        }
         if (serial != presentationSerial)
                 return;
         presentationSerial = 0;
@@ -452,9 +475,8 @@ void WindowController::activationFinished(
                 reconcilePresentation();
                 return;
         }
-        activeRun = runId;
         stopApplication(runId, QStringLiteral("Could not show application window"));
-        activateShell();
+        activateShell(true);
 }
 
 void WindowController::fail(const QString &message)

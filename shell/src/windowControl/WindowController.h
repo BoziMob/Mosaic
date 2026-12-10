@@ -20,6 +20,7 @@ public:
                 QObject *parent = nullptr);
         [[nodiscard]] bool canUnlock() const;
         [[nodiscard]] bool canLaunchApplications() const;
+        [[nodiscard]] bool isApplicationVisible() const;
         void requestUnlock(const QString &password);
         void requestLock();
         bool requestApplication(const QString &id);
@@ -44,7 +45,7 @@ private:
         void synchronizeApplications();
         void registerApplications();
         void reconcilePresentation();
-        void activateShell();
+        void activateShell(bool force = false);
         void changeApplicationWindow(quint64 runId, WindowControlClient::WindowState state);
         void finishApplicationRequest(quint32 serial, WindowControlClient::Result result);
         void registrationFinished(quint64 runId, WindowControlClient::Result result);
@@ -91,4 +92,5 @@ private:
         quint32 presentationSerial = 0;
         quint64 presentationRun = 0;
         quint64 activeRun = 0;
+        quint32 lastPresentationSerial = 0;
 };

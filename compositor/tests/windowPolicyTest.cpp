@@ -198,6 +198,8 @@ private slots:
                 QVERIFY(policy.activateApplication(app));
                 QVERIFY(placement(policy, id(2)).focused);
 
+                QVERIFY(!placement(policy, id(1)).visible);
+                QVERIFY(policy.allowsHiddenFrameCallbacks(id(1)));
                 policy.requestLock();
                 QVERIFY(policy.allowsHiddenFrameCallbacks(id(1)));
                 const auto generation = policy.lockStatus().generation;

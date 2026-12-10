@@ -81,7 +81,7 @@ WindowGeometry WindowPolicy::workArea() const
 bool WindowPolicy::allowsHiddenFrameCallbacks(WindowId id) const
 {
         const auto window = windows.find(id);
-        return lock.state == WindowLockState::AwaitingLockScreen && window != windows.end()
+        return lock.state != WindowLockState::Locked && window != windows.end()
                && !window->second.topBar && !window->second.notification
                && window->second.identity.owner == WindowOwner::Shell
                && window->second.identity.role == WindowRole::Primary

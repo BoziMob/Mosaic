@@ -336,7 +336,10 @@ private:
                 if (!registeredShell || !policy.allowsHiddenFrameCallbacks(*registeredShell))
                         return nullptr;
                 const auto *window = findWindow(*registeredShell);
-                return window && !window->visible ? window->view->surface : nullptr;
+                if (!window || window->visible)
+                        return nullptr;
+                auto *surface = window->view->surface;
+                return wl_list_empty(&surface->frame_callback_list) ? nullptr : surface;
         }
 
         void updateLockScreenFrames()

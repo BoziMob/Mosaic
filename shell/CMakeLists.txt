@@ -57,6 +57,7 @@ target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
 qt_add_library(shell-ui STATIC
+    src/ui/TopBar.cpp src/ui/TopBar.h
     src/ui/ApplicationPresentationState.h
     src/ui/NotificationCard.cpp src/ui/NotificationCard.h
     src/ui/ShellWindow.cpp src/ui/ShellWindow.h
@@ -107,6 +108,10 @@ target_compile_options(app PRIVATE -Wall -Wextra)
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 6.7 REQUIRED COMPONENTS Test)
+    qt_add_executable(top-bar-test tests/topBarTest.cpp)
+    target_link_libraries(top-bar-test PRIVATE shell-ui Qt6::Test)
+    add_test(NAME top-bar COMMAND top-bar-test -platform offscreen -style Fusion)
+
     qt_add_executable(session-test tests/sessionTest.cpp)
     target_link_libraries(session-test PRIVATE shell-core Qt6::Test)
     add_test(NAME session COMMAND session-test)

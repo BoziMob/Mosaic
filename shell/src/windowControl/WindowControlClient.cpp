@@ -73,7 +73,7 @@ public:
         {
         public:
                 explicit Extension(Private &owner)
-                        : QWaylandClientExtension(2)
+                        : QWaylandClientExtension(3)
                         , owner(owner)
                 {}
                 const wl_interface *extensionInterface() const override
@@ -88,7 +88,7 @@ public:
                 Private &owner;
         };
 
-        enum class Action { Lock, Register, Unregister, Activate, Shell, Notification };
+        enum class Action { Lock, Register, Unregister, Activate, Shell, Notification, TopBar };
 
         struct Request
         {
@@ -119,48 +119,71 @@ public:
         bool watchingSurface = false;
         QMap<quint32, Request> requests;
         quint32 lockSerial = 0;
-        QPointer<QWidget> notification;
-        QPointer<QWindow> notificationHandle;
-        quint32 notificationSerial = 0;
-        bool notificationRegistered = false;
-
-        void forgetNotification()
+        struct ShellSurface
         {
-                requests.remove(notificationSerial);
-                notificationSerial = 0;
-                notificationRegistered = false;
+                Action action;
+                QPointer<QWidget> widget{};
+                QPointer<QWindow> handle{};
+                QPointer<QObject> roleSource{};
+                quint32 serial = 0;
+                bool registered = false;
+        };
+        ShellSurface notification{Action::Notification};
+        ShellSurface topBar{Action::TopBar};
+
+        void forgetSurface(ShellSurface &surface)
+        {
+                requests.remove(surface.serial);
+                surface.serial = 0;
+                surface.registered = false;
         }
 
-        void registerNotification()
+        void registerSurface(ShellSurface &surface)
         {
-                if (!notificationRegistered && !notificationSerial)
-                        notificationSerial = enqueue(Request{Action::Notification});
+                if (surface.widget && surface.widget->isVisible() && !surface.registered
+                    && !surface.serial)
+                        surface.serial = enqueue(Request{surface.action});
         }
 
-        void watchNotificationRole()
+        void watchSurfaceRole(ShellSurface &surface)
         {
                 using WaylandWindow = QNativeInterface::Private::QWaylandWindow;
-                auto *native = notificationHandle->nativeInterface<WaylandWindow>();
-                if (!native)
+                auto *native = surface.handle->nativeInterface<WaylandWindow>();
+                if (!native || surface.roleSource == native)
                         return;
-                QObject::connect(native, &WaylandWindow::surfaceRoleCreated,
-                                 &q, [this] { registerNotification(); });
-                QObject::connect(native, &WaylandWindow::surfaceRoleDestroyed,
-                                 &q, [this] { forgetNotification(); });
+                surface.roleSource = native;
+                QObject::connect(native, &WaylandWindow::surfaceRoleCreated, &q, [this, &surface] {
+                        registerSurface(surface);
+                });
+                QObject::connect(native, &WaylandWindow::surfaceRoleDestroyed, &q, [this, &surface] {
+                        forgetSurface(surface);
+                });
         }
 
-        void startNotificationWindow()
+        void startSurface(ShellSurface &surface)
         {
-                if (!notification || !q.supportsNotificationOverlay())
+                const bool supported = surface.action == Action::TopBar
+                                               ? q.supportsTopBar()
+                                               : q.supportsNotificationOverlay();
+                if (!surface.widget || !supported)
                         return;
-                notification->winId();
-                notificationHandle = notification->windowHandle();
-                if (!notificationHandle)
+                surface.widget->winId();
+                surface.handle = surface.widget->windowHandle();
+                if (!surface.handle)
                         return;
-                notificationHandle->installEventFilter(&q);
-                watchNotificationRole();
-                if (notification->isVisible())
-                        registerNotification();
+                surface.handle->installEventFilter(&q);
+                watchSurfaceRole(surface);
+                registerSurface(surface);
+        }
+
+        void surfaceEvent(ShellSurface &surface, QPlatformSurfaceEvent *event)
+        {
+                if (event->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
+                        watchSurfaceRole(surface);
+                        registerSurface(surface);
+                } else {
+                        forgetSurface(surface);
+                }
         }
 
         quint32 nextSerial()
@@ -241,14 +264,23 @@ public:
                         mosaic_window_manager_v1_set_locked(
                                 control, serial, request->generation, request->locked);
                         break;
-                case Action::Notification: {
-                        auto *native = notificationHandle ? notificationHandle->nativeInterface<
-                                QNativeInterface::Private::QWaylandWindow>() : nullptr;
+                case Action::Notification:
+                case Action::TopBar: {
+                        auto &surface = request->action == Action::TopBar ? topBar : notification;
+                        auto *native = surface.handle
+                                               ? surface.handle->nativeInterface<
+                                                         QNativeInterface::Private::QWaylandWindow>()
+                                               : nullptr;
                         if (!native || !native->surface()) {
-                                forgetNotification();
+                                forgetSurface(surface);
                                 return;
                         }
-                        mosaic_window_manager_v1_register_notification(control, serial, native->surface());
+                        if (surface.action == Action::TopBar)
+                                mosaic_window_manager_v1_register_top_bar(
+                                        control, serial, native->surface());
+                        else
+                                mosaic_window_manager_v1_register_notification(
+                                        control, serial, native->surface());
                         break;
                 }
                 case Action::Register:
@@ -315,20 +347,8 @@ public:
                 if (request == requests.cend())
                         return;
                 const auto pending = *request;
-                if (pending.action == Action::Notification) {
-                        forgetNotification();
-                        notificationRegistered = result == Result::Success;
-                        if (result == Result::NotReady && !pending.elapsed.hasExpired(5000)) {
-                                Request retryRequest{Action::Notification};
-                                retryRequest.elapsed = pending.elapsed;
-                                notificationSerial = enqueue(std::move(retryRequest), false);
-                        } else if (!notificationRegistered) {
-                                if (result == Result::TimedOut || result == Result::NotReady)
-                                        fail(QStringLiteral("Notification surface registration timed out"));
-                                else
-                                        fail(QStringLiteral("Compositor rejected notification surface registration (%1)")
-                                                     .arg(int(result)));
-                        }
+                if (pending.action == Action::Notification || pending.action == Action::TopBar) {
+                        finishSurfaceRegistration(pending, result);
                 } else if (pending.action == Action::Lock) {
                         cancelLockRequest();
                         const QString message
@@ -341,6 +361,29 @@ public:
                 } else {
                         requests.remove(serial);
                         emit q.requestFinished(serial, result);
+                }
+        }
+
+        void finishSurfaceRegistration(const Request &pending, Result result)
+        {
+                auto &surface = pending.action == Action::TopBar ? topBar : notification;
+                forgetSurface(surface);
+                surface.registered = result == Result::Success;
+                if (result == Result::NotReady && !pending.elapsed.hasExpired(5000)) {
+                        Request retryRequest{pending.action};
+                        retryRequest.elapsed = pending.elapsed;
+                        surface.serial = enqueue(std::move(retryRequest), false);
+                } else if (!surface.registered) {
+                        const auto name = surface.action == Action::TopBar
+                                                  ? QStringLiteral("Top bar")
+                                                  : QStringLiteral("Notification");
+                        if (result == Result::TimedOut || result == Result::NotReady)
+                                fail(QStringLiteral("%1 surface registration timed out").arg(name));
+                        else
+                                fail(QStringLiteral(
+                                             "Compositor rejected %1 surface registration (%2)")
+                                             .arg(name.toLower())
+                                             .arg(int(result)));
                 }
         }
 
@@ -399,7 +442,8 @@ public:
                 if (status == MOSAIC_WINDOW_MANAGER_V1_STATUS_SUCCESS) {
                         registered = true;
                         changeMode(Mode::Managed);
-                        startNotificationWindow();
+                        startSurface(notification);
+                        startSurface(topBar);
                 } else if (
                         status != MOSAIC_WINDOW_MANAGER_V1_STATUS_UNAUTHORIZED
                         && status != MOSAIC_WINDOW_MANAGER_V1_STATUS_REJECTED) {
@@ -521,9 +565,8 @@ public:
 
         void bind(wl_registry *registry, int id, int version)
         {
-                control = static_cast<mosaic_window_manager_v1 *>(
-                        wl_registry_bind(registry, id, &mosaic_window_manager_v1_interface,
-                                         std::min(version, 2)));
+                control = static_cast<mosaic_window_manager_v1 *>(wl_registry_bind(
+                        registry, id, &mosaic_window_manager_v1_interface, std::min(version, 3)));
                 mosaic_window_manager_v1_add_listener(control, &controlListener(), this);
         }
 #endif
@@ -546,28 +589,38 @@ bool WindowControlClient::supportsNotificationOverlay() const
 #endif
 }
 
+bool WindowControlClient::supportsTopBar() const
+{
+#ifdef MOSAIC_WAYLAND_CONTROL
+        return d->mode == Mode::Managed && d->control
+               && mosaic_window_manager_v1_get_version(d->control) >= 3;
+#else
+        return false;
+#endif
+}
+
 bool WindowControlClient::eventFilter(QObject *object, QEvent *event)
 {
 #ifdef MOSAIC_WAYLAND_CONTROL
-        if (object == d->notificationHandle && event->type() == QEvent::PlatformSurface) {
-                const auto *surface = static_cast<QPlatformSurfaceEvent *>(event);
-                if (surface->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
-                        d->watchNotificationRole();
-                        d->registerNotification();
-                } else {
-                        d->forgetNotification();
-                }
+        if (event->type() == QEvent::PlatformSurface) {
+                auto *surfaceEvent = static_cast<QPlatformSurfaceEvent *>(event);
+                if (object == d->notification.handle)
+                        d->surfaceEvent(d->notification, surfaceEvent);
+                else if (object == d->topBar.handle)
+                        d->surfaceEvent(d->topBar, surfaceEvent);
         }
 #endif
         return QObject::eventFilter(object, event);
 }
 
-void WindowControlClient::start(QWidget &window, QWidget &notification)
+void WindowControlClient::start(QWidget &window, QWidget &notification, QWidget *topBar)
 {
 #ifdef MOSAIC_WAYLAND_CONTROL
-        d->notification = &notification;
+        d->notification.widget = &notification;
+        d->topBar.widget = topBar;
 #else
         Q_UNUSED(notification);
+        Q_UNUSED(topBar);
 #endif
         d->window = &window;
         if (!QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {

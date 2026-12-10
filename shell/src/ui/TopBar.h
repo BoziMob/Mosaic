@@ -14,6 +14,7 @@ public:
         TopBar();
 
         void setApplicationVisible(bool visible);
+        void setWifiConnected(bool connected);
 
 signals:
         void logoutRequested();
@@ -27,6 +28,7 @@ private:
         void refreshClock();
 
         QLabel *clock;
+        QLabel *wifi;
         QPushButton *closeButton;
         QTimer clockTimer;
 };

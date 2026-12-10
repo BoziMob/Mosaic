@@ -11,6 +11,21 @@ class TopBarTest : public QObject
         Q_OBJECT
 
 private slots:
+        void wifiPresentation()
+        {
+                TopBar bar;
+                auto *wifi = bar.findChild<QLabel *>("topBarWifi");
+                QVERIFY(wifi);
+                const auto disconnected = wifi->pixmap().toImage();
+                QVERIFY(!disconnected.isNull());
+                QCOMPARE(wifi->accessibleName(), QString("Wi-Fi disconnected or unavailable"));
+                bar.setWifiConnected(true);
+                QCOMPARE(wifi->accessibleName(), QString("Wi-Fi connected"));
+                QVERIFY(wifi->pixmap().toImage() != disconnected);
+                bar.setWifiConnected(false);
+                QCOMPARE(wifi->pixmap().toImage(), disconnected);
+        }
+
         void presentationAndActions_data()
         {
                 QTest::addColumn<bool>("touch");

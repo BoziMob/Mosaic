@@ -7,6 +7,7 @@
 #include "PamAuthenticationBackend.h"
 #include "ShellWindow.h"
 #include "TopBar.h"
+#include "WifiStatus.h"
 #include "WindowControlClient.h"
 #include "WindowController.h"
 #include "sessionController.h"
@@ -31,6 +32,9 @@ int main(int argc, char *argv[])
 
         ShellWindow window(catalog);
         TopBar topBar;
+        WifiStatus wifi;
+        QObject::connect(&wifi, &WifiStatus::connectedChanged, &topBar, &TopBar::setWifiConnected);
+        topBar.setWifiConnected(wifi.isConnected());
         NotificationCard overlay;
         overlay.setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
         overlay.setAttribute(Qt::WA_ShowWithoutActivating);

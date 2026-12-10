@@ -25,7 +25,7 @@ if(NOT PAM_INCLUDE_DIR OR NOT PAM_LIBRARY)
     message(FATAL_ERROR "PAM development files not found")
 endif()
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent DBus)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Concurrent DBus Network)
 qt_standard_project_setup(REQUIRES 6.7)
 
 add_library(mosaic-notifications INTERFACE)
@@ -67,6 +67,11 @@ target_include_directories(shell-ui PUBLIC src/ui)
 target_link_libraries(shell-ui PUBLIC Qt6::Widgets)
 target_compile_options(shell-ui PRIVATE -Wall -Wextra)
 
+qt_add_library(shell-network STATIC src/network/WifiStatus.cpp src/network/WifiStatus.h)
+target_include_directories(shell-network PUBLIC src/network)
+target_link_libraries(shell-network PUBLIC Qt6::Core PRIVATE Qt6::Network)
+target_compile_options(shell-network PRIVATE -Wall -Wextra)
+
 qt_add_library(shell-notification-service STATIC
     src/notifications/NotificationService.cpp src/notifications/NotificationService.h)
 target_link_libraries(shell-notification-service PUBLIC shell-core Qt6::DBus)
@@ -99,7 +104,7 @@ endif()
 
 qt_add_executable(app src/main.cpp src/auth/PamAuthenticationBackend.cpp src/auth/PamAuthenticationBackend.h)
 target_include_directories(app PRIVATE ${PAM_INCLUDE_DIR})
-target_link_libraries(app PRIVATE shell-ui shell-notification-service shell-window-control Qt6::Concurrent ${PAM_LIBRARY})
+target_link_libraries(app PRIVATE shell-ui shell-network shell-notification-service shell-window-control Qt6::Concurrent ${PAM_LIBRARY})
 target_compile_definitions(app PRIVATE
     "MOSAIC_APP_METADATA_DIR=\"${MOSAIC_APP_METADATA_DIR}\""
     "MOSAIC_APP_POLICY=${lifecycle_policy}")

@@ -33,6 +33,13 @@ wait until unlock. Critical alerts take precedence and can appear while locked.
 A post can fail if the caller lacks permission, the application ID is unknown,
 the text is invalid or the queue for that priority is full.
 
+.. figure:: images/notification.png
+   :alt: A critical Feed me notification with Close and Handle buttons over Mosaic's launcher.
+   :width: 100%
+   :align: center
+
+   A critical Pet Simulator notification over the launcher in QEMU ARM64.
+
 Rust services
 -------------
 

@@ -21,7 +21,7 @@ See :doc:`applications` for the toolkit and display integration contract.
 .. toctree::
    :maxdepth: 2
 
-   mosiac-structure
+   mosaic-structure
    building
    applications
    notifications

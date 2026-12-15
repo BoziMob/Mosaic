@@ -22,10 +22,18 @@ See :doc:`notifications` to post alerts from an application service.
 Application lifecycle
 ---------------------
 
-Each application has at most one running instance. ``MOSAIC_APP_LIFECYCLE``
-controls Home and switching: ``terminate`` (default) stops the previous app;
-``background`` retains it, and reopening reuses its process and windows.
-Stop always terminates the selected app. See :doc:`building` for configuration.
+After unlocking, tap an application or select it and press **Enter**.
+Use **Close** in the top bar or **Super+Home** to return to the launcher.
+Choose **Log out** or press **Super+L** to lock the session. If the active
+app crashes, you can reopen it from the launcher.
+
+Each app has at most one running instance. Set ``MOSAIC_APP_LIFECYCLE`` at
+:doc:`build time <building>` to control what happens when you return to the
+launcher, switch apps or log out.
+The default (``terminate``) stops the active app first. With ``background``,
+apps keep running even after logout. Reopening an app reuses its process
+and windows. Press **Delete** in the launcher to stop the selected app in
+either mode.
 
 Each application starts in its own process group. Keep application helpers in
 that group so Mosaic can stop them with the application. Use a systemd service
@@ -39,10 +47,11 @@ Qt Quick, selected by the required ``app.ui_toolkit`` field. This controls build
 and runtime dependencies, not application launch or display ownership.
 
 Applications use standard Qt Wayland windows and inherit the display environment
-from the shell. Weston's Mosaic window policy makes primary windows fullscreen,
-keeps dialogs and popups with their application, and controls visibility and
-keyboard focus. Application code does not need to implement Mosaic's private
-control protocol.
+from the shell. Primary windows fill the area below the top bar. Size layouts
+to the window dimensions. For example, a 480 × 272 display leaves 480 × 236
+pixels for the application. Weston keeps dialogs and popups with their
+application and controls visibility and keyboard focus. Apps do not
+need to implement Mosaic's private control protocol.
 
 Applications must work without a GPU. For Qt Quick, use
 ``QT_QUICK_BACKEND=software`` and avoid shader and particle effects. Widgets

@@ -24,8 +24,13 @@ for subsequent posts. Mosaic authorizes the account generated for the service.
                                    Mosaic::Priority::Critical);
 
 Use a nonblank, single-line title of up to 80 characters and a nonblank
-description of up to 240 characters. Both are plain text. Control characters are rejected except for line feeds in the description. Use ``Mosaic::Priority::Normal`` for alerts that can
-wait until unlock. Critical alerts take precedence and can appear while locked.
+description of up to 240 characters. Both are plain text. Control characters
+are rejected except for line feeds in the description.
+
+Critical alerts take precedence and appear newest first, even while locked.
+``Mosaic::Priority::Normal`` alerts appear in arrival order once the session
+is unlocked and no critical alerts remain. Each priority holds up to 17
+alerts, including the one on screen.
 
 ``post()`` returns a ``QDBusPendingReply<>``. Use a
 ``QDBusPendingCallWatcher`` to detect completion, then check the reply with

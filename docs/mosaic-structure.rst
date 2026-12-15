@@ -22,7 +22,7 @@ Project layout
     folders and adds the selected applications to the system.
 
 ``yocto/``
-    Yocto Project sources and layers for building the images for the supported 
+    Yocto Project sources and layers for building the images for the supported
     machines.
 
 ``docs/``
@@ -35,7 +35,9 @@ Shell components
 ----------------
 
 ``shell-core`` manages the application catalogue, application processes and
-session state. ``shell-ui`` presents the lock screen and application launcher
-with Qt Widgets. ``shell-window-control`` connects the application and session
-controllers to the compositor. ``src/main.cpp`` wires these components together
-and selects the PAM authentication backend.
+session state. ``shell-ui`` presents the lock screen, launcher, notification
+cards and top bar with time, Wi-Fi and battery status.
+``shell-notification-service`` receives :doc:`notifications` over D-Bus.
+``shell-window-control`` connects the application and session controllers to
+the compositor. ``src/main.cpp`` wires these components together and selects
+the PAM authentication backend.

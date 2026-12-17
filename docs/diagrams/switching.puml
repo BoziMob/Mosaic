@@ -1,0 +1,21 @@
+@startuml
+skinparam shadowing true
+skinparam roundcorner 0
+skinparam monochrome true
+skinparam defaultFontSize 15
+hide footbox
+actor Operator
+participant "Mosaic shell" as Shell
+participant "App A" as A
+participant "App B" as B
+participant Weston
+Operator -> Shell : Select B
+Shell -> A : Stop process group
+A --> Shell : Group exited
+Shell -> B : Launch
+Shell -> Weston : Register B (app ID, run ID, PID)
+B -> Weston : Map window
+Weston --> Shell : Window ready
+Shell -> Weston : Activate B
+Weston --> Shell : Activation confirmed
+@enduml

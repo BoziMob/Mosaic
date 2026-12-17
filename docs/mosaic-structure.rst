@@ -1,10 +1,71 @@
-Mosaic architecture
-===================
+Mosaic project structure
+========================
 
-The Qt Widgets shell decides which applications run. Weston controls
-window placement, visibility and focus. Background services run under
-systemd, so closing an application leaves its data sources and notification
-producers running.
+Mosaic is a Yocto-based embedded Linux project for industrial devices.
+It builds a bootable image with a Qt 6 Widgets shell, a Weston compositor
+and the applications and services selected for the product.
+
+Repository layout
+-----------------
+
+.. code-block:: text
+
+   Mosaic/
+   ├── apps/                    Application bundles and their services
+   ├── compositor/              Weston module, Wayland protocol and tests
+   ├── docs/                    Sphinx documentation and diagrams
+   ├── shell/                   Qt shell, notification clients and tests
+   ├── tools/                   Manifest validation, layer generation and tests
+   ├── yocto/
+   │   ├── ci/                  Automated build configuration
+   │   ├── layers/
+   │   │   ├── meta-mosaic/     Reusable shell and Weston module recipes
+   │   │   └── meta-mosaic-product/
+   │   │                        Product images, profiles and machine settings
+   │   └── sources/             Pinned upstream sources and layers
+   ├── .github/workflows/       Build, test and documentation workflows
+   ├── Dockerfile               Linux builder image
+   ├── compose.yml              Containerised build environment
+   ├── setup-build-env          Native build environment setup
+   ├── mosaic-build             Application generation and BitBake entry point
+   ├── pytest.ini               Python test configuration
+   ├── README.md                Project introduction
+   └── LICENSE                  Project licence
+
+From source to device
+---------------------
+
+The Yocto build combines upstream Linux, board support and Qt layers
+with Mosaic's own recipes. The product layer selects the target machine,
+build profile and graphical session. Keep device-specific choices here
+so the same shell can run on all targets.
+
+Each bundle in ``apps/`` declares its executable, dependencies and optional
+services in ``mosaic-app.json``. Before invoking BitBake, ``mosaic-build``
+validates the manifests and generates recipes in
+``build/generated/meta-mosaic-apps/``. BitBake builds the selected packages
+and assembles the image. Change the manifests or product layer to customise
+the image. The ``build/`` directory contains generated files.
+
+See :doc:`building` to build and run an image, :doc:`applications` to add
+a bundle and :doc:`app-generation` for the generated layer.
+
+Runtime architecture
+--------------------
+
+At boot, systemd starts Weston (Mosaics chosen wayland compositor) and the 
+locked Mosaic shell. The shell reads ``/usr/share/mosaic/apps/<id>/info.json``
+for each installed application to populate the launcher. After login, 
+selecting an entry starts the application in a separate process.
+
+The shell manages the application processes. Weston controls the window placement,
+visibility and keyboard focus. Both the shell and applications use Wayland.
+The shell also uses a custom, private protocol to tell the Mosaic module in Weston
+which application to display and when to lock the session.
+
+Systemd manages background services independently of the launcher.
+A service can continue collecting data and posting alerts over the system
+D-Bus while its application is closed.
 
 .. figure:: diagrams/architecture.svg
    :width: 100%
@@ -45,16 +106,3 @@ window are separate steps.
 
 See :doc:`application-lifecycle` for process states, failure handling and
 the ``background`` comparison policy.
-
-Building a product
-------------------
-
-Under ``yocto/layers/``, ``meta-mosaic`` packages the reusable shell.
-``meta-mosaic-product`` defines the image, machine integration and
-distribution policy. Keep product-specific choices in the product layer.
-
-Each bundle in ``apps/`` supplies a manifest, application code and optional
-services. The :doc:`layer generator <app-generation>` turns these into
-recipes. At runtime the shell reads installed catalogue entries from
-``/usr/share/mosaic/apps/<id>/info.json``. To add a bundle, follow
-:doc:`applications`.

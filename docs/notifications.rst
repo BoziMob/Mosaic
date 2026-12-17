@@ -98,3 +98,17 @@ client from the Mosaic checkout. This requires Qt and PAM development files.
 
 Set ``CMAKE_PREFIX_PATH`` in the service's CMake configuration to the
 installed prefix, then reload the project in the editor.
+
+System bus interface
+--------------------
+
+The Qt and Rust clients call ``org.mosaic.Notifications1.PostNotification``
+on ``org.mosaic.Notifications`` at ``/org/mosaic/Notifications``. The four
+arguments are strings in order: application ID, title, description and
+priority (``normal`` or ``critical``).
+
+The generated bus policy grants access to the service account. The shell
+checks that the supplied ID exists in the catalogue. An unknown ID, invalid
+text or invalid priority returns ``org.freedesktop.DBus.Error.InvalidArgs``.
+A full notification queue returns ``org.mosaic.Notifications1.QueueFull``. A success has
+no return values and confirms acceptance. However it doesn't necessarily confirm presentation.

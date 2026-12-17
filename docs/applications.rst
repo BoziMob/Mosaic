@@ -368,3 +368,15 @@ alternative registries are not supported. Keep ``Cargo.lock`` committed and up
 to date, including the checksums Cargo records for registry dependencies.
 
 See :doc:`app-generation` for how Mosaic generates recipes and packages bundles.
+
+Sharing service data
+--------------------
+
+Choose a data interface that fits the application. For example,
+``example-application-telemetry.service`` atomically replaces
+``/run/example-application/telemetry.json`` once per second. The application
+reopens the path for each update and reads the complete snapshot. The
+service keeps collecting data while the application is closed.
+
+See ``apps/example-application/services/telemetry/README.md`` for the JSON
+schema and contract test. Use :doc:`notifications` for operator alerts.

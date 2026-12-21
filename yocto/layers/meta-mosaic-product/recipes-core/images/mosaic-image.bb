@@ -7,6 +7,8 @@ DESCRIPTION = "Machine-independent Mosaic image with development and production 
 IMAGE_BASENAME = "mosaic-image-${MOSAIC_BUILD_PROFILE}"
 
 IMAGE_INSTALL:append = " packagegroup-mosaic packagegroup-mosaic-apps"
+# The minimal image omits the BSP's optional driver package group.
+IMAGE_INSTALL:append:rpi = " kernel-modules"
 SYSTEMD_DEFAULT_TARGET = "graphical.target"
 IMAGE_FEATURES:append:mosaic-dev = " tools-debug dbg-pkgs"
 IMAGE_FEATURES:append:mosaic-prod = " read-only-rootfs"

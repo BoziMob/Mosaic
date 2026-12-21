@@ -243,10 +243,74 @@ For eMMC or a different boot layout, require
 ``conf/machine/include/osd32mp15x.inc`` directly and supply the storage
 configuration and partition layout in the product layer.
 
+Raspberry Pi
+------------
+
+Use the BSP machine name followed by **-dev** or **-prod**. From the
+initialized build directory, for example:
+
+.. code-block:: bash
+
+   mosaic-build mc:raspberrypi4-64-dev:mosaic-image
+   mosaic-build mc:raspberrypi5-prod:mosaic-image
+
+``mosaic-build`` registers only the requested Pi profiles for each invocation.
+For direct BitBake use, add the desired names to ``BBMULTICONFIG`` in
+``build/conf/local.conf`` instead.
+
+.. list-table:: Raspberry Pi build targets
+   :header-rows: 1
+
+   * - Hardware
+     - 32-bit machine
+     - 64-bit machine
+   * - Pi 1 / Zero / Zero W
+     - ``raspberrypi`` / ``raspberrypi0`` / ``raspberrypi0-wifi``
+     - —
+   * - Zero 2 W
+     - ``raspberrypi0-2w``
+     - ``raspberrypi0-2w-64``
+   * - Pi 2
+     - ``raspberrypi2``
+     - ``raspberrypi2-64`` (BCM2837 only)
+   * - Pi 3
+     - ``raspberrypi3``
+     - ``raspberrypi3-64``
+   * - Pi 4 / 400 / CM4
+     - ``raspberrypi4``
+     - ``raspberrypi4-64``
+   * - Pi 5
+     - —
+     - ``raspberrypi5``
+   * - CM1 / CM3
+     - ``raspberrypi-cm`` / ``raspberrypi-cm3``
+     - —
+   * - CM5 IO Board
+     - —
+     - ``raspberrypi-cm5-io-board``
+   * - Multi-board BSP images
+     - ``raspberrypi-armv7``
+     - ``raspberrypi-armv8``
+
+Verify each board and carrier before deployment. The profiles use full KMS
+with Pixman and the BSP's SD card layout. Wireless firmware with the
+``synaptics-killswitch`` license flag requires separate acceptance.
+See ``meta-raspberrypi/docs/ipcompliance.md``.
+
+For the Pi 4 development example, locate the ``.wic.bz2`` disk image and
+``.wic.bmap`` block map under
+``tmp-raspberrypi4-64-dev/deploy/images/raspberrypi4-64/``.
+Write the image to the intended SD card with ``bmaptool``. This erases
+the destination. Connect HDMI and a USB keyboard before powering on.
+Verify the lock screen, unlock, launch an application and return home.
+Development images allow root access over serial. Check startup with
+``journalctl -b -u mosaic-weston -u mosaic-shell`` and verify that the
+production root is mounted read-only in ``/proc/mounts``.
+
 Graphical session and QEMU
 --------------------------
 
-QEMU, STM32 and Octavo images start Weston with Mosaic's window policy, then the locked
+Mosaic images start Weston with Mosaic's window policy, then the locked
 Qt Widgets shell. Weston owns DRM, VT1 and input devices through seatd and uses
 the Pixman software renderer. The shell and applications share a Wayland display.
 

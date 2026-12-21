@@ -1,0 +1,36 @@
+SUMMARY = "Mosaic application {id}"
+LICENSE = "{license}"
+LIC_FILES_CHKSUM = "file://{unpacked_bundle}/{license_file};md5={checksum}"
+
+FILESEXTRAPATHS:prepend := "{search_path}:"
+SRC_URI = "file://{bundle_name};unpack=0"
+S = "{unpacked_bundle}/{source}"
+
+inherit qt6-cmake
+
+DEPENDS += "{build_dependencies}"
+RDEPENDS:${{PN}} += "{runtime_dependencies}"
+EXTRA_OECMAKE += "-DMOSAIC_APP_EXECUTABLE={executable} -DMOSAIC_APP_ID={id}"
+
+python mosaic_install_app_metadata() {{
+    import json
+    import os
+
+    metadata = json.loads({serialized})
+    application = metadata["applications"][0]
+    application["code"] = os.path.join(d.getVar("bindir"), application["code"])
+    executable = d.getVar("D") + application["code"]
+    if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+        bb.fatal("Expected executable at %s: set the CMake target OUTPUT_NAME "
+                "from MOSAIC_APP_EXECUTABLE and install it into CMAKE_INSTALL_BINDIR"
+                % executable)
+
+    directory = d.getVar("D") + d.getVar("datadir") + "/mosaic/apps/" + metadata["id"]
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, "info.json"), "w", encoding="utf-8") as stream:
+        json.dump(metadata, stream, ensure_ascii=True, indent=2)
+        stream.write("\n")
+}}
+
+do_install[postfuncs] += "mosaic_install_app_metadata"
+FILES:${{PN}} += "${{datadir}}/mosaic/apps/{id}"

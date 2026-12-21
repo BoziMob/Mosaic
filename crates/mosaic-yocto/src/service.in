@@ -1,0 +1,9 @@
+SUMMARY = "Mosaic service {id}-{service_id}"
+LICENSE = "{license}"
+LIC_FILES_CHKSUM = "file://{unpacked_bundle}/{license_file};md5={checksum}"
+
+FILESEXTRAPATHS:prepend := "{search_paths}"
+SRC_URI = "{source_uri}"
+S = "{unpacked_bundle}/{source}"
+
+inherit {build_class} pkgconfig systemd{user_class}

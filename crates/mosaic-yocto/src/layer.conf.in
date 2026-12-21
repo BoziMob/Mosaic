@@ -1,0 +1,14 @@
+BBPATH .= ":${{LAYERDIR}}"
+
+BBFILES += "${{LAYERDIR}}/recipes-*/*/*.bb"
+
+BBFILE_COLLECTIONS += "mosaic-apps"
+BBFILE_PATTERN_mosaic-apps := "^${{LAYERDIR}}/"
+BBFILE_PRIORITY_mosaic-apps = "6"
+BBFILE_PATTERN_IGNORE_EMPTY_mosaic-apps = "1"
+
+LAYERDEPENDS_mosaic-apps = "core qt6-layer{shell_layer}"
+LAYERSERIES_COMPAT_mosaic-apps = "wrynose"
+
+MOSAIC_APPS_COMMON = "{common_packages}"
+MOSAIC_APPS_DEV_ONLY = "{dev_only_packages}"

@@ -1,3 +1,17 @@
+FROM rust:1.95-bookworm AS mosaic-tools
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates/mosaic-manifest/Cargo.toml crates/mosaic-manifest/Cargo.toml
+COPY crates/mosaic-manifest/src/ crates/mosaic-manifest/src/
+COPY crates/mosaic-yocto/Cargo.toml crates/mosaic-yocto/Cargo.toml
+COPY crates/mosaic-yocto/src/ crates/mosaic-yocto/src/
+COPY studio/Cargo.toml studio/Cargo.toml
+COPY studio/src/ studio/src/
+COPY tools/mosaic-cli/Cargo.toml tools/mosaic-cli/Cargo.toml
+COPY tools/mosaic-cli/src/ tools/mosaic-cli/src/
+RUN cargo build --release --locked -p mosaic-cli
+
 FROM debian:12-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251
 
 ARG HOST_UID=1000
@@ -14,14 +28,8 @@ RUN apt-get update \
     && echo 'en_US.UTF-8 UTF-8' > /etc/locale.gen \
     && locale-gen
 
-COPY tools/requirements.txt /tmp/mosaic-tools-requirements.txt
-RUN python3 -m venv --system-site-packages /opt/mosaic-tools \
-    && /opt/mosaic-tools/bin/python -m pip install --no-cache-dir \
-        -r /tmp/mosaic-tools-requirements.txt \
-    && cp /tmp/mosaic-tools-requirements.txt /opt/mosaic-tools/.mosaic-requirements.txt
-
-ENV MOSAIC_PREBUILT_TOOLS=/opt/mosaic-tools
-ENV PATH="/opt/mosaic-tools/bin:${PATH}"
+COPY --from=mosaic-tools /src/target/release/mosaic /usr/local/bin/mosaic
+ENV MOSAIC_PREBUILT_CLI=/usr/local/bin/mosaic
 
 RUN if ! getent group "${HOST_GID}" > /dev/null; then \
         groupadd --gid "${HOST_GID}" builder; \

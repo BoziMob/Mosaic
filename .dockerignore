@@ -1,5 +1,12 @@
-# Sources are mounted at runtime. The image only contains host build tools.
 **
 !Dockerfile
-!tools/
-!tools/requirements.txt
+!Cargo.toml
+!Cargo.lock
+!crates/mosaic-manifest/Cargo.toml
+!crates/mosaic-manifest/src/**
+!crates/mosaic-yocto/Cargo.toml
+!crates/mosaic-yocto/src/**
+!studio/Cargo.toml
+!studio/src/**
+!tools/mosaic-cli/Cargo.toml
+!tools/mosaic-cli/src/**

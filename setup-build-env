@@ -23,37 +23,22 @@ fi
 _mosaic_setup_build() {
     local mosaic_script=$1
     local mosaic_root
-    local mosaic_venv
-    local mosaic_requirements
+    local mosaic_bin
     local TEMPLATECONF
 
     mosaic_root=$(cd -- "$(dirname -- "$mosaic_script")" && pwd -P) || return 1
 
-    mosaic_requirements="$mosaic_root/tools/requirements.txt"
-    mosaic_venv=${MOSAIC_PREBUILT_TOOLS:-"$mosaic_root/.venv-tools"}
-
-    if [ -n "${MOSAIC_PREBUILT_TOOLS:-}" ]; then
-        if [ ! -x "$mosaic_venv/bin/python" ] || [ ! -f "$mosaic_venv/bin/activate" ] ||
-           ! cmp -s "$mosaic_requirements" "$mosaic_venv/.mosaic-requirements.txt"; then
-            printf '%s\n' 'Builder Python dependencies are outdated. Run: docker compose build' >&2
+    if [ -n "${MOSAIC_PREBUILT_CLI:-}" ]; then
+        if [ ! -x "$MOSAIC_PREBUILT_CLI" ]; then
+            printf '%s\n' 'Builder is missing the Mosaic CLI. Run: docker compose build' >&2
             return 1
         fi
+        mosaic_bin=$(dirname -- "$MOSAIC_PREBUILT_CLI") || return 1
     else
-        if [ ! -x "$mosaic_venv/bin/python" ] || [ ! -f "$mosaic_venv/bin/activate" ]; then
-            if ! python3 -m venv --system-site-packages "$mosaic_venv"; then
-                printf '%s\n' 'Could not create .venv-tools. Check Python venv support is installed.' >&2
-                return 1
-            fi
-        fi
-        if ! cmp -s "$mosaic_requirements" "$mosaic_venv/.mosaic-requirements.txt"; then
-            if ! "$mosaic_venv/bin/python" -m pip install -r "$mosaic_requirements"; then
-                printf '%s\n' 'Could not install Mosaic Python dependencies. Source setup-build-env to retry.' >&2
-                return 1
-            fi
-            cp "$mosaic_requirements" "$mosaic_venv/.mosaic-requirements.txt" || return 1
-        fi
+        mosaic_bin="$mosaic_root/target/debug"
+        cargo build --locked --manifest-path "$mosaic_root/Cargo.toml" \
+            --target-dir "$mosaic_root/target" -p mosaic-cli || return 1
     fi
-    source "$mosaic_venv/bin/activate" || return 1
 
     # Git retains the revisions pinned by the parent repository
     git -C "$mosaic_root" submodule update --init --recursive || return 1
@@ -70,9 +55,10 @@ _mosaic_setup_build() {
     source "$mosaic_root/yocto/sources/openembedded-core/oe-init-build-env" \
         "$mosaic_root/build" "$mosaic_root/yocto/sources/bitbake" || return 1
 
-    case ":$PATH:" in
-        *":$mosaic_root:"*) ;;
-        *) export PATH="$mosaic_root:$PATH" ;;
+    export MOSAIC_ROOT="$mosaic_root"
+    case "$PATH" in
+        "$mosaic_bin"|"$mosaic_bin":*) ;;
+        *) export PATH="$mosaic_bin:$PATH" ;;
     esac
 }
 

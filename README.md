@@ -14,4 +14,4 @@ Mosaic is a lightweight, configurable Linux system shell for industrial embedded
 devices, built with Qt 6 Widgets, where you can add and run your own Qt
 applications with minimal configuration.
 
-[Read the Mosaic documentation](https://pages.git.ntnu.no/sindrelm/Mosaic/index.html).
+[Read the Mosaic documentation](https://bozimob.github.io/Mosaic/).

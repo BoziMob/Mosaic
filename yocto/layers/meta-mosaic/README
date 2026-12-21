@@ -52,8 +52,8 @@ Layer contents
 From the initialized Mosaic build environment, build the shell package for
 the chosen machine and profile:
 
-  mosaic-build mc:qemu-dev:shell
-  mosaic-build mc:stm32mp135f-dk-prod:shell
+  mosaic build mc:qemu-dev:shell
+  mosaic build mc:stm32mp135f-dk-prod:shell
 
 The product layer configures and starts the graphical session. See
 ../meta-mosaic-product/README for the QEMU and STM32MP135F-DK setup.

@@ -19,7 +19,7 @@ Missing app or failed launch
 
 Check ``/usr/share/mosaic/apps/<id>/info.json`` on the device. If it's missing,
 check ``enabled`` and ``include_in_prod`` in the source manifest and rebuild
-with ``mosaic-build``. If it is present, check the installed executable and the
+with ``mosaic build``. If it is present, check the installed executable and the
 shell journal. ``Application did not open a window`` means the process
 started but missed the :doc:`window readiness deadline <compositor>`.
 

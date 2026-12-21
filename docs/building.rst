@@ -43,7 +43,7 @@ The container automatically sources ``setup-build-env``, then starts a shell in
 
 .. code-block:: bash
 
-   docker compose run --rm builder mosaic-build mc:qemu-dev:mosaic-image
+   docker compose run --rm builder mosaic build mc:qemu-dev:mosaic-image
 
 The repository is mounted at ``/workspace``, and ``/workspace/build`` is a persistent
 Docker volume. This keeps temporary build files, downloads, and sstate on a
@@ -74,25 +74,24 @@ Set up without Docker
 
 Use a supported Linux build host with the
 `Yocto host dependencies <https://docs.yoctoproject.org/ref-manual/system-requirements.html>`_
-installed. From the repository root, in Bash or Zsh:
+and a stable Rust toolchain installed. From the repository root, in Bash or Zsh:
 
 .. code-block:: bash
 
    source ./setup-build-env
 
-The wrapper creates and activates ``.venv-tools``, retaining access to the host's
-Yocto Python dependencies. It installs ``tools/requirements.txt`` on first setup
-and when that file changes. Unchanged environments skip package installation.
-The first install may need network access. Pytest remains an optional development
-dependency, installed as described in :doc:`applications`.
+Native setup builds the CLI with the stable Rust toolchain and the workspace
+lockfile. The first build may download Rust dependencies. BitBake uses the
+Python installation and dependencies provided by the Linux build host.
 
-Docker uses its prepared Python environment. If its dependencies no longer match
-the checkout, setup asks you to rebuild it with ``docker compose build``.
+Docker includes a CLI built from the checkout used to create the builder
+image. Run ``docker compose build`` after updating the checkout to pick up
+changes to the CLI and its libraries.
 
 The wrapper initializes submodules using ``git submodule update --init --recursive``,
 selects ``yocto/layers/meta-mosaic-product/conf/templates/mosaic``, and sources
 OpenEmbedded-Core's ``oe-init-build-env``. It creates ``build/`` at the repository
-root and changes the current directory there, with BitBake and ``mosaic-build``
+root and changes the current directory there, with ``bitbake`` and ``mosaic``
 available on ``PATH`` in the current shell. The first run needs network access
 if submodules are missing.
 
@@ -114,12 +113,12 @@ filesystem named in the message and retry.
 Build dev and prod images
 -------------------------
 
-From the ``build/`` directory entered by setup, run ``mosaic-build`` to generate
+From the ``build/`` directory entered by setup, run ``mosaic build`` to generate
 the application layer and then invoke BitBake:
 
 .. code-block:: bash
 
-   mosaic-build mc:qemu-dev:mosaic-image
+   mosaic build mc:qemu-dev:mosaic-image
 
 The available profiles for the targets are:
 
@@ -190,8 +189,8 @@ From the initialized build directory:
 
 .. code-block:: bash
 
-   mosaic-build mc:osd32mp1-red-dev:mosaic-image
-   mosaic-build mc:osd32mp1-red-prod:mosaic-image
+   mosaic build mc:osd32mp1-red-dev:mosaic-image
+   mosaic build mc:osd32mp1-red-prod:mosaic-image
 
 Find the development ``.wic`` image under
 ``tmp-osd32mp1-red-dev/deploy/images/osd32mp1-red/``.
@@ -241,7 +240,7 @@ the board's kernel configuration.
 
 Register the product layer in ``bblayers.conf``. For a standalone build,
 set ``MACHINE = "stm32mp157c-panel"`` and ``MOSAIC_BUILD_PROFILE = "dev"``
-in ``local.conf``, then run ``mosaic-build mosaic-image``. Verify memory
+in ``local.conf``, then run ``mosaic build mosaic-image``. Verify memory
 size and the selected device tree on the serial console before testing
 the display and input. The example requires your board files.
 
@@ -257,10 +256,10 @@ initialized build directory, for example:
 
 .. code-block:: bash
 
-   mosaic-build mc:raspberrypi4-64-dev:mosaic-image
-   mosaic-build mc:raspberrypi5-prod:mosaic-image
+   mosaic build mc:raspberrypi4-64-dev:mosaic-image
+   mosaic build mc:raspberrypi5-prod:mosaic-image
 
-``mosaic-build`` registers only the requested Pi profiles for each invocation.
+``mosaic build`` registers only the requested Pi profiles for each invocation.
 For direct BitBake use, add the desired names to ``BBMULTICONFIG`` in
 ``build/conf/local.conf`` instead.
 

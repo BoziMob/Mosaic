@@ -21,6 +21,7 @@ exit 12
     .unwrap();
     fs::set_permissions(&bitbake, fs::Permissions::from_mode(0o755)).unwrap();
     let args = [
+        "--",
         "--help",
         "--dry-run",
         "mc:raspberrypi4-64-dev:mosaic-image",

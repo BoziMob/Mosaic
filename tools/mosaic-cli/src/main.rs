@@ -29,8 +29,12 @@ enum Action {
     /// Generate the application layer and run BitBake in a sourced build environment
     #[command(disable_help_flag = true)]
     Build {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        bitbake_args: Vec<OsString>,
+        #[arg(
+            value_name = "BITBAKE_ARGS",
+            trailing_var_arg = true,
+            allow_hyphen_values = true
+        )]
+        _bitbake_args: Vec<OsString>,
     },
 }
 
@@ -75,7 +79,9 @@ fn run(action: Action) -> Result<()> {
             &output,
             &rust_clients_dir.unwrap_or_else(|| root.join("shell/rust")),
         )?,
-        Action::Build { bitbake_args } => {
+        Action::Build { .. } => {
+            // Clap consumes a leading `--`, which belongs to BitBake here.
+            let bitbake_args: Vec<_> = env::args_os().skip(2).collect();
             let build_dir = root.join("build");
             generate(
                 &root.join("apps"),

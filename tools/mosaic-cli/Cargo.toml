@@ -10,6 +10,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+mosaic-project = { path = "../../crates/mosaic-project" }
+serde_json = "1"
 mosaic-manifest = { path = "../../crates/mosaic-manifest" }
 mosaic-yocto = { path = "../../crates/mosaic-yocto" }
 

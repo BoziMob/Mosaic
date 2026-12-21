@@ -1876,7 +1876,9 @@ dependencies = [
  "anyhow",
  "clap",
  "mosaic-manifest",
+ "mosaic-project",
  "mosaic-yocto",
+ "serde_json",
  "tempfile",
 ]
 

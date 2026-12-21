@@ -2,11 +2,11 @@
 
 mod cargo_lock;
 mod json;
-pub use json::parse as parse_json;
 mod model;
 mod schema;
 mod validate;
 
+pub use json::parse as parse_json;
 pub use model::{Application, BuildSystem, Crate, Manifest, Profile, Service, Start, UiToolkit};
 pub use schema::manifest_schema;
 
@@ -44,6 +44,9 @@ impl std::error::Error for ManifestError {}
 pub fn load_manifest(path: &Path) -> Result<Manifest, ManifestError> {
     let path =
         fs::canonicalize(path).map_err(|error| ManifestError::new(path, error.to_string()))?;
+    if !path.is_file() {
+        return Err(ManifestError::new(&path, "manifest must be a regular file"));
+    }
     let contents =
         fs::read_to_string(&path).map_err(|error| ManifestError::new(&path, error.to_string()))?;
     let data = json::parse(&contents)
@@ -58,12 +61,34 @@ pub fn load_manifests(apps_dir: &Path) -> Result<Vec<Manifest>, ManifestError> {
     let apps_dir = fs::canonicalize(apps_dir).map_err(directory_error)?;
     let mut paths = Vec::new();
     for entry in fs::read_dir(&apps_dir).map_err(directory_error)? {
-        let path = entry
-            .map_err(directory_error)?
-            .path()
-            .join("mosaic-app.json");
+        let entry = entry.map_err(directory_error)?.path();
+        let bundle = fs::canonicalize(&entry)
+            .map_err(|error| ManifestError::new(&entry, error.to_string()))?;
+        if !bundle.starts_with(&apps_dir) {
+            return Err(ManifestError::new(
+                &entry,
+                "bundle must stay inside apps directory",
+            ));
+        }
+        if !bundle.is_dir() {
+            continue;
+        }
+        let path = entry.join("mosaic-app.json");
         match path.symlink_metadata() {
-            Ok(_) => paths.push(path),
+            Ok(_) => {
+                let resolved = fs::canonicalize(&path)
+                    .map_err(|error| ManifestError::new(&path, error.to_string()))?;
+                if !resolved.starts_with(&bundle) {
+                    return Err(ManifestError::new(
+                        &path,
+                        "manifest must stay inside its bundle",
+                    ));
+                }
+                if !resolved.is_file() {
+                    return Err(ManifestError::new(&path, "manifest must be a regular file"));
+                }
+                paths.push(path);
+            }
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
                     || error.kind() == io::ErrorKind::NotADirectory => {}

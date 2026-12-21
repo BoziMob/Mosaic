@@ -99,9 +99,7 @@ fn application(bundle: &Path, data: &Value) -> Validation<Application> {
     let mut object = Object::new(data, "manifest.app".into())?;
     let source_dir = object.required("source_dir", |value| {
         let path = bundle_path(bundle, value, Path::is_dir, "directory")?;
-        if !path.join("CMakeLists.txt").is_file() {
-            return Err("missing CMakeLists.txt".into());
-        }
+        check_build_file(bundle, &path.join("CMakeLists.txt"))?;
         Ok(path)
     })?;
     let build_dependencies = dependencies(&mut object, "build_dependencies")?;

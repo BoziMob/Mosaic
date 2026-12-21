@@ -3,7 +3,7 @@
 mod lifecycle;
 mod schema;
 
-pub use lifecycle::{Template, create};
+pub use lifecycle::{Template, create, upgrade};
 pub use schema::{project_schema, variant_schema};
 
 use anyhow::{Context, Result, bail, ensure};

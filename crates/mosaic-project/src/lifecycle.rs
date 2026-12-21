@@ -1,10 +1,11 @@
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::{RELEASE, Selection, open};
+use crate::{RELEASE, Selection, open, open_with_release};
 
 /// The optional starter content for a new project.
 #[derive(Clone, Copy, Debug)]
@@ -89,5 +90,76 @@ pub fn create(root: &Path, name: Option<&str>, template: Template) -> Result<()>
     }
     open(&project, &Selection::default()).context("validating new project")?;
     fs::rename(&project, &root).with_context(|| format!("publishing {}", root.display()))?;
+    Ok(())
+}
+
+/// Upgrade the supported release candidate format to the current release.
+pub fn upgrade(root: &Path) -> Result<()> {
+    let path = root.join("mosaic-project.json");
+    if !fs::symlink_metadata(&path)?.is_file() {
+        bail!("project file must be a regular file");
+    }
+    let original = fs::read(&path)?;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&original).context("reading project JSON")?;
+    let release = value
+        .get("mosaic_version")
+        .and_then(|v| v.as_str())
+        .context("missing mosaic_version")?
+        .to_owned();
+    if release != RELEASE
+        && !(release == "0.1.0-rc.1" && RELEASE == "0.1.0" && value["schema_version"] == 1)
+    {
+        bail!(
+            "no supported upgrade from Mosaic {release} to {RELEASE}; use the matching Mosaic installation"
+        );
+    }
+    open_with_release(root, &Selection::default(), &release)?;
+    let variants = root.join("variants");
+    let variants_present = match fs::symlink_metadata(&variants) {
+        Ok(metadata) if metadata.is_dir() => true,
+        Ok(_) => bail!("variants must be a directory and cannot be a symlink"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if variants_present {
+        for entry in fs::read_dir(&variants)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                if !fs::symlink_metadata(&path)?.is_file() {
+                    bail!("variant must be a regular file: {}", path.display());
+                }
+                let variant = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .context("invalid variant name")?;
+                open_with_release(
+                    root,
+                    &Selection {
+                        variant: Some(variant.into()),
+                        ..Selection::default()
+                    },
+                    &release,
+                )?;
+            }
+        }
+    }
+    if release == RELEASE {
+        return Ok(());
+    }
+    value["mosaic_version"] = RELEASE.into();
+    let mut staged = tempfile::NamedTempFile::new_in(root)?;
+    staged
+        .as_file()
+        .set_permissions(fs::metadata(&path)?.permissions())?;
+    writeln!(staged, "{}", serde_json::to_string_pretty(&value)?)?;
+    staged.as_file().sync_all()?;
+    if fs::read(&path)? != original {
+        bail!("project changed during upgrade");
+    }
+    staged
+        .persist(&path)
+        .map_err(|error| error.error)
+        .context("replacing project file")?;
     Ok(())
 }

@@ -1,4 +1,4 @@
-use mosaic_project::{Selection, Template, create, open};
+use mosaic_project::{Selection, Template, create, open, upgrade};
 use std::fs;
 
 #[test]
@@ -35,6 +35,43 @@ fn hello_world_is_embedded_and_valid() {
 }
 
 #[test]
+fn upgrade_only_changes_supported_pin_and_preserves_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    create(&root, None, Template::Empty).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    value["mosaic_version"] = "0.1.0-rc.1".into();
+    value["organization"] = "Example".into();
+    fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(open(&root, &Selection::default()).is_err());
+    upgrade(&root).unwrap();
+    value["mosaic_version"] = "0.1.0".into();
+    assert_eq!(
+        value,
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap()
+    );
+    open(&root, &Selection::default()).unwrap();
+}
+
+#[test]
+fn unsupported_or_invalid_upgrade_leaves_original_intact() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    create(&root, None, Template::Empty).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for version in ["9.0.0", "0.1.0-rc.1"] {
+        value["mosaic_version"] = version.into();
+        value["targets"] = serde_json::json!([]);
+        let original = serde_json::to_vec(&value).unwrap();
+        fs::write(&file, &original).unwrap();
+        assert!(upgrade(&root).is_err());
+        assert_eq!(original, fs::read(&file).unwrap());
+    }
+}
+
+#[test]
 fn invalid_creation_never_publishes() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("example");
@@ -50,4 +87,36 @@ fn invalid_creation_never_publishes() {
         .is_err()
     );
     assert!(!checkout.join("invalid-new-project").exists());
+}
+
+#[test]
+fn invalid_variant_prevents_upgrade() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    create(&root, None, Template::Empty).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    value["mosaic_version"] = "0.1.0-rc.1".into();
+    let original = serde_json::to_vec(&value).unwrap();
+    fs::write(&file, &original).unwrap();
+    fs::create_dir(root.join("variants")).unwrap();
+    fs::write(root.join("variants/broken.json"), "{}").unwrap();
+    assert!(upgrade(&root).is_err());
+    assert_eq!(fs::read(file).unwrap(), original);
+}
+
+#[test]
+fn upgrade_rejects_linked_variants() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    create(&root, None, Template::Empty).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    value["mosaic_version"] = "0.1.0-rc.1".into();
+    let original = serde_json::to_vec(&value).unwrap();
+    fs::write(&file, &original).unwrap();
+    symlink(temp.path().join("missing"), root.join("variants")).unwrap();
+    assert!(upgrade(&root).is_err());
+    assert_eq!(fs::read(file).unwrap(), original);
 }

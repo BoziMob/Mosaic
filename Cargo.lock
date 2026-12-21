@@ -1892,6 +1892,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mosaic-project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mosaic-manifest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "mosaic-studio"
 version = "0.1.0"
 dependencies = [

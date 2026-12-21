@@ -4,6 +4,8 @@
 !Cargo.lock
 !crates/mosaic-manifest/Cargo.toml
 !crates/mosaic-manifest/src/**
+!crates/mosaic-project/Cargo.toml
+!crates/mosaic-project/src/**
 !crates/mosaic-yocto/Cargo.toml
 !crates/mosaic-yocto/src/**
 !studio/Cargo.toml

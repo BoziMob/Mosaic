@@ -31,6 +31,7 @@ See :doc:`applications` for the toolkit and display integration contract.
    :maxdepth: 1
 
    building
+   projects
    applications
    notifications
    app-generation

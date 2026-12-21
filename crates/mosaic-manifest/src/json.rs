@@ -8,7 +8,8 @@ use serde::{
 };
 use serde_json::{Map, Value};
 
-pub(crate) fn parse(contents: &str) -> Result<Value, serde_json::Error> {
+/// Parse JSON while rejecting duplicate object keys at every depth.
+pub fn parse(contents: &str) -> Result<Value, serde_json::Error> {
     serde_json::from_str::<UniqueValue>(contents).map(|data| data.0)
 }
 

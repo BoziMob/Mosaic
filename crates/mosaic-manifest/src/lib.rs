@@ -2,10 +2,13 @@
 
 mod cargo_lock;
 mod json;
+pub use json::parse as parse_json;
 mod model;
+mod schema;
 mod validate;
 
 pub use model::{Application, BuildSystem, Crate, Manifest, Profile, Service, Start, UiToolkit};
+pub use schema::manifest_schema;
 
 use std::{
     collections::BTreeMap,

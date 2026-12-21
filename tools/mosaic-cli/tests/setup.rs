@@ -113,3 +113,38 @@ test "$PATH" = "$saved_path"
         );
     }
 }
+
+mod independent {
+use std::{fs, path::PathBuf, process::Command};
+
+#[test]
+fn independent_setup_does_not_run_git() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let template = root.join("yocto/layers/meta-mosaic-product/conf/templates/mosaic");
+    fs::create_dir_all(&template).unwrap();
+    fs::write(template.join("local.conf.sample"), "").unwrap();
+    fs::write(template.join("bblayers.conf.sample"), "").unwrap();
+    let oe = root.join("yocto/sources/openembedded-core");
+    fs::create_dir_all(&oe).unwrap();
+    fs::write(oe.join("oe-init-build-env"), "return 0\n").unwrap();
+    fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../setup-build-env"),
+        root.join("setup-build-env"),
+    )
+    .unwrap();
+    let status = Command::new("bash")
+        .args([
+            "-c",
+            "git() { return 99; }; source \"$1/setup-build-env\"",
+            "--",
+        ])
+        .arg(root)
+        .env("MOSAIC_INDEPENDENT", "1")
+        .env("MOSAIC_PREBUILT_CLI", std::env::current_exe().unwrap())
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+}

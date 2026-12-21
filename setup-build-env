@@ -41,7 +41,9 @@ _mosaic_setup_build() {
     fi
 
     # Git retains the revisions pinned by the parent repository
-    git -C "$mosaic_root" submodule update --init --recursive || return 1
+    if [ "${MOSAIC_INDEPENDENT:-}" != 1 ]; then
+        git -C "$mosaic_root" submodule update --init --recursive || return 1
+    fi
 
     export TEMPLATECONF="$mosaic_root/yocto/layers/meta-mosaic-product/conf/templates/mosaic"
 

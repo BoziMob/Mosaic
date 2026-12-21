@@ -12,6 +12,7 @@ BBLAYERS ?= " \
     ##OEROOT##/../meta-raspberrypi \
     ##OEROOT##/../meta-st-stm32mp \
     ##OEROOT##/../../layers/meta-mosaic \
+    ##OEROOT##/../../layers/meta-mosaic-octavo \
     ##OEROOT##/../../layers/meta-mosaic-product \
     ${TOPDIR}/generated/meta-mosaic-apps \
 "

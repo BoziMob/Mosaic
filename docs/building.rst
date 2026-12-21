@@ -167,18 +167,24 @@ exporting artifacts.
 Octavo Systems OSD32MP1-RED
 ---------------------------
 
-The experimental target uses the STM32MP157C, 512 MiB DDR settings, HDMI
-and microSD. Confirm the revision next to the SiP using the photo under
-`Design Files <https://octavosystems.com/octavo_products/osd32mp1-red/>`_
-before booting. The `Octavo BSP <https://github.com/octavosystems/meta-octavo-osd32mp1/tree/24620c639dd55bd1148bb26e5f9eae55ed72e03e>`_
-lists V1.2 and the 1 GiB variant separately as unsupported.
+The ``osd32mp1-red`` target is for **Rev 1.1** with an STM32MP157C,
+512 MiB DDR, HDMI and microSD. Check the revision next to the SiP using
+the photo under `Design Files <https://octavosystems.com/octavo_products/osd32mp1-red/>`_.
+The `Octavo BSP <https://github.com/octavosystems/meta-octavo-osd32mp1/tree/24620c639dd55bd1148bb26e5f9eae55ed72e03e>`_
+lists Rev 1.2 and the 1 GiB variant separately as unsupported.
 
-Mosaic uses the Octavo patches with the Wrynose ST recipes. The BRK
-prerequisites provide Makefile entries and OP-TEE board registration
+The ``meta-mosaic-octavo`` layer connects the Wrynose ST recipes to the
+pinned ``yocto/sources/meta-octavo-osd32mp1`` submodule. Keep the upstream
+Scarthgap layer out of ``BBLAYERS``. Its patches are read directly from
+the submodule, with board selection handled by the Wrynose layer.
+
+The BRK prerequisites provide Makefile entries and OP-TEE board registration
 needed by the RED patches. The SD image boots the RED device tree with
 OP-TEE. The kernel command line disables the unused DSI panel.
 
-For existing build directories, add the two profile names to
+For existing build directories, add ``yocto/layers/meta-mosaic-octavo``
+to ``build/conf/bblayers.conf`` using the same path prefix as
+``meta-mosaic-product``. Add the two profile names to
 ``BBMULTICONFIG`` in ``build/conf/local.conf`` if missing.
 From the initialized build directory:
 

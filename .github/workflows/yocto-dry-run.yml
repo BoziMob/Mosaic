@@ -23,12 +23,26 @@ permissions:
 jobs:
   dry-run:
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, ARM64, mosaic-yocto-dry-run]
+    # BitBake requires unprivileged user namespaces for task isolation.
+    runs-on: ubuntu-22.04
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Yocto host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential chrpath cpio debianutils diffstat file gawk iputils-ping \
+            libacl1 libcrypt-dev locales socat texinfo unzip wget xz-utils zstd
+          sudo locale-gen en_US.UTF-8
+          python -m pip install GitPython Jinja2 pexpect python-subunit websockets
 
       - name: Dry-run Mosaic image profiles
         shell: bash

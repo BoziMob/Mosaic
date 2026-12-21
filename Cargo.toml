@@ -1,0 +1,7 @@
+[workspace]
+members = ["studio"]
+exclude = [
+    "apps/pet-simulator/services/pet",
+    "shell/rust/mosaic-notifications",
+]
+resolver = "3"

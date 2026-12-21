@@ -12,14 +12,22 @@ use crate::{Application, BuildSystem, Manifest, Profile, Service, Start, UiToolk
 
 type Validation<T> = Result<T, String>;
 
-static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[a-z0-9][a-z0-9-]*\z").unwrap());
-static VERSION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A[0-9][A-Za-z0-9.+~]*\z").unwrap());
-static EXECUTABLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\z").unwrap());
-static DEPENDENCY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A[a-z0-9][a-z0-9.+-]*\z").unwrap());
-static UNIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[A-Za-z0-9_.@:+-]+\z").unwrap());
+pub(crate) const ID_PATTERN: &str = "[a-z0-9][a-z0-9-]*";
+pub(crate) const VERSION_PATTERN: &str = "[0-9][A-Za-z0-9.+~]*";
+pub(crate) const EXECUTABLE_PATTERN: &str = "[A-Za-z0-9][A-Za-z0-9._+-]*";
+pub(crate) const DEPENDENCY_PATTERN: &str = "[a-z0-9][a-z0-9.+-]*";
+pub(crate) const UNIT_PATTERN: &str = "[A-Za-z0-9_.@:+-]+";
+pub(crate) const SCHEMA_VERSION: u64 = 1;
+
+fn anchored(pattern: &str) -> Regex {
+    Regex::new(&format!(r"\A{pattern}\z")).unwrap()
+}
+
+static ID: LazyLock<Regex> = LazyLock::new(|| anchored(ID_PATTERN));
+static VERSION: LazyLock<Regex> = LazyLock::new(|| anchored(VERSION_PATTERN));
+static EXECUTABLE: LazyLock<Regex> = LazyLock::new(|| anchored(EXECUTABLE_PATTERN));
+static DEPENDENCY: LazyLock<Regex> = LazyLock::new(|| anchored(DEPENDENCY_PATTERN));
+static UNIT: LazyLock<Regex> = LazyLock::new(|| anchored(UNIT_PATTERN));
 static UNIT_IDENTITY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^[ \t]*(User|DynamicUser)[ \t]*=").unwrap());
 
@@ -29,7 +37,7 @@ pub(crate) fn manifest(path: &Path, data: &Value) -> Validation<Manifest> {
     let schema_version = object.required("schema_version", |value| {
         value
             .as_u64()
-            .filter(|&version| version == 1)
+            .filter(|&version| version == SCHEMA_VERSION)
             .ok_or("expected schema version 1".into())
     })?;
     let id = object.required("id", |value| pattern(value, &ID, "invalid identifier"))?;
@@ -91,9 +99,7 @@ fn application(bundle: &Path, data: &Value) -> Validation<Application> {
     let mut object = Object::new(data, "manifest.app".into())?;
     let source_dir = object.required("source_dir", |value| {
         let path = bundle_path(bundle, value, Path::is_dir, "directory")?;
-        if !path.join("CMakeLists.txt").is_file() {
-            return Err("missing CMakeLists.txt".into());
-        }
+        check_build_file(bundle, &path.join("CMakeLists.txt"))?;
         Ok(path)
     })?;
     let build_dependencies = dependencies(&mut object, "build_dependencies")?;

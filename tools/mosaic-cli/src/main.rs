@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
-#[command(version, about = "Validate Mosaic bundles and build Yocto images")]
+#[command(
+    version,
+    about = "Manage Mosaic projects and bundles, and build Yocto images"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Action,
@@ -16,6 +19,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Create, validate or upgrade an independent project
+    Project {
+        #[command(subcommand)]
+        command: ProjectAction,
+    },
+    /// Print a JSON schema
+    Schema {
+        #[arg(value_enum)]
+        schema: Schema,
+    },
     /// Validate all application manifests
     Validate {
         #[arg(long)]
@@ -36,6 +49,37 @@ enum Action {
         )]
         _bitbake_args: Vec<OsString>,
     },
+}
+
+#[derive(Subcommand)]
+enum ProjectAction {
+    /// Create a project in a new or empty directory
+    New {
+        dir: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        hello_world: bool,
+    },
+    /// Validate a project and print its resolved configuration as JSON
+    Validate {
+        dir: PathBuf,
+        #[arg(long)]
+        variant: Option<String>,
+        #[arg(long, default_value = "dev")]
+        profile: mosaic_project::Profile,
+        #[arg(long = "target")]
+        targets: Vec<String>,
+    },
+    /// Upgrade a project to this Mosaic release
+    Upgrade { dir: PathBuf },
+}
+
+#[derive(Clone, ValueEnum)]
+enum Schema {
+    Project,
+    Variant,
+    Manifest,
 }
 
 #[derive(Subcommand)]
@@ -62,9 +106,46 @@ fn main() -> ExitCode {
 }
 
 fn run(action: Action) -> Result<()> {
-    let root = mosaic_root()?;
     match action {
+        Action::Project { command } => match command {
+            ProjectAction::New {
+                dir,
+                name,
+                hello_world,
+            } => {
+                let template = if hello_world {
+                    mosaic_project::Template::HelloWorld
+                } else {
+                    mosaic_project::Template::Empty
+                };
+                mosaic_project::create(&dir, name.as_deref(), template)?;
+            }
+            ProjectAction::Validate {
+                dir,
+                variant,
+                profile,
+                targets,
+            } => {
+                let selection = mosaic_project::Selection {
+                    variant,
+                    profile,
+                    targets,
+                };
+                let resolved = mosaic_project::open(&dir, &selection)?;
+                println!("{}", serde_json::to_string_pretty(&resolved)?);
+            }
+            ProjectAction::Upgrade { dir } => mosaic_project::upgrade(&dir)?,
+        },
+        Action::Schema { schema } => {
+            let value = match schema {
+                Schema::Project => mosaic_project::project_schema(),
+                Schema::Variant => mosaic_project::variant_schema(),
+                Schema::Manifest => mosaic_manifest::manifest_schema(),
+            };
+            println!("{}", serde_json::to_string_pretty(&value)?);
+        }
         Action::Validate { apps_dir } => {
+            let root = mosaic_root()?;
             mosaic_manifest::load_manifests(&apps_dir.unwrap_or_else(|| root.join("apps")))?;
         }
         Action::Layer {
@@ -74,14 +155,18 @@ fn run(action: Action) -> Result<()> {
                     output,
                     rust_clients_dir,
                 },
-        } => generate(
-            &apps_dir.unwrap_or_else(|| root.join("apps")),
-            &output,
-            &rust_clients_dir.unwrap_or_else(|| root.join("shell/rust")),
-        )?,
+        } => {
+            let root = mosaic_root()?;
+            generate(
+                &apps_dir.unwrap_or_else(|| root.join("apps")),
+                &output,
+                &rust_clients_dir.unwrap_or_else(|| root.join("shell/rust")),
+            )?;
+        }
         Action::Build { .. } => {
             // Clap consumes a leading `--`, which belongs to BitBake here.
             let bitbake_args: Vec<_> = env::args_os().skip(2).collect();
+            let root = mosaic_root()?;
             let build_dir = root.join("build");
             generate(
                 &root.join("apps"),

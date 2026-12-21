@@ -1876,7 +1876,9 @@ dependencies = [
  "anyhow",
  "clap",
  "mosaic-manifest",
+ "mosaic-project",
  "mosaic-yocto",
+ "serde_json",
  "tempfile",
 ]
 
@@ -1889,6 +1891,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "mosaic-project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mosaic-manifest",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

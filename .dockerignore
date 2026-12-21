@@ -4,6 +4,14 @@
 !Cargo.lock
 !crates/mosaic-manifest/Cargo.toml
 !crates/mosaic-manifest/src/**
+!crates/mosaic-project/Cargo.toml
+!crates/mosaic-project/src/**
+!apps/hello-world/LICENSE
+!apps/hello-world/mosaic-app.json
+!apps/hello-world/app/CMakeLists.txt
+!apps/hello-world/app/src/main.cpp
+!apps/hello-world/app/src/mainwindow.cpp
+!apps/hello-world/app/src/mainwindow.h
 !crates/mosaic-yocto/Cargo.toml
 !crates/mosaic-yocto/src/**
 !studio/Cargo.toml

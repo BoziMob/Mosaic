@@ -524,3 +524,56 @@ fn notification_services_require_readable_units_without_user_directives() {
     fs::write(bundle.root.join("worker.service"), [0xff]).unwrap();
     bundle.rejects("unit: cannot read worker.service");
 }
+
+#[test]
+fn application_build_file_cannot_escape_bundle() {
+    let directory = TempDir::new().unwrap();
+    let bundle = Bundle::new(directory.path(), "app");
+    let target = directory.path().join("external-cmake");
+    fs::write(&target, "").unwrap();
+    let link = bundle.root.join("app/CMakeLists.txt");
+    fs::remove_file(&link).unwrap();
+    symlink(target, link).unwrap();
+    bundle.rejects("CMakeLists.txt: path must stay inside");
+}
+
+#[test]
+fn discovered_bundles_and_manifests_must_stay_inside_apps() {
+    let directory = TempDir::new().unwrap();
+    let apps = directory.path().join("apps");
+    fs::create_dir(&apps).unwrap();
+    let outside = Bundle::new(directory.path(), "outside");
+    outside.write();
+    let link = apps.join("linked");
+    symlink(&outside.root, &link).unwrap();
+    assert!(
+        load_manifests(&apps)
+            .unwrap_err()
+            .to_string()
+            .contains("bundle must stay inside apps")
+    );
+    fs::remove_file(&link).unwrap();
+
+    let inside = Bundle::new(&apps, "inside");
+    symlink(outside.path(), inside.path()).unwrap();
+    assert!(
+        load_manifests(&apps)
+            .unwrap_err()
+            .to_string()
+            .contains("manifest must stay inside its bundle")
+    );
+    fs::remove_file(inside.path()).unwrap();
+    fs::create_dir(inside.path()).unwrap();
+    assert!(
+        load_manifests(&apps)
+            .unwrap_err()
+            .to_string()
+            .contains("regular file")
+    );
+    assert!(
+        load_manifest(&inside.path())
+            .unwrap_err()
+            .to_string()
+            .contains("regular file")
+    );
+}

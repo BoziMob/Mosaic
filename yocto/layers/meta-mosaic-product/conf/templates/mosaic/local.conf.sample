@@ -4,6 +4,8 @@ DISTRO = "mosaic"
 MACHINE ??= "qemuarm64"
 
 BBMULTICONFIG = " \
+    osd32mp1-red-dev \
+    osd32mp1-red-prod \
     qemu-dev \
     qemu-prod \
     stm32mp135f-dk-dev \

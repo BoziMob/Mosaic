@@ -12,7 +12,7 @@ SRC_URI = " \
 "
 S = "${UNPACKDIR}"
 
-COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco|rpi)$"
+COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco|osd32mp15x|rpi)$"
 
 PACKAGE_ARCH:rpi = "${MACHINE_ARCH}"
 

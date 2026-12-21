@@ -26,3 +26,7 @@
 	path = yocto/sources/meta-qt6
 	url = https://code.qt.io/yocto/meta-qt6.git
 	branch = 6.11
+[submodule "yocto/sources/meta-octavo-osd32mp1"]
+	path = yocto/sources/meta-octavo-osd32mp1
+	url = https://github.com/octavosystems/meta-octavo-osd32mp1.git
+	branch = scarthgap

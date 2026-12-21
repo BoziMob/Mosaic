@@ -1,7 +1,9 @@
 //! Generate the Yocto layer for validated Mosaic application bundles.
 
+mod builder;
 mod render;
 mod replace;
+pub use builder::{configure, stage_images};
 
 use std::path::Path;
 

@@ -1,7 +1,9 @@
 //! Portable Mosaic project configuration and resolution.
 
+mod lifecycle;
 mod schema;
 
+pub use lifecycle::{Template, create};
 pub use schema::{project_schema, variant_schema};
 
 use anyhow::{Context, Result, bail, ensure};

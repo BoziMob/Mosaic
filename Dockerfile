@@ -6,6 +6,7 @@ COPY crates/mosaic-manifest/Cargo.toml crates/mosaic-manifest/Cargo.toml
 COPY crates/mosaic-manifest/src/ crates/mosaic-manifest/src/
 COPY crates/mosaic-project/Cargo.toml crates/mosaic-project/Cargo.toml
 COPY crates/mosaic-project/src/ crates/mosaic-project/src/
+COPY apps/hello-world/ apps/hello-world/
 COPY crates/mosaic-yocto/Cargo.toml crates/mosaic-yocto/Cargo.toml
 COPY crates/mosaic-yocto/src/ crates/mosaic-yocto/src/
 COPY studio/Cargo.toml studio/Cargo.toml

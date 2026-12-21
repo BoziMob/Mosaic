@@ -12,7 +12,9 @@ SRC_URI = " \
 "
 S = "${UNPACKDIR}"
 
-COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco)$"
+COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco|rpi)$"
+
+PACKAGE_ARCH:rpi = "${MACHINE_ARCH}"
 
 inherit systemd useradd features_check
 
@@ -39,6 +41,14 @@ do_install() {
     install -m 0644 ${UNPACKDIR}/weston.ini ${D}${sysconfdir}/mosaic/weston.ini
     install -m 0644 ${UNPACKDIR}/session.env ${D}${sysconfdir}/mosaic/session.env
     install -m 0644 ${UNPACKDIR}/70-mosaic-session.rules ${D}${nonarch_libdir}/udev/rules.d/70-mosaic-session.rules
+}
+
+# V3D can register before VC4, so card0 may have no display outputs.
+do_install:append:rpi() {
+    sed -i 's/dev-dri-card0.device/dev-dri-mosaic.device/g' \
+        ${D}${systemd_system_unitdir}/mosaic-weston.service
+    echo 'SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNEL!="card*-*", DRIVERS=="vc4-drm", TAG+="systemd", ENV{SYSTEMD_ALIAS}+="/dev/dri/mosaic"' \
+        >> ${D}${nonarch_libdir}/udev/rules.d/70-mosaic-session.rules
 }
 
 CONFFILES:${PN} = "${sysconfdir}/mosaic/session.env ${sysconfdir}/mosaic/weston.ini"

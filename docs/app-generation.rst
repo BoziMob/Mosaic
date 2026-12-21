@@ -8,7 +8,7 @@ under ``apps/`` without editing shared shell source or writing BitBake recipes.
 Build flow
 ----------
 
-``mosaic-build`` runs the generator before invoking BitBake:
+``mosaic build`` runs the generator before invoking BitBake:
 
 1. The generator parses ``apps/*/mosaic-app.json`` and validates identifiers,
    required fields, dependency declarations, source paths, licenses, and systemd
@@ -18,7 +18,7 @@ Build flow
 2. It generates recipes and layer configuration in
    ``build/generated/meta-mosaic-apps/``. Repeated generation produces consistent
    output and removes obsolete generated files within this layer.
-3. ``mosaic-build`` forwards the build arguments to BitBake, which builds the
+3. ``mosaic build`` forwards the build arguments to BitBake, which builds the
    selected applications, services, dependencies, and image in dependency order.
 
 Recipe and image integration
@@ -33,7 +33,7 @@ the complete local bundle, sets ``S`` to its component's source directory, and
 uses the bundle's version, license, and license-file checksum. The inherited
 classes own compilation and installation, and BitBake owns packaging.
 
-Cargo lockfiles are parsed locally with ``tomllib``. The renderer adds sorted,
+Cargo lockfiles are parsed locally by the manifest library. The renderer adds sorted,
 deduplicated crates.io URLs and named SHA-256 checksums to the recipe. Parsing and
 rendering invoke neither Cargo nor the network. Yocto fetches the crates, and
 Cargo retains its standard frozen build and executable installation tasks.
@@ -60,56 +60,49 @@ bundles are excluded. Enabled bundles with ``include_in_prod: true`` are include
 in both profiles, while the remaining enabled bundles are included only in dev.
 Selecting an application also includes its required service packages.
 
-Each application package installs ``/usr/share/mosaic/apps/<id>/info.json``. 
+Each application package installs ``/usr/share/mosaic/apps/<id>/info.json``.
 The launcher reads this file to discover the application and its launch command.
 
-Tool files
-----------
+Validate and generate locally
+-----------------------------
 
-The tool uses Pydantic for manifest validation and Python's standard library for
-file handling. It consists of three files under ``tools/``:
+With stable Rust installed, run these commands from the repository root:
 
-``generate_app_layer.py``
-    Accepts ``--apps-dir`` and ``--output``, coordinates parsing and generation,
-    and reports errors with a nonzero exit status.
+.. code-block:: bash
 
-``app_manifest.py``
-    Reads and validates manifests, returning validated application and service
-    data without writing generated files.
+   cargo run --locked -p mosaic-cli -- validate --apps-dir apps
+   cargo run --locked -p mosaic-cli -- layer generate --apps-dir apps --output build/generated/meta-mosaic-apps
 
-``app_layer.py``
-    Generates recipes and layer configuration from the
-    validated data, and removes obsolete output.
+Both commands default to the checkout's ``apps/`` directory. Use a dedicated
+output directory for generation. Each successful generation replaces that
+directory in full, including any files placed there manually.
+For a CLI running outside the checkout,
+set ``MOSAIC_ROOT`` to the Mosaic checkout or pass ``--rust-clients-dir`` to
+``layer generate`` to locate the Rust notification client used by Cargo recipes.
 
-Parser and renderer interfaces
-------------------------------
-
-``load_manifest(path)`` and ``load_manifests(apps_dir)`` return Pydantic models
-with defaults filled in, paths resolved to absolute ``Path`` objects, and units
-normalized to lists. Invalid input raises ``ManifestError`` with the manifest
-path and affected field. All bundles are validated before selection.
-
-Service models expose derived ``build_system`` and ``crates`` properties. Crate
-records contain ``name``, ``version``, and ``checksum``. These properties are not
-manifest JSON fields.
-
-``render_application_files(manifest)`` and
-``render_service_files(manifest, service)`` return lists of layer-relative
-``(Path, str)`` pairs without writing files. Unsupported recipe literals raise
-``ValueError`` identifying the field.
+The ``mosaic-manifest`` crate loads and validates bundles, normalizes unit
+declarations, and reads service lockfiles. The ``mosaic-yocto`` crate generates
+the layer from the validated manifests. The ``mosaic`` CLI exposes both
+operations and returns a nonzero exit status on error.
 
 Verification
 ------------
 
-Install the development dependencies in the environment described in
-:doc:`building`, then run the tooling tests from the repository root:
+Run the host workspace checks from the repository root:
 
 .. code-block:: bash
 
-   .venv-tools/bin/python -m pip install -r tools/requirements-dev.txt
-   .venv-tools/bin/python -m pytest
+   cargo fmt --all --check
+   cargo clippy --locked --workspace --all-targets -- -D warnings
+   cargo test --locked --workspace
 
-Tests live under ``tools/tests/``. They cover manifest validation, recipe
-rendering, native installation, and generated layer replacement. Yocto builds
-and target checks are needed to verify cross-compilation, packaging, crate
-fetching, and service startup.
+Tests cover manifest validation, recipe rendering, generated layer replacement
+and CLI build argument forwarding. With CMake, a native C compiler, and Python 3
+installed, run the native recipe installation checks separately:
+
+.. code-block:: bash
+
+   cargo test --locked -p mosaic-yocto --test native_install -- --ignored
+
+Yocto builds and target checks verify
+cross-compilation, packaging, crate fetching and service startup.

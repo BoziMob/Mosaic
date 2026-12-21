@@ -1,0 +1,17 @@
+[package]
+name = "mosaic-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "mosaic"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+mosaic-manifest = { path = "../../crates/mosaic-manifest" }
+mosaic-yocto = { path = "../../crates/mosaic-yocto" }
+
+[dev-dependencies]
+tempfile = "3"

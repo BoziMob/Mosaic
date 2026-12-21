@@ -46,8 +46,8 @@ jobs:
           workflow=.github/workflows/tests.yml
 
           tools_changes=$(git diff --no-renames --name-only "$base" HEAD -- \
-            tools apps .gitmodules yocto/sources/openembedded-core pytest.ini \
-            setup-build-env mosaic-build "$workflow" "${docs_exclusions[@]}")
+            tools crates apps studio Cargo.toml Cargo.lock .gitmodules yocto/sources/meta-raspberrypi \
+            setup-build-env "$workflow" "${docs_exclusions[@]}")
 
           shell_changes=$(git diff --no-renames --name-only "$base" HEAD -- \
             shell "$workflow" "${docs_exclusions[@]}")
@@ -65,31 +65,36 @@ jobs:
           printf 'shell=%s\n' "$(if [[ -n "$shell_changes" ]]; then echo true; else echo false; fi)" >> "$GITHUB_OUTPUT"
 
   tools:
-    name: Python tooling tests
+    name: Rust workspace tests (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.tools == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install tooling dependencies
+      - name: Install Linux test dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y zsh
-          python -m pip install -r tools/requirements-dev.txt
+          sudo apt-get install -y cmake zsh libwayland-dev libxkbcommon-dev
 
-      - name: Initialize OpenEmbedded Core
-        run: git submodule update --init --depth 1 -- yocto/sources/openembedded-core
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
 
-      - name: Run pytest
-        run: python -m pytest tools/tests
+      - name: Check formatting, lint and test
+        run: |
+          cargo +stable fmt --all --check
+          cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+          cargo +stable test --locked --workspace
+
+      - name: Run native recipe installation tests
+        run: cargo +stable test --locked -p mosaic-yocto --test native_install -- --ignored
 
   shell:
     name: Qt shell tests

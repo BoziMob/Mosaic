@@ -9,11 +9,13 @@ on:
       - "apps/**"
       - "tools/**"
       - "!**/*.md"
-      - "!tools/tests/**"
-      - "!tools/requirements-dev.txt"
+      - "!tools/mosaic-cli/tests/**"
       - ".gitmodules"
       - "setup-build-env"
-      - "mosaic-build"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "studio/Cargo.toml"
       - ".github/workflows/yocto-dry-run.yml"
   workflow_dispatch:
 
@@ -41,6 +43,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential chrpath cpio debianutils diffstat file gawk iputils-ping \
             libacl1 libcrypt-dev locales socat texinfo unzip wget xz-utils zstd
+          rustup toolchain install stable --profile minimal
+          rustup default stable
           sudo locale-gen en_US.UTF-8
           python -m pip install GitPython Jinja2 pexpect python-subunit websockets
 
@@ -53,7 +57,7 @@ jobs:
           source ./setup-build-env
           cp "$GITHUB_WORKSPACE/yocto/ci/auto.conf" conf/auto.conf
 
-          mosaic-build --dry-run --skip-setscene \
+          mosaic build --dry-run --skip-setscene \
             mc:osd32mp1-red-dev:mosaic-image \
             mc:osd32mp1-red-prod:mosaic-image \
             mc:qemu-dev:mosaic-image \

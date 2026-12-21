@@ -13,9 +13,11 @@ Repository layout
    Mosaic/
    ├── apps/                    Application bundles and their services
    ├── compositor/              Weston module, Wayland protocol and tests
+   ├── crates/                  Manifest validation and Yocto generation
    ├── docs/                    Sphinx documentation and diagrams
    ├── shell/                   Qt shell, notification clients and tests
-   ├── tools/                   Manifest validation, layer generation and tests
+   ├── studio/                  Mosaic Studio desktop application
+   ├── tools/mosaic-cli/        Mosaic command-line interface and tests
    ├── yocto/
    │   ├── ci/                  Automated build configuration
    │   ├── layers/
@@ -27,8 +29,8 @@ Repository layout
    ├── Dockerfile               Linux builder image
    ├── compose.yml              Containerised build environment
    ├── setup-build-env          Native build environment setup
-   ├── mosaic-build             Application generation and BitBake entry point
-   ├── pytest.ini               Python test configuration
+   ├── Cargo.toml               Host Rust workspace
+   ├── Cargo.lock               Locked host Rust dependencies
    ├── README.md                Project introduction
    └── LICENSE                  Project licence
 
@@ -41,7 +43,7 @@ build profile and graphical session. Keep device-specific choices here
 so the same shell can run on all targets.
 
 Each bundle in ``apps/`` declares its executable, dependencies and optional
-services in ``mosaic-app.json``. Before invoking BitBake, ``mosaic-build``
+services in ``mosaic-app.json``. Before invoking BitBake, ``mosaic build``
 validates the manifests and generates recipes in
 ``build/generated/meta-mosaic-apps/``. BitBake builds the selected packages
 and assembles the image. Change the manifests or product layer to customise

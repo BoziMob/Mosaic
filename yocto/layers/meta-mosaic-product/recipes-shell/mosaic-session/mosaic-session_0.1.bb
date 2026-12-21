@@ -12,7 +12,7 @@ SRC_URI = " \
 "
 S = "${UNPACKDIR}"
 
-COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco)$"
+COMPATIBLE_MACHINE = "^(qemuarm64|stm32mp13-disco|osd32mp15x)$"
 
 inherit systemd useradd features_check
 

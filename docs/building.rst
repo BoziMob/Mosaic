@@ -135,6 +135,12 @@ The available profiles for the targets are:
    * - ``qemu-prod``
      - ``qemuarm64``
      - prod
+   * - ``osd32mp1-red-dev``
+     - ``osd32mp1-red``
+     - dev
+   * - ``osd32mp1-red-prod``
+     - ``osd32mp1-red``
+     - prod
    * - ``stm32mp135f-dk-dev``
      - ``stm32mp13-disco``
      - dev
@@ -158,10 +164,89 @@ Image filenames include the profile, for example a basename of
 Yocto artifact suffixes. Use the corresponding multiconfig directory when
 exporting artifacts.
 
+Octavo Systems OSD32MP1-RED
+---------------------------
+
+The experimental target uses the STM32MP157C, 512 MiB DDR settings, HDMI
+and microSD. Confirm the revision next to the SiP using the photo under
+`Design Files <https://octavosystems.com/octavo_products/osd32mp1-red/>`_
+before booting. The `Octavo BSP <https://github.com/octavosystems/meta-octavo-osd32mp1/tree/24620c639dd55bd1148bb26e5f9eae55ed72e03e>`_
+lists V1.2 and the 1 GiB variant separately as unsupported.
+
+Mosaic uses the Octavo patches with the Wrynose ST recipes. The BRK
+prerequisites provide Makefile entries and OP-TEE board registration
+needed by the RED patches. The SD image boots the RED device tree with
+OP-TEE. The kernel command line disables the unused DSI panel.
+
+For existing build directories, add the two profile names to
+``BBMULTICONFIG`` in ``build/conf/local.conf`` if missing.
+From the initialized build directory:
+
+.. code-block:: bash
+
+   mosaic-build mc:osd32mp1-red-dev:mosaic-image
+   mosaic-build mc:osd32mp1-red-prod:mosaic-image
+
+Find the development ``.wic`` image under
+``tmp-osd32mp1-red-dev/deploy/images/osd32mp1-red/``.
+Write it to a spare microSD card, which erases its contents.
+Select SD boot, connect HDMI and USB input, then power on.
+Check the serial console for the RED board name and memory size.
+Verify that the lock screen appears on HDMI, unlock and launch an app.
+For display issues, inspect ``/sys/class/drm/*/status`` and
+``journalctl -b -u mosaic-weston -u mosaic-shell``.
+
+Custom Octavo OSD32MP15x boards
+-------------------------------
+
+Use a separate Yocto machine for each board design. The SiP family include
+provides the STM32MP15 CPU tune, Octavo DDR definitions and Mosaic session
+compatibility. The SD card include adds the OP-TEE boot scheme and partition
+layout. Only the RED machine selects the RED device trees, HDMI bridge
+configuration and DSI override.
+
+For example, a product layer with an SD-booting board can define
+``conf/machine/stm32mp157c-panel.conf`` as follows:
+
+.. code-block:: text
+
+   require conf/machine/include/osd32mp15x-sdcard.inc
+   EXTERNAL_DEVICETREE_SDCARD = "${OSD32MP15X_DT}"
+
+``OSD32MP15X_DT`` defaults to the machine name. Set it explicitly if the
+device-tree basename differs. Use one basename without a file extension.
+The SD image uses it to select the board's TF-A and FIP binaries.
+
+Supply the board's device trees through ST's ``external-dt`` recipe.
+For example, add ``recipes-extended/external-dt/external-dt_%.bbappend``
+in the product layer:
+
+.. code-block:: text
+
+   FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+   SRC_URI:append:stm32mp157c-panel = " file://panel.patch"
+
+Place ``panel.patch`` under the adjacent ``files/`` directory. It must add
+the board files to the ST source tree under ``stm32mp1/tf-a/``,
+``stm32mp1/optee/``, ``stm32mp1/u-boot/`` and ``stm32mp1/linux/``.
+Match the exact SiP, DDR size and timings, regulators, clocks, boot pins,
+storage and display wiring. Enable the required DRM and input drivers in
+the board's kernel configuration.
+
+Register the product layer in ``bblayers.conf``. For a standalone build,
+set ``MACHINE = "stm32mp157c-panel"`` and ``MOSAIC_BUILD_PROFILE = "dev"``
+in ``local.conf``, then run ``mosaic-build mosaic-image``. Verify memory
+size and the selected device tree on the serial console before testing
+the display and input. The example requires your board files.
+
+For eMMC or a different boot layout, require
+``conf/machine/include/osd32mp15x.inc`` directly and supply the storage
+configuration and partition layout in the product layer.
+
 Graphical session and QEMU
 --------------------------
 
-QEMU and STM32 images start Weston with Mosaic's window policy, then the locked
+QEMU, STM32 and Octavo images start Weston with Mosaic's window policy, then the locked
 Qt Widgets shell. Weston owns DRM, VT1 and input devices through seatd and uses
 the Pixman software renderer. The shell and applications share a Wayland display.
 

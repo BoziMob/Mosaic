@@ -22,6 +22,7 @@ mosaic_prepare_userfs() {
     install -d -m 0755 ${IMAGE_ROOTFS}/usr/local
 }
 
+ROOTFS_POSTPROCESS_COMMAND:append:osd32mp15x = " mosaic_prepare_userfs;"
 ROOTFS_POSTPROCESS_COMMAND:append:stm32mp13-disco = " mosaic_prepare_userfs;"
 
 # WIC uses sfdisk, which requires the full GPT type GUID.

@@ -54,6 +54,8 @@ jobs:
           cp "$GITHUB_WORKSPACE/yocto/ci/auto.conf" conf/auto.conf
 
           mosaic-build --dry-run --skip-setscene \
+            mc:osd32mp1-red-dev:mosaic-image \
+            mc:osd32mp1-red-prod:mosaic-image \
             mc:qemu-dev:mosaic-image \
             mc:qemu-prod:mosaic-image \
             mc:stm32mp135f-dk-dev:mosaic-image \

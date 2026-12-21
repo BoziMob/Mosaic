@@ -1,5 +1,9 @@
 //! Portable Mosaic project configuration and resolution.
 
+mod schema;
+
+pub use schema::{project_schema, variant_schema};
+
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

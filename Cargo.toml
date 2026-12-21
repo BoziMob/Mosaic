@@ -1,5 +1,5 @@
 [workspace]
-members = ["studio"]
+members = ["studio", "crates/mosaic-manifest"]
 exclude = [
     "apps/pet-simulator/services/pet",
     "shell/rust/mosaic-notifications",

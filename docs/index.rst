@@ -11,12 +11,34 @@ user applications and background services. Developers package Qt Widgets or
 software-rendered Qt Quick applications without changing shared shell source.
 See :doc:`applications` for the toolkit and display integration contract.
 
-.. toctree::
-   :maxdepth: 2
+.. figure:: images/home.png
+   :alt: Mosaic launcher listing Example Application, Hello Application and Pet Simulator.
+   :width: 100%
+   :align: center
 
-   mosiac-structure
+   Application launcher in QEMU ARM64.
+
+.. toctree::
+   :caption: System overview
+   :maxdepth: 1
+
+   mosaic-structure
+   application-lifecycle
+   compositor
+
+.. toctree::
+   :caption: Integration
+   :maxdepth: 1
+
    building
    applications
    notifications
    app-generation
+
+.. toctree::
+   :caption: Development
+   :maxdepth: 1
+
+   verification
+   troubleshooting
    documentation

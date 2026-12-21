@@ -260,10 +260,12 @@ From the guest's root console, inspect both services with:
 Native shell development
 ------------------------
 
-For Wayland development, use the target's Qt release with Widgets, Concurrent,
-Test, WaylandClient and matching GUI private headers. Also install CMake, C and
-C++17 compilers, PAM and Wayland client development files, ``pkg-config`` and
-``wayland-scanner``. Build from the repository root:
+Use the target's Qt release with Widgets, Concurrent, DBus, Network and Test.
+Install CMake, C and C++17 compilers and PAM development files. Wayland
+integration also requires Qt WaylandClient, matching Qt GUI private headers,
+Wayland client development files, ``pkg-config`` and ``wayland-scanner``.
+
+Build from the repository root:
 
 .. code-block:: bash
 
@@ -280,27 +282,7 @@ backend and does not provide a development password or bypass. Native UI checks
 do not require changing the host's PAM configuration and do not establish target
 authentication or graphics behavior.
 
-Target resource verification
-----------------------------
-
-On a Linux builder, inspect the production image package manifest with all
-application bundles disabled. Confirm the shell-only dependency path does not
-install Qt Quick/QML or Mesa. Repeat with a Widgets application and a Quick
-application selected, checking that each includes its required services and
-runtime. Investigate transitive dependencies and recommendations rather than
-assuming that removing an explicit package removes it from the image.
-
-On the reference device, verify boot, display, keyboard input and PAM.
-Measure platform memory against the below-100 MiB normal-use and below-150 MiB
-scenario limits. Include the kernel, required platform services, Qt and any
-compositor, excluding product-specific applications and services. Report total
-device memory separately, with consistent shared-memory and cache accounting.
-Record image revision, resolution, workload, startup time and idle CPU usage.
-When compositor and notification integration is available, verify critical-event
-receipt-to-visible latency below one second while an application is active.
-
-Native builds cannot verify the final package closure, Linux display startup,
-embedded memory savings or notification latency.
+See :doc:`verification` for image checks and target measurements.
 
 Lock-screen authentication
 --------------------------
@@ -339,7 +321,7 @@ management, and journald for logging.
 
 ``MOSAIC_APP_LIFECYCLE`` selects the application lifecycle policy:
 
-- ``terminate`` (default) terminates applications when closed and waits for
-  termination before starting another application.
-- ``background`` retains applications when closed or switched away from, so
-  selecting them again reuses their running processes.
+- ``terminate`` (default) runs one application at a time.
+- ``background`` keeps applications running when you switch between them.
+
+See :doc:`applications` for how each policy affects closing apps and logging out.

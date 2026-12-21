@@ -1,0 +1,28 @@
+@startuml
+skinparam shadowing true
+skinparam roundcorner 0
+skinparam monochrome true
+skinparam backgroundColor white
+skinparam defaultFontSize 15
+rectangle "systemd" as init
+rectangle "Background services" as services
+rectangle "Mosaic shell" as shell {
+  rectangle "Qt Widgets UI" as ui
+  rectangle "Notifications" as alerts
+  rectangle "Session and app controllers" as core
+  rectangle "Window control" as control
+  alerts -right-> ui : present
+  ui --> core : actions
+  core -left-> control : state
+}
+rectangle "User applications" as apps
+rectangle "Weston" as weston {
+  rectangle "Mosaic module" as module
+}
+init --> services : starts
+services --> shell : system D-Bus
+services -right-> apps : product data
+core -right-> apps : start / stop
+control --> module : private Wayland protocol
+apps --> weston : Wayland
+@enduml

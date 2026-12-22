@@ -1,0 +1,12 @@
+[package]
+name = "studio-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+mosaic-project = { path = "../../../crates/mosaic-project" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+[dev-dependencies]
+tempfile = "3"

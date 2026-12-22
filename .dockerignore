@@ -11,6 +11,8 @@
 !crates/mosaic-yocto/src/**
 !studio/Cargo.toml
 !studio/src/**
+!studio/crates/studio-core/Cargo.toml
+!studio/crates/studio-core/src/**
 !tools/mosaic-cli/Cargo.toml
 !tools/mosaic-cli/src/**
 

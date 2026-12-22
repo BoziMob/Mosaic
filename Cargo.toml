@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mosaic-build", "crates/mosaic-project", "studio", "crates/mosaic-manifest", "crates/mosaic-yocto", "tools/mosaic-cli"]
+members = ["crates/mosaic-build", "crates/mosaic-project", "studio", "studio/crates/studio-core", "crates/mosaic-manifest", "crates/mosaic-yocto", "tools/mosaic-cli"]
 exclude = [
     "shell/rust/mosaic-notifications",
 ]

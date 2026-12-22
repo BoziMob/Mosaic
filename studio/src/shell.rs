@@ -7,6 +7,34 @@ use std::{
 };
 use studio_core::{Command, Core, Effect, TaskStatus, Theme, ValidationResult};
 
+mod icons;
+mod palette;
+
+const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 2] = [
+    (
+        Command::CommandPalette,
+        egui::Modifiers {
+            shift: true,
+            ..egui::Modifiers::COMMAND
+        },
+        egui::Key::P,
+    ),
+    (
+        Command::ValidateProject,
+        egui::Modifiers::COMMAND,
+        egui::Key::O,
+    ),
+];
+
+fn shortcut_label(ctx: &egui::Context, command: Command) -> Option<String> {
+    SHORTCUTS
+        .iter()
+        .find(|(candidate, _, _)| *candidate == command)
+        .map(|(_, modifiers, key)| {
+            ctx.format_shortcut(&egui::KeyboardShortcut::new(*modifiers, *key))
+        })
+}
+
 const ORANGE: Color32 = Color32::from_rgb(166, 66, 0);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
@@ -23,65 +51,7 @@ impl Wake for Repaint {
 
 type Picker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
 
-fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, color: Color32) {
-    let point = |x: f32, y: f32| {
-        egui::pos2(
-            rect.left() + x * rect.width(),
-            rect.top() + y * rect.height(),
-        )
-    };
-    let stroke = egui::Stroke::new(1.5, color);
-    let line = |points: &[(f32, f32)]| {
-        ui.painter().add(egui::Shape::line(
-            points.iter().map(|&(x, y)| point(x, y)).collect(),
-            stroke,
-        ));
-    };
-    match command {
-        Command::ValidateProject => {
-            line(&[
-                (0.2, 0.1),
-                (0.65, 0.1),
-                (0.85, 0.3),
-                (0.85, 0.9),
-                (0.2, 0.9),
-                (0.2, 0.1),
-            ]);
-            line(&[(0.34, 0.56), (0.48, 0.7), (0.72, 0.42)]);
-        }
-        Command::Cancel => {
-            line(&[(0.25, 0.25), (0.75, 0.75)]);
-            line(&[(0.75, 0.25), (0.25, 0.75)]);
-        }
-        Command::ToggleTheme => {
-            ui.painter()
-                .circle_stroke(point(0.5, 0.5), rect.width() * 0.35, stroke);
-            line(&[(0.5, 0.15), (0.5, 0.85)]);
-            line(&[(0.5, 0.2), (0.3, 0.3), (0.2, 0.5), (0.3, 0.7), (0.5, 0.8)]);
-        }
-        Command::ToggleDetails => {
-            line(&[(0.1, 0.2), (0.9, 0.2), (0.9, 0.8), (0.1, 0.8), (0.1, 0.2)]);
-            line(&[(0.65, 0.2), (0.65, 0.8)]);
-        }
-        Command::About => {
-            ui.painter()
-                .circle_stroke(point(0.5, 0.5), rect.width() * 0.38, stroke);
-            line(&[(0.5, 0.43), (0.5, 0.7)]);
-            ui.painter().circle_filled(point(0.5, 0.29), 1.0, color);
-        }
-        Command::CommandPalette => {
-            line(&[
-                (0.15, 0.25),
-                (0.85, 0.25),
-                (0.85, 0.75),
-                (0.15, 0.75),
-                (0.15, 0.25),
-            ]);
-            line(&[(0.3, 0.43), (0.45, 0.5), (0.3, 0.57)]);
-            line(&[(0.52, 0.6), (0.7, 0.6)]);
-        }
-    }
-}
+use icons::paint_icon;
 
 pub(crate) fn logo_image() -> image::DynamicImage {
     image::load_from_memory_with_format(
@@ -97,6 +67,7 @@ pub(crate) struct Studio {
     logo: egui::TextureHandle,
     picker: Option<(u64, Picker)>,
     about: bool,
+    palette: Option<palette::Palette>,
     applied_theme: Option<Theme>,
 }
 
@@ -118,6 +89,7 @@ impl Studio {
             logo,
             picker: None,
             about: false,
+            palette: None,
             applied_theme: None,
         })
     }
@@ -140,16 +112,18 @@ impl Studio {
                 ctx.request_repaint();
             }
             Some(Effect::About) => self.about = true,
-            Some(Effect::CommandPalette) | None => {}
+            Some(Effect::CommandPalette) => self.palette = Some(palette::Palette::default()),
+            None => {}
         }
     }
 
     fn command_button(&self, ui: &mut egui::Ui, command: Command, label: &str) -> bool {
         let availability = self.core.availability(command);
-        let response = ui.add_enabled(
-            availability.is_enabled(),
-            egui::Button::new(format!("    {label}")),
-        );
+        let mut button = egui::Button::new(format!("    {label}"));
+        if let Some(shortcut) = shortcut_label(ui.ctx(), command) {
+            button = button.shortcut_text(shortcut);
+        }
+        let response = ui.add_enabled(availability.is_enabled(), button);
         let center = egui::pos2(response.rect.left() + 11.0, response.rect.center().y);
         paint_icon(
             ui,
@@ -175,7 +149,11 @@ impl Studio {
                     }
                 });
                 ui.menu_button("View", |ui| {
-                    for command in [Command::ToggleTheme, Command::ToggleDetails] {
+                    for command in [
+                        Command::CommandPalette,
+                        Command::ToggleTheme,
+                        Command::ToggleDetails,
+                    ] {
                         if self.command_button(ui, command, command.title()) {
                             chosen = Some(command);
                             ui.close();
@@ -351,6 +329,49 @@ impl Studio {
             }
         }
     }
+
+    fn keyboard(&self, ctx: &egui::Context) -> Option<Command> {
+        if self.about
+            || self.palette.is_some()
+            || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
+        {
+            return None;
+        }
+        let command = ctx.input_mut(|input| {
+            for (command, modifiers, key) in SHORTCUTS {
+                let mut found = false;
+                input.events.retain(|event| {
+                    if let egui::Event::Key {
+                        key: event_key,
+                        pressed: true,
+                        modifiers: actual,
+                        ..
+                    } = event
+                        && *event_key == key
+                        && actual.matches_exact(modifiers)
+                    {
+                        found = true;
+                        return false;
+                    }
+                    true
+                });
+                if found {
+                    return Some(command);
+                }
+            }
+            None
+        });
+        command.filter(|command| self.core.availability(*command).is_enabled())
+    }
+
+    fn palette(&mut self, ctx: &egui::Context) -> Option<Command> {
+        let palette = self.palette.as_mut()?;
+        let (close, command) = palette.show(ctx, &self.core);
+        if close {
+            self.palette = None;
+        }
+        command
+    }
 }
 
 impl eframe::App for Studio {
@@ -382,6 +403,9 @@ impl eframe::App for Studio {
             ctx.set_visuals(visuals);
             self.applied_theme = Some(theme);
         }
+        if let Some(command) = self.keyboard(ctx) {
+            self.dispatch(command, ctx, frame);
+        }
         let menu = self.menu(ctx);
         let status = self.status(ctx);
         if let Some(command) = menu.or(status) {
@@ -407,6 +431,9 @@ impl eframe::App for Studio {
             self.dispatch(command, ctx, frame);
         }
         self.about(ctx);
+        if let Some(command) = self.palette(ctx) {
+            self.dispatch(command, ctx, frame);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

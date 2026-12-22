@@ -2,6 +2,10 @@
 name = "mosaic-studio"
 version = "0.1.0"
 edition = "2024"
+authors = ["BoziMob Engineering"]
 
 [dependencies]
 eframe = "0.33"
+studio-core = { path = "crates/studio-core" }
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }

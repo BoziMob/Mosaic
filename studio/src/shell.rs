@@ -251,7 +251,8 @@ impl Studio {
                                     .color(Color32::WHITE)
                                     .strong(),
                             )
-                            .fill(ORANGE);
+                            .fill(ORANGE)
+                            .stroke(egui::Stroke::NONE);
                             let response = ui.add_enabled(enabled, button);
                             let center =
                                 egui::pos2(response.rect.left() + 11.0, response.rect.center().y);
@@ -261,6 +262,13 @@ impl Studio {
                                 Command::ValidateProject,
                                 Color32::WHITE,
                             );
+                            if response.has_focus() {
+                                let rect = response.rect.shrink2(egui::vec2(5.0, 3.0));
+                                ui.painter().line_segment(
+                                    [rect.left_bottom(), rect.right_bottom()],
+                                    egui::Stroke::new(1.0, Color32::WHITE),
+                                );
+                            }
                             if response.clicked() {
                                 validate = true;
                             }
@@ -356,10 +364,19 @@ impl eframe::App for Studio {
         self.core.drain();
         let theme = self.core.state().theme;
         if self.applied_theme != Some(theme) {
-            ctx.set_visuals(match theme {
+            let mut visuals = match theme {
                 Theme::Light => egui::Visuals::light(),
                 Theme::Dark => egui::Visuals::dark(),
-            });
+            };
+            let (selection, text) = match theme {
+                Theme::Light => (Color32::from_gray(205), Color32::from_gray(20)),
+                Theme::Dark => (Color32::from_gray(75), Color32::WHITE),
+            };
+            visuals.selection.bg_fill = selection;
+            visuals.selection.stroke = egui::Stroke::new(1.0, text);
+            visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+            visuals.indent_has_left_vline = false;
+            ctx.set_visuals(visuals);
             self.applied_theme = Some(theme);
         }
         let menu = self.menu(ctx);

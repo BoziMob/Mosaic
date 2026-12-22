@@ -77,7 +77,7 @@ fn reject(path: &Path, message: &str) {
 #[test]
 fn loads_existing_example_without_writes() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/example-application/mosaic-app.json")
+        .join("tests/fixtures/example-application/mosaic-app.json")
         .canonicalize()
         .unwrap();
     let original = fs::read(&path).unwrap();

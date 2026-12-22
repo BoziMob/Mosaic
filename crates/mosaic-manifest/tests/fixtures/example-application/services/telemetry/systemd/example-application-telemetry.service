@@ -1,0 +1,14 @@
+[Unit]
+Description=Example application synthetic telemetry
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/example-application-telemetry
+Restart=on-failure
+RestartSec=1
+RuntimeDirectory=example-application
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target

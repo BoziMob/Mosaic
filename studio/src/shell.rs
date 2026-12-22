@@ -247,7 +247,7 @@ impl Studio {
                                 let rect = response.rect.shrink2(egui::vec2(5.0, 3.0));
                                 ui.painter().line_segment(
                                     [rect.left_bottom(), rect.right_bottom()],
-                                    egui::Stroke::new(1.0, Color32::WHITE),
+                                    egui::Stroke::new(1.0_f32, Color32::WHITE),
                                 );
                             }
                             if response.clicked() {
@@ -397,7 +397,7 @@ impl eframe::App for Studio {
                 Theme::Dark => (Color32::from_gray(75), Color32::WHITE),
             };
             visuals.selection.bg_fill = selection;
-            visuals.selection.stroke = egui::Stroke::new(1.0, text);
+            visuals.selection.stroke = egui::Stroke::new(1.0_f32, text);
             visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
             visuals.indent_has_left_vline = false;
             ctx.set_visuals(visuals);

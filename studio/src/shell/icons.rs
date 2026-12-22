@@ -8,7 +8,7 @@ pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, colo
             rect.top() + y * rect.height(),
         )
     };
-    let stroke = egui::Stroke::new(1.5, color);
+    let stroke = egui::Stroke::new(1.5_f32, color);
     let line = |points: &[(f32, f32)]| {
         ui.painter().add(egui::Shape::line(
             points.iter().map(|&(x, y)| point(x, y)).collect(),

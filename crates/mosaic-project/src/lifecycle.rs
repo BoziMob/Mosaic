@@ -54,7 +54,7 @@ pub fn create(root: &Path, name: Option<&str>, template: Template) -> Result<()>
     let root = parent.join(filename);
     if parent
         .ancestors()
-        .any(|p| p.join("setup-build-env").is_file() && p.join("apps").is_dir())
+        .any(|p| p.join("setup-build-env").is_file() && p.join("Cargo.toml").is_file())
     {
         bail!("create the project outside the Mosaic installation");
     }

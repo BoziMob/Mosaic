@@ -39,3 +39,36 @@ fn validate_and_generate_use_the_checkout_from_outside_it() {
     );
     assert!(output.join("conf/layer.conf").is_file());
 }
+
+#[test]
+fn missing_default_apps_are_empty_but_explicit_paths_must_exist() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("checkout");
+    fs::create_dir(&root).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mosaic"))
+            .env("MOSAIC_ROOT", &root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["validate"]).status.success());
+    let layer = temp.path().join("layer");
+    let generated = run(&["layer", "generate", "--output", layer.to_str().unwrap()]);
+    assert!(generated.status.success(), "{generated:?}");
+    assert!(layer.join("conf/layer.conf").is_file());
+    let missing = root.join("missing");
+    let response = run(&["validate", "--apps-dir", missing.to_str().unwrap()]);
+    assert!(!response.status.success());
+    assert!(String::from_utf8_lossy(&response.stderr).contains("missing"));
+    let explicit = run(&[
+        "layer",
+        "generate",
+        "--apps-dir",
+        missing.to_str().unwrap(),
+        "--output",
+        temp.path().join("missing-layer").to_str().unwrap(),
+    ]);
+    assert!(!explicit.status.success());
+    assert!(!temp.path().join("missing-layer").exists());
+}

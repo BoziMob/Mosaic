@@ -1870,11 +1870,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mosaic-build"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mosaic-project",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "mosaic-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "mosaic-build",
  "mosaic-manifest",
  "mosaic-project",
  "mosaic-yocto",

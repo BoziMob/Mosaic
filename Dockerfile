@@ -2,6 +2,8 @@ FROM rust:1.95-bookworm AS mosaic-tools
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY crates/mosaic-build/Cargo.toml crates/mosaic-build/Cargo.toml
+COPY crates/mosaic-build/src/ crates/mosaic-build/src/
 COPY crates/mosaic-manifest/Cargo.toml crates/mosaic-manifest/Cargo.toml
 COPY crates/mosaic-manifest/src/ crates/mosaic-manifest/src/
 COPY crates/mosaic-project/Cargo.toml crates/mosaic-project/Cargo.toml
@@ -26,7 +28,7 @@ RUN apt-get update \
         build-essential ca-certificates chrpath cpio debianutils diffstat file \
         gawk gcc git iputils-ping libacl1 libcrypt-dev locales openssh-client \
         python3 python3-git python3-jinja2 python3-pexpect python3-pip \
-        python3-subunit python3-venv python3-websockets socat texinfo unzip wget xz-utils zstd \
+        python3-subunit python3-venv python3-websockets socat texinfo unzip util-linux passwd wget xz-utils zstd \
     && rm -rf /var/lib/apt/lists/* \
     && echo 'en_US.UTF-8 UTF-8' > /etc/locale.gen \
     && locale-gen

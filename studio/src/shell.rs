@@ -126,6 +126,9 @@ impl Studio {
         if !self.core.availability(command).is_enabled() {
             return;
         }
+        if command == Command::Cancel {
+            self.picker = None;
+        }
         match self.core.execute(command) {
             Some(Effect::PickProject { request }) => {
                 let dialog = rfd::AsyncFileDialog::new()

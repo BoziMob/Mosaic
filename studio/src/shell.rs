@@ -440,3 +440,6 @@ impl eframe::App for Studio {
         self.core.shutdown();
     }
 }
+
+#[cfg(test)]
+mod tests;

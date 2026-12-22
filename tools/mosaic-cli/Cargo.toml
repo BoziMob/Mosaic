@@ -8,6 +8,7 @@ name = "mosaic"
 path = "src/main.rs"
 
 [dependencies]
+mosaic-build = { path = "../../crates/mosaic-build" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 mosaic-project = { path = "../../crates/mosaic-project" }

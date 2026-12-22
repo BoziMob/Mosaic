@@ -1,6 +1,10 @@
 Building Mosaic
 ===============
 
+For a product outside the framework checkout, follow the
+:doc:`independent project guide <projects>`. The commands below build
+the applications and layers in the Mosaic checkout.
+
 Build with Docker
 -----------------
 

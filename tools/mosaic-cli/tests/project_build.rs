@@ -1,0 +1,464 @@
+#![cfg(unix)]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const DOCKER: &str = r#"#!/usr/bin/env python3
+import json, os, pathlib, sys
+args = sys.argv[1:]
+log = pathlib.Path(os.environ["FAKE_LOG"])
+state = pathlib.Path(os.environ["FAKE_STATE"])
+volumes = json.loads(state.read_text()) if state.exists() else []
+record = {"args": args}
+if args and args[0] == "compose":
+    files = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "-f"]
+    if len(files) >= 2:
+        record["compose"] = json.loads(pathlib.Path(files[1]).read_text())
+with log.open("a") as out:
+    out.write(json.dumps(record) + "\n")
+if args[:2] == ["context", "inspect"]:
+    print(os.environ.get("FAKE_ENDPOINT", "unix:///var/run/docker.sock"))
+elif args[:1] == ["info"] and os.environ.get("FAKE_STOPPED"):
+    print("daemon unavailable", file=sys.stderr)
+    sys.exit(1)
+elif args[:2] == ["image", "inspect"] and os.environ.get("FAKE_NO_IMAGE"):
+    sys.exit(1)
+elif args[:2] == ["volume", "create"]:
+    if args[-1] not in volumes:
+        volumes.append(args[-1])
+    state.write_text(json.dumps(volumes))
+elif args[:2] == ["volume", "ls"]:
+    print("\n".join(volumes))
+elif args[:2] == ["volume", "rm"]:
+    volumes.remove(args[-1])
+    state.write_text(json.dumps(volumes))
+elif args and args[0] == "compose" and "--name" in args:
+    mount = next(v for v in record["compose"]["services"]["builder"]["volumes"] if v["target"] == "/export")
+    for i, arg in enumerate(args):
+        if arg == "--target" and args[i + 1] != os.environ.get("FAKE_SKIP_TARGET"):
+            target = pathlib.Path(mount["source"]) / args[i + 1]
+            target.mkdir(parents=True)
+            (target / "image.wic").write_text(os.environ.get("FAKE_IMAGE", "first"))
+    print("BitBake completed")
+elif args[:1] == ["info"]:
+    print("fake Docker")
+"#;
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    bin: PathBuf,
+    framework: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let bin = root.join("bin");
+        let framework = root.join("framework");
+        fs::create_dir_all(&bin).unwrap();
+        for name in [
+            "yocto/sources/openembedded-core/oe-init-build-env",
+            "yocto/sources/bitbake/bin/bitbake",
+            "compose.project.yml",
+        ] {
+            let path = framework.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        for (name, script) in [
+            ("docker", DOCKER),
+            ("id", "#!/bin/sh\nprintf '1000\\n'\n"),
+            (
+                "df",
+                "#!/bin/sh\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted\n/test 999999999 0 %s 0%% /\n' \"${FAKE_FREE_KIB:-999999999}\"\n",
+            ),
+        ] {
+            let path = bin.join(name);
+            fs::write(&path, script).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Self {
+            _temp: temp,
+            root,
+            bin,
+            framework,
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mosaic"));
+        let path = std::env::join_paths(
+            std::iter::once(self.bin.clone())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        cmd.env("PATH", path)
+            .env("MOSAIC_ROOT", &self.framework)
+            .env("FAKE_LOG", self.root.join("calls"))
+            .env("FAKE_STATE", self.root.join("volumes"))
+            .env_remove("BUILD_PLATFORM")
+            .env_remove("DOCKER_HOST")
+            .env_remove("DOCKER_CONTEXT")
+            .env_remove("DOCKER_TLS_VERIFY")
+            .env_remove("DOCKER_CERT_PATH")
+            .env_remove("FAKE_SKIP_TARGET")
+            .env_remove("FAKE_IMAGE")
+            .env_remove("FAKE_ENDPOINT")
+            .env_remove("FAKE_STOPPED")
+            .env_remove("FAKE_NO_IMAGE")
+            .env_remove("FAKE_FREE_KIB");
+        cmd
+    }
+
+    fn project(&self, parent: &str) -> PathBuf {
+        let path = self.root.join(parent).join("demo");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let output = self
+            .command()
+            .args(["project", "new"])
+            .arg(&path)
+            .args(["--name", "Demo"])
+            .output()
+            .unwrap();
+        assert_success(&output);
+        let manifest = path.join("mosaic-project.json");
+        let mut config: Value =
+            serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+        config["targets"] = json!(["qemu", "raspberrypi"]);
+        fs::write(manifest, serde_json::to_vec(&config).unwrap()).unwrap();
+        path
+    }
+
+    fn calls(&self) -> Vec<Value> {
+        fs::read_to_string(self.root.join("calls"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+}
+
+fn assert_success(output: &Output) {
+    assert!(
+        output.status.success(),
+        "stdout: {}\\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn artifact(project: &Path, target: &str) -> PathBuf {
+    project.join(format!("build/artifacts/base/{target}/prod/image.wic"))
+}
+
+#[test]
+fn builds_and_cleans_same_named_projects_independently() {
+    let fixture = Fixture::new();
+    let first = fixture.project("one");
+    let second = fixture.project("two");
+    for project in [&first, &second] {
+        let output = fixture
+            .command()
+            .args(["project", "build"])
+            .arg(project)
+            .args([
+                "--profile",
+                "prod",
+                "--target",
+                "qemu",
+                "--target",
+                "raspberrypi",
+                "--jobs",
+                "2",
+            ])
+            .output()
+            .unwrap();
+        assert_success(&output);
+        let events: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events.last().unwrap()["type"], "published");
+        assert_eq!(
+            events.last().unwrap()["targets"],
+            json!(["qemu", "raspberrypi"])
+        );
+        for target in ["qemu", "raspberrypi"] {
+            assert_eq!(
+                fs::read_to_string(artifact(project, target)).unwrap(),
+                "first"
+            );
+        }
+    }
+    let calls = fixture.calls();
+    let runs: Vec<_> = calls
+        .iter()
+        .filter(|call| {
+            call["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|arg| arg == "--name")
+        })
+        .collect();
+    assert_eq!(runs.len(), 2);
+    for run in &runs {
+        let args = run["args"].as_array().unwrap();
+        let strings: Vec<_> = args.iter().map(|arg| arg.as_str().unwrap()).collect();
+        let builder = strings.iter().position(|arg| *arg == "builder").unwrap();
+        assert_eq!(
+            &strings[builder + 1..],
+            [
+                "--profile",
+                "prod",
+                "--target",
+                "qemu",
+                "--target",
+                "raspberrypi",
+                "--jobs",
+                "2"
+            ]
+        );
+    }
+    let volumes = |run: &Value| {
+        run["compose"]["volumes"]["project-build"]["name"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first_volume = volumes(runs[0]);
+    let second_volume = volumes(runs[1]);
+    assert_ne!(first_volume, second_volume);
+    assert_eq!(
+        runs[0]["compose"]["volumes"]["downloads"],
+        runs[1]["compose"]["volumes"]["downloads"]
+    );
+    let output = fixture
+        .command()
+        .args(["project", "clean"])
+        .arg(&first)
+        .args(["--profile", "prod"])
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let volumes: Vec<String> =
+        serde_json::from_str(&fs::read_to_string(fixture.root.join("volumes")).unwrap()).unwrap();
+    assert!(!volumes.contains(&first_volume));
+    assert!(volumes.contains(&second_volume));
+    assert!(artifact(&second, "qemu").is_file());
+}
+
+#[test]
+fn failed_export_preserves_previous_images() {
+    let fixture = Fixture::new();
+    let project = fixture.project("one");
+    let build = || {
+        let mut cmd = fixture.command();
+        cmd.args(["project", "build"])
+            .arg(&project)
+            .args(["--profile", "prod"]);
+        cmd
+    };
+    assert_success(&build().output().unwrap());
+    let output = build()
+        .env("FAKE_SKIP_TARGET", "raspberrypi")
+        .env("FAKE_IMAGE", "new")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("export"));
+    let events: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.last().unwrap()["type"], "failed");
+    for target in ["qemu", "raspberrypi"] {
+        assert_eq!(
+            fs::read_to_string(artifact(&project, target)).unwrap(),
+            "first"
+        );
+    }
+}
+
+fn build_command(fixture: &Fixture, project: &Path) -> Command {
+    let mut cmd = fixture.command();
+    cmd.args(["project", "build"]).arg(project);
+    cmd
+}
+
+fn assert_failure(output: Output, message: &str) {
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(message), "{stderr}");
+}
+
+#[test]
+fn rejects_unavailable_remote_and_underprovisioned_builds() {
+    let fixture = Fixture::new();
+    let project = fixture.project("one");
+    let empty_path = fixture.root.join("empty-path");
+    fs::create_dir(&empty_path).unwrap();
+    assert_failure(
+        build_command(&fixture, &project)
+            .env("PATH", empty_path)
+            .output()
+            .unwrap(),
+        "install Docker with Compose",
+    );
+    assert_failure(
+        build_command(&fixture, &project)
+            .env("FAKE_STOPPED", "1")
+            .output()
+            .unwrap(),
+        "Docker is stopped",
+    );
+    assert_failure(
+        build_command(&fixture, &project)
+            .env("FAKE_ENDPOINT", "ssh://remote")
+            .output()
+            .unwrap(),
+        "only local Docker",
+    );
+    assert_failure(
+        build_command(&fixture, &project)
+            .env("DOCKER_HOST", "tcp://remote:2375")
+            .output()
+            .unwrap(),
+        "only local Docker",
+    );
+    assert_failure(
+        build_command(&fixture, &project)
+            .env("FAKE_FREE_KIB", "100")
+            .output()
+            .unwrap(),
+        "10 GiB",
+    );
+    assert!(!fixture.calls().iter().any(|call| {
+        call["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "--name")
+    }));
+}
+
+#[test]
+fn validates_project_jobs_and_lock_before_docker() {
+    let fixture = Fixture::new();
+    let project = fixture.project("one");
+    assert_failure(
+        build_command(&fixture, &project)
+            .args(["--jobs", "0"])
+            .output()
+            .unwrap(),
+        "jobs must be greater",
+    );
+    fs::create_dir_all(project.join(".mosaic")).unwrap();
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(project.join(".mosaic/build.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    assert_failure(
+        build_command(&fixture, &project).output().unwrap(),
+        "already being built",
+    );
+    drop(lock);
+    fs::write(project.join("mosaic-project.json"), "{}").unwrap();
+    assert_failure(
+        build_command(&fixture, &project).output().unwrap(),
+        "mosaic_version",
+    );
+    assert!(!fixture.root.join("calls").exists());
+}
+
+#[test]
+fn pulls_missing_image_or_builds_from_source_and_preserves_mounts() {
+    let fixture = Fixture::new();
+    let project = fixture.project("one");
+    fs::create_dir_all(project.join(".mosaic")).unwrap();
+    let override_file = project.join(".mosaic/compose.override.yml");
+    fs::write(&override_file, "services: {}\n").unwrap();
+    assert_success(
+        &build_command(&fixture, &project)
+            .args(["--image", "example:1"])
+            .env("FAKE_NO_IMAGE", "1")
+            .output()
+            .unwrap(),
+    );
+    let calls = fixture.calls();
+    let args = |call: &Value| {
+        call["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| arg.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        calls
+            .iter()
+            .any(|call| args(call) == ["image", "inspect", "example:1"])
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|call| args(call).ends_with(&["pull".into(), "builder".into()]))
+    );
+    let run = calls
+        .iter()
+        .find(|call| args(call).iter().any(|arg| arg == "--name"))
+        .unwrap();
+    let mounts = run["compose"]["services"]["builder"]["volumes"]
+        .as_array()
+        .unwrap();
+    for (target, source) in [("/workspace", &fixture.framework), ("/project", &project)] {
+        let mount = mounts
+            .iter()
+            .find(|mount| mount["target"] == target)
+            .unwrap();
+        assert_eq!(mount["source"], source.to_str().unwrap());
+        assert_eq!(mount["read_only"], true);
+    }
+    assert_eq!(run["compose"]["services"]["builder"]["image"], "example:1");
+    assert!(args(run).iter().any(|arg| Path::new(arg) == override_file));
+    let previous_count = calls.len();
+    assert_success(
+        &build_command(&fixture, &project)
+            .arg("--source")
+            .output()
+            .unwrap(),
+    );
+    let calls = fixture.calls();
+    let source_calls = &calls[previous_count..];
+    assert!(
+        source_calls
+            .iter()
+            .any(|call| args(call).ends_with(&["build".into(), "builder".into()]))
+    );
+    assert!(
+        !source_calls
+            .iter()
+            .any(|call| args(call).starts_with(&["image".into(), "inspect".into()]))
+    );
+    let run = source_calls
+        .iter()
+        .find(|call| args(call).iter().any(|arg| arg == "--name"))
+        .unwrap();
+    assert!(
+        run["compose"]["services"]["builder"]["image"]
+            .as_str()
+            .unwrap()
+            .starts_with("mosaic-builder-local:")
+    );
+}

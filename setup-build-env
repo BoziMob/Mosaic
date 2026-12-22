@@ -41,7 +41,9 @@ _mosaic_setup_build() {
     fi
 
     # Git retains the revisions pinned by the parent repository
-    git -C "$mosaic_root" submodule update --init --recursive || return 1
+    if [ "${MOSAIC_INDEPENDENT:-}" != 1 ]; then
+        git -C "$mosaic_root" submodule update --init --recursive || return 1
+    fi
 
     export TEMPLATECONF="$mosaic_root/yocto/layers/meta-mosaic-product/conf/templates/mosaic"
 
@@ -52,8 +54,12 @@ _mosaic_setup_build() {
     fi
 
     # Explicit paths keep setup independent of the caller's working directory
+    local build_dir="$mosaic_root/build"
+    if [ "${MOSAIC_INDEPENDENT:-}" = 1 ]; then
+        build_dir="${MOSAIC_BUILD_DIR:-/build}"
+    fi
     source "$mosaic_root/yocto/sources/openembedded-core/oe-init-build-env" \
-        "$mosaic_root/build" "$mosaic_root/yocto/sources/bitbake" || return 1
+        "$build_dir" "$mosaic_root/yocto/sources/bitbake" || return 1
 
     export MOSAIC_ROOT="$mosaic_root"
     case "$PATH" in

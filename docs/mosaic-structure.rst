@@ -13,7 +13,7 @@ Repository layout
    Mosaic/
    ├── apps/                    Application bundles and their services
    ├── compositor/              Weston module, Wayland protocol and tests
-   ├── crates/                  Manifest validation and Yocto generation
+   ├── crates/                  Projects, manifests, Docker builds and Yocto generation
    ├── docs/                    Sphinx documentation and diagrams
    ├── shell/                   Qt shell, notification clients and tests
    ├── studio/                  Mosaic Studio desktop application
@@ -28,6 +28,7 @@ Repository layout
    ├── .github/workflows/       Build, test and documentation workflows
    ├── Dockerfile               Linux builder image
    ├── compose.yml              Containerised build environment
+   ├── compose.project.yml      Independent project builder
    ├── setup-build-env          Native build environment setup
    ├── Cargo.toml               Host Rust workspace
    ├── Cargo.lock               Locked host Rust dependencies

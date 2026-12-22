@@ -1,0 +1,23 @@
+services:
+  builder:
+    image: ${MOSAIC_BUILDER_IMAGE:-ghcr.io/bozimob/mosaic-builder:0.1.0}
+    build:
+      context: .
+    platform: ${BUILD_PLATFORM:-linux/amd64}
+    init: true
+    user: "0:0"
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+    working_dir: /workspace
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        usermod -o -u "$$MOSAIC_HOST_UID" builder &&
+        exec setpriv --reuid "$$MOSAIC_HOST_UID" --regid "$$MOSAIC_HOST_GID" --clear-groups \
+          env HOME=/home/builder /bin/bash -c \
+          'source /workspace/setup-build-env && exec mosaic project build-internal "$$@"' -- "$$@"
+      - --
+    environment:
+      MOSAIC_INDEPENDENT: "1"

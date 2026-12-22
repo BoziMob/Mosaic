@@ -148,9 +148,83 @@ using the current release is validated without rewriting it. Unsupported
 pins require the matching Mosaic installation. Upgrade validates the project
 and variants before replacing the project file.
 
-Builds
-------
+Build a project with Docker
+---------------------------
 
-The existing :doc:`building` instructions build from the Mosaic checkout.
-Independent project Docker builds and artifact export are not yet available.
-The project commands provide creation, validation and schema inspection.
+Use a local Docker engine with Compose and enough space in its Linux storage
+for Yocto. Run the CLI as an ordinary user. The preflight checks for at
+least 10 GiB free on the project filesystem and in Docker build storage.
+A complete image can require considerably more space. On macOS, share both
+the framework and project directories with
+Docker Desktop and use case-sensitive storage. See :doc:`building` for the
+separate checkout workflow and platform notes.
+
+Prepare a source installation once, from the matching Mosaic checkout.
+This downloads the pinned layers. The container uses the prepared installation
+read-only and runs the Linux CLI included in the builder image.
+
+.. code-block:: bash
+
+   git submodule update --init --recursive
+   export MOSAIC_ROOT="$PWD"
+
+From the parent of the example project, build the QEMU development image.
+Use ``--source`` to create the builder from the installation's Dockerfile.
+This works without access to a published builder. The optional positive
+``--jobs`` value sets both BitBake's task limit and the parallel Make limit
+for the entire invocation.
+
+.. code-block:: bash
+
+   mosaic project build kitchen --source --target qemu --jobs 4
+   ls kitchen/build/artifacts/base/qemu/dev/
+
+To use a published builder, omit ``--source``. The default image reference is
+``ghcr.io/bozimob/mosaic-builder:0.1.0``. Use ``--image`` to specify a
+trusted alternative for the matching release. The registry must contain the image
+for the requested platform. If the pull fails, check registry access or use
+``--source``. If Docker is missing, follow the
+`Docker installation guide <https://docs.docker.com/get-started/get-docker/>`_.
+If the engine is stopped, start Docker Desktop or the local Docker service.
+
+The same variant, profile and target rules apply as for validation. To build
+two targets, set ``"targets": ["qemu", "raspberrypi4"]`` in the project
+configuration and run the following command. Both targets run in one
+BitBake invocation. Omitting ``--target`` builds all configured targets.
+
+.. code-block:: bash
+
+   mosaic project build kitchen --source --profile prod --target qemu --target raspberrypi4
+
+The CLI writes one JSON event per line to standard output. The ``type`` field
+identifies ``preparing``, ``progress``, ``log``, ``published`` or ``failed``.
+Log events include the line and a flag identifying standard error.
+Progress covers all targets. A null percentage means that the current phase
+has no measurable task count. A failed build or export returns a
+nonzero exit status. Wait for success before consuming the new files.
+Base builds publish to ``build/artifacts/base/<target>/<profile>/``.
+Named variants publish to ``build/artifacts/variants/<name>/<target>/<profile>/``.
+The exporter stages all selected targets before replacing previous outputs.
+
+Storage and cleanup
+~~~~~~~~~~~~~~~~~~~
+
+Compose uses the framework's ``compose.project.yml``. Put optional local
+overrides in ``.mosaic/compose.override.yml`` inside the project. Review
+overrides, layers and application sources before building. They can run code
+and change what the container can access.
+
+Each project location has its own build storage. Moving a project or cloning
+it elsewhere starts a separate workspace, even when the name is unchanged.
+Compatible projects reuse downloads and shared state. To remove the default
+development workspace while retaining exported files, run
+
+.. code-block:: bash
+
+   mosaic project clean kitchen
+
+Use the same ``--profile`` and ``--variant`` as the build to clean another
+configuration. Run cleanup before moving the project or changing its
+configuration. Add ``--shared-cache`` only when you intend to remove the
+compatible downloads and shared state as well. Other projects using these
+caches will need to fetch and rebuild missing content.

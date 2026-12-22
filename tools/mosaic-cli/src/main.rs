@@ -7,6 +7,9 @@ use std::process::{Command, ExitCode};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 
+mod builder;
+mod project_build;
+
 #[derive(Parser)]
 #[command(
     version,
@@ -53,6 +56,13 @@ enum Action {
 
 #[derive(Subcommand)]
 enum ProjectAction {
+    /// Build a project with the local Docker builder
+    Build(project_build::Build),
+    /// Clean project build storage
+    Clean(project_build::Clean),
+    /// Run inside the independent Linux builder
+    #[command(hide = true)]
+    BuildInternal(builder::BuildInternal),
     /// Create a project in a new or empty directory
     New {
         dir: PathBuf,
@@ -108,6 +118,9 @@ fn main() -> ExitCode {
 fn run(action: Action) -> Result<()> {
     match action {
         Action::Project { command } => match command {
+            ProjectAction::Build(args) => args.run()?,
+            ProjectAction::Clean(args) => args.run()?,
+            ProjectAction::BuildInternal(args) => args.run()?,
             ProjectAction::New {
                 dir,
                 name,

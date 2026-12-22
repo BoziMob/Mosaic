@@ -18,3 +18,6 @@
 !studio/src/**
 !tools/mosaic-cli/Cargo.toml
 !tools/mosaic-cli/src/**
+
+!crates/mosaic-build/Cargo.toml
+!crates/mosaic-build/src/**

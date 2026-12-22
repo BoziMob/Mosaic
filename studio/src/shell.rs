@@ -302,6 +302,26 @@ impl Studio {
         validate.then_some(Command::ValidateProject)
     }
 
+    fn details(&self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.heading("Details");
+            ui.separator();
+            ui.label("Session");
+            ui.label("Project validation is read-only.");
+            if let Some(result) = &self.core.state().result {
+                match result {
+                    ValidationResult::Valid { path, .. }
+                    | ValidationResult::Failed { path, .. } => {
+                        ui.label(path.display().to_string());
+                    }
+                    ValidationResult::Cancelled => {
+                        ui.label("Cancelled");
+                    }
+                }
+            }
+        });
+    }
+
     fn about(&mut self, ctx: &egui::Context) {
         if self.about {
             let mut close = false;
@@ -348,27 +368,20 @@ impl eframe::App for Studio {
             self.dispatch(command, ctx, frame);
         }
         if self.core.state().details_visible {
-            egui::SidePanel::right("details")
-                .resizable(true)
-                .default_width(220.0)
-                .min_width(140.0)
-                .show(ctx, |ui| {
-                    ui.heading("Details");
-                    ui.separator();
-                    ui.label("Session");
-                    ui.label("Project validation is read-only.");
-                    if let Some(result) = &self.core.state().result {
-                        match result {
-                            ValidationResult::Valid { path, .. }
-                            | ValidationResult::Failed { path, .. } => {
-                                ui.label(path.display().to_string());
-                            }
-                            ValidationResult::Cancelled => {
-                                ui.label("Cancelled");
-                            }
-                        }
-                    }
-                });
+            if ctx.content_rect().width() < 700.0 {
+                egui::TopBottomPanel::bottom("details-narrow")
+                    .resizable(true)
+                    .default_height(110.0)
+                    .max_height(ctx.content_rect().height() * 0.35)
+                    .show(ctx, |ui| self.details(ui));
+            } else {
+                egui::SidePanel::right("details")
+                    .resizable(true)
+                    .default_width(220.0)
+                    .min_width(140.0)
+                    .max_width(ctx.content_rect().width() * 0.35)
+                    .show(ctx, |ui| self.details(ui));
+            }
         }
         if let Some(command) = self.welcome(ctx) {
             self.dispatch(command, ctx, frame);

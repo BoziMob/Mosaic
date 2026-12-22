@@ -203,7 +203,8 @@ fn example_telemetry_uses_qt_and_notifications() -> Result<()> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()?;
-    let path = repository.join("apps/example-application/mosaic-app.json");
+    let path = repository
+        .join("crates/mosaic-manifest/tests/fixtures/example-application/mosaic-app.json");
     let manifest = mosaic_manifest::load_manifest(&path)?;
     let root = tempfile::tempdir()?;
     let layer = root.path().join("layer");

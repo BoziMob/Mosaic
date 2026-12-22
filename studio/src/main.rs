@@ -1,13 +1,25 @@
+mod shell;
+
 use eframe::egui;
 
 fn main() -> eframe::Result {
-    eframe::run_simple_native(
+    let image = shell::logo_image();
+    let rgba = image.to_rgba8();
+    let icon = egui::IconData {
+        rgba: rgba.clone().into_raw(),
+        width: image.width(),
+        height: image.height(),
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([940.0, 660.0])
+            .with_min_inner_size([340.0, 360.0])
+            .with_icon(icon),
+        ..Default::default()
+    };
+    eframe::run_native(
         "Mosaic Studio",
-        eframe::NativeOptions::default(),
-        |ctx, _| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.centered_and_justified(|ui| ui.heading("Hello, world!"));
-            });
-        },
+        options,
+        Box::new(|cc| Ok(Box::new(shell::Studio::new(&cc.egui_ctx, rgba)?))),
     )
 }

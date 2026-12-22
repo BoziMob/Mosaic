@@ -46,7 +46,7 @@ jobs:
           workflow=.github/workflows/tests.yml
 
           tools_changes=$(git diff --no-renames --name-only "$base" HEAD -- \
-            tools crates apps studio Cargo.toml Cargo.lock .gitmodules yocto/sources/meta-raspberrypi \
+            tools crates studio Cargo.toml Cargo.lock .gitmodules yocto/sources/meta-raspberrypi \
             setup-build-env "$workflow" "${docs_exclusions[@]}")
 
           shell_changes=$(git diff --no-renames --name-only "$base" HEAD -- \

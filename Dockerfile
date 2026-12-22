@@ -8,11 +8,13 @@ COPY crates/mosaic-manifest/Cargo.toml crates/mosaic-manifest/Cargo.toml
 COPY crates/mosaic-manifest/src/ crates/mosaic-manifest/src/
 COPY crates/mosaic-project/Cargo.toml crates/mosaic-project/Cargo.toml
 COPY crates/mosaic-project/src/ crates/mosaic-project/src/
-COPY apps/hello-world/ apps/hello-world/
+COPY crates/mosaic-project/templates/ crates/mosaic-project/templates/
 COPY crates/mosaic-yocto/Cargo.toml crates/mosaic-yocto/Cargo.toml
 COPY crates/mosaic-yocto/src/ crates/mosaic-yocto/src/
 COPY studio/Cargo.toml studio/Cargo.toml
 COPY studio/src/ studio/src/
+COPY studio/crates/studio-core/Cargo.toml studio/crates/studio-core/Cargo.toml
+COPY studio/crates/studio-core/src/ studio/crates/studio-core/src/
 COPY tools/mosaic-cli/Cargo.toml tools/mosaic-cli/Cargo.toml
 COPY tools/mosaic-cli/src/ tools/mosaic-cli/src/
 RUN cargo build --release --locked -p mosaic-cli

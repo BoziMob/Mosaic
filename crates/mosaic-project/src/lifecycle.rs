@@ -17,27 +17,27 @@ pub enum Template {
 const HELLO_WORLD: &[(&str, &[u8])] = &[
     (
         "LICENSE",
-        include_bytes!("../../../apps/hello-world/LICENSE"),
+        include_bytes!("../templates/hello-world/LICENSE"),
     ),
     (
         "mosaic-app.json",
-        include_bytes!("../../../apps/hello-world/mosaic-app.json"),
+        include_bytes!("../templates/hello-world/mosaic-app.json"),
     ),
     (
         "app/CMakeLists.txt",
-        include_bytes!("../../../apps/hello-world/app/CMakeLists.txt"),
+        include_bytes!("../templates/hello-world/app/CMakeLists.txt"),
     ),
     (
         "app/src/main.cpp",
-        include_bytes!("../../../apps/hello-world/app/src/main.cpp"),
+        include_bytes!("../templates/hello-world/app/src/main.cpp"),
     ),
     (
         "app/src/mainwindow.cpp",
-        include_bytes!("../../../apps/hello-world/app/src/mainwindow.cpp"),
+        include_bytes!("../templates/hello-world/app/src/mainwindow.cpp"),
     ),
     (
         "app/src/mainwindow.h",
-        include_bytes!("../../../apps/hello-world/app/src/mainwindow.h"),
+        include_bytes!("../templates/hello-world/app/src/mainwindow.h"),
     ),
 ];
 
@@ -54,7 +54,7 @@ pub fn create(root: &Path, name: Option<&str>, template: Template) -> Result<()>
     let root = parent.join(filename);
     if parent
         .ancestors()
-        .any(|p| p.join("setup-build-env").is_file() && p.join("apps").is_dir())
+        .any(|p| p.join("setup-build-env").is_file() && p.join("Cargo.toml").is_file())
     {
         bail!("create the project outside the Mosaic installation");
     }

@@ -4,8 +4,8 @@ User applications
 To add an application:
 
 1. Create ``apps/<your-app>/`` with a ``mosaic-app.json`` manifest, Qt/CMake
-   application code, and a license file. Use ``apps/example-application/`` as an
-   example.
+   application code, and a license file in your project. The Hello World project
+   template provides a starting point.
 2. Set the manifest's application ID, display name, source directory, executable
    name and UI toolkit. Add any dependencies and optional services.
 3. Add the CMake installation rules shown below, then build your chosen image
@@ -214,13 +214,11 @@ The installed executable must match ``app.executable`` or the build fails.
 Example manifest
 ----------------
 
-.. literalinclude:: ../apps/example-application/mosaic-app.json
+.. literalinclude:: ../crates/mosaic-project/templates/hello-world/mosaic-app.json
    :language: json
 
-The bundled Example Application demonstrates an independent telemetry service.
-See ``apps/example-application/README.md`` for paired-process launch instructions
-and a stop, stale, restart, and app-exit smoke check. The JSON fields and local
-service test are documented in ``apps/example-application/services/telemetry/README.md``.
+Create a project with ``mosaic project new <directory> --hello-world`` to
+copy this bundle into your project.
 
 Adding services
 ---------------
@@ -372,11 +370,9 @@ See :doc:`app-generation` for how Mosaic generates recipes and packages bundles.
 Sharing service data
 --------------------
 
-Choose a data interface that fits the application. For example,
-``example-application-telemetry.service`` atomically replaces
-``/run/example-application/telemetry.json`` once per second. The application
-reopens the path for each update and reads the complete snapshot. The
-service keeps collecting data while the application is closed.
+Choose a data interface that fits the application best. For example, a service
+can atomically replace a JSON snapshot in its runtime directory. The application
+can reopen the path for each update and read the complete snapshot. The service
+continues collecting data while the application is closed.
 
-See ``apps/example-application/services/telemetry/README.md`` for the JSON
-schema and contract test. Use :doc:`notifications` for operator alerts.
+Use :doc:`notifications` for operator alerts.

@@ -159,7 +159,7 @@ fn run(action: Action) -> Result<()> {
         }
         Action::Validate { apps_dir } => {
             let root = mosaic_root()?;
-            mosaic_manifest::load_manifests(&apps_dir.unwrap_or_else(|| root.join("apps")))?;
+            load_apps(&root, apps_dir.as_deref())?;
         }
         Action::Layer {
             command:
@@ -171,7 +171,8 @@ fn run(action: Action) -> Result<()> {
         } => {
             let root = mosaic_root()?;
             generate(
-                &apps_dir.unwrap_or_else(|| root.join("apps")),
+                &root,
+                apps_dir.as_deref(),
                 &output,
                 &rust_clients_dir.unwrap_or_else(|| root.join("shell/rust")),
             )?;
@@ -182,7 +183,8 @@ fn run(action: Action) -> Result<()> {
             let root = mosaic_root()?;
             let build_dir = root.join("build");
             generate(
-                &root.join("apps"),
+                &root,
+                None,
                 &build_dir.join("generated/meta-mosaic-apps"),
                 &root.join("shell/rust"),
             )?;
@@ -209,13 +211,30 @@ fn mosaic_root() -> Result<PathBuf> {
     Ok(cwd
         .ancestors()
         .chain(executable.as_deref().into_iter().flat_map(Path::ancestors))
-        .find(|path| path.join("setup-build-env").is_file() && path.join("apps").is_dir())
+        .find(|path| path.join("setup-build-env").is_file() && path.join("Cargo.toml").is_file())
         .unwrap_or(&cwd)
         .to_path_buf())
 }
 
-fn generate(apps_dir: &Path, output: &Path, rust_clients_dir: &Path) -> Result<()> {
-    let manifests = mosaic_manifest::load_manifests(apps_dir)?;
+fn load_apps(root: &Path, apps_dir: Option<&Path>) -> Result<Vec<mosaic_manifest::Manifest>> {
+    let default_dir = root.join("apps");
+    let directory = apps_dir.unwrap_or(&default_dir);
+    if apps_dir.is_none() {
+        match std::fs::symlink_metadata(directory) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            _ => (),
+        }
+    }
+    Ok(mosaic_manifest::load_manifests(directory)?)
+}
+
+fn generate(
+    root: &Path,
+    apps_dir: Option<&Path>,
+    output: &Path,
+    rust_clients_dir: &Path,
+) -> Result<()> {
+    let manifests = load_apps(root, apps_dir)?;
     let rust_clients_dir = std::path::absolute(rust_clients_dir)
         .with_context(|| format!("resolving {}", rust_clients_dir.display()))?;
     mosaic_yocto::generate_layers(&manifests, output, &rust_clients_dir)

@@ -20,7 +20,7 @@ fn schema_describes_v1_contract() {
 
 #[test]
 fn existing_bundles_load_and_use_only_declared_fields() {
-    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let manifests = mosaic_manifest::load_manifests(&apps).unwrap();
     assert!(!manifests.is_empty());
     let schema = manifest_schema();

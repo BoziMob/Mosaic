@@ -86,7 +86,7 @@ fn profiles_filter_bundles_independently_of_targets() {
         "variants/board.json",
         r#"{"schema_version":1,"targets":["qemu","board"],"layers":["layers/meta-test"]}"#,
     );
-    let template = include_str!("../../../apps/hello-world/mosaic-app.json");
+    let template = include_str!("../templates/hello-world/mosaic-app.json");
     for (id, enabled, prod) in [
         ("one", true, true),
         ("two", true, false),
@@ -326,7 +326,7 @@ fn variant_lists_replace_and_targets_do_not_change_bundle_membership() {
         "layers": [], "bundles": ["one", "two"]
     });
     write(dir.path(), "mosaic-project.json", &data.to_string());
-    let template = include_str!("../../../apps/hello-world/mosaic-app.json");
+    let template = include_str!("../templates/hello-world/mosaic-app.json");
     for id in ["one", "two", "three"] {
         let mut manifest: serde_json::Value = serde_json::from_str(template).unwrap();
         manifest["id"] = id.into();

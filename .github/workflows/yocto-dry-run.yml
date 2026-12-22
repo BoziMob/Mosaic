@@ -6,7 +6,6 @@ on:
     paths:
       - "yocto/**"
       - "shell/**"
-      - "apps/**"
       - "tools/**"
       - "!**/*.md"
       - "!tools/mosaic-cli/tests/**"

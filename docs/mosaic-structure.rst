@@ -11,7 +11,6 @@ Repository layout
 .. code-block:: text
 
    Mosaic/
-   ├── apps/                    Application bundles and their services
    ├── compositor/              Weston module, Wayland protocol and tests
    ├── crates/                  Projects, manifests, Docker builds and Yocto generation
    ├── docs/                    Sphinx documentation and diagrams
@@ -43,9 +42,8 @@ with Mosaic's own recipes. The product layer selects the target machine,
 build profile and graphical session. Keep device-specific choices here
 so the same shell can run on all targets.
 
-Each bundle in ``apps/`` declares its executable, dependencies and optional
-services in ``mosaic-app.json``. Before invoking BitBake, ``mosaic build``
-validates the manifests and generates recipes in
+Each independent project supplies its bundles in its own ``apps/`` directory.
+Before invoking BitBake, ``mosaic project build`` validates the manifests and generates recipes in
 ``build/generated/meta-mosaic-apps/``. BitBake builds the selected packages
 and assembles the image. Change the manifests or product layer to customise
 the image. The ``build/`` directory contains generated files.

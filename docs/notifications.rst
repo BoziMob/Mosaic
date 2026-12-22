@@ -19,7 +19,7 @@ for subsequent posts. Mosaic authorizes the account generated for the service.
 
    #include <mosaic/NotificationClient.h>
 
-   Mosaic::NotificationClient notifications("example-application");
+   Mosaic::NotificationClient notifications("your-application-id");
    auto reply = notifications.post("Inspection required", "Review the latest reading.",
                                    Mosaic::Priority::Critical);
 
@@ -38,51 +38,58 @@ alerts, including the one on screen.
 A post can fail if the caller lacks permission, the application ID is unknown,
 the text is invalid or the queue for that priority is full.
 
-.. figure:: images/notification.png
-   :alt: A critical Feed me notification with Close and Handle buttons over Mosaic's launcher.
-   :width: 100%
-   :align: center
-
-   A critical Pet Simulator notification over the launcher in QEMU ARM64.
-
 Rust services
 -------------
 
-For a Cargo service in ``apps/<app>/services/<service>/``, add the shared client:
+For a service in ``apps/<bundle>/services/<service>/``, add the shared
+client to its Cargo dependencies. The generated Yocto recipe unpacks the
+bundle under ``apps/`` and the client under ``shell/rust/`` in the same
+unpack directory.
 
 .. code-block:: toml
 
    [dependencies]
    mosaic-notifications = { path = "../../../../shell/rust/mosaic-notifications" }
 
-Regenerate ``Cargo.lock`` after adding the dependency.
+For native development, adjust the path to your Mosaic checkout. Regenerate
+``Cargo.lock`` after adding the dependency.
 
 .. code-block:: rust
 
    use mosaic_notifications::{NotificationClient, Priority};
 
-   let client = NotificationClient::new("pet-simulator-application");
-   client.post("Feed me!", "Your pet is hungry.", Priority::Critical)?;
+   let client = NotificationClient::new("your-application-id");
+   client.post("Inspection required", "Review the latest reading.", Priority::Critical)?;
 
-Post from Example Application
------------------------------
+Test an installed service
+-------------------------
 
-On a Mosaic DEV image, unlock to the launcher and leave Example Application
-stopped. From the root console, post an inspection alert as its telemetry
-service account:
+Choose an installed service with ``notifications: true`` and its bundle's
+application ID. On the device, replace the two values below with the actual
+unit name and manifest ID. Run as root to post as the service account.
 
 .. code-block:: sh
 
-   service_user=$(systemctl show --property=User --value example-application-telemetry.service)
+   service=your-service.service
+   app_id=your-application-id
+   service_user=$(systemctl show --property=User --value "$service")
    test -n "$service_user" &&
        systemd-run --wait --pipe --collect --uid="$service_user" \
-           /usr/bin/example-application-telemetry --post-notification
+           busctl --system call org.mosaic.Notifications /org/mosaic/Notifications \
+           org.mosaic.Notifications1 PostNotification ssss "$app_id" \
+           "Inspection required" "Review the latest reading." critical
 
-Press **Close** on the **Inspection required** card to dismiss it and leave
-Example Application stopped. Run the command again and press **Handle** to
-open the application. While locked, **Handle** dismisses the card and returns focus
-to the password field. After successful login, the shell opens the application
-from the last alert you chose to handle.
+With the session unlocked, press **Close** to dismiss the alert. Run the
+command again and press **Handle** to open the application. While locked,
+**Handle** returns focus to the password field and opens the chosen application
+after successful login.
+
+.. figure:: images/notification.png
+   :alt: A critical notification with Close and Handle buttons over Mosaic's launcher.
+   :width: 100%
+   :align: center
+
+   Critical notification over the launcher.
 
 Native editor setup
 -------------------

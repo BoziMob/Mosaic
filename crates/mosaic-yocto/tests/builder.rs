@@ -47,7 +47,11 @@ fn staging_requires_an_image_and_rejects_escaping_links() {
     let output = temp.path().join("out");
     fs::create_dir_all(&machine).unwrap();
     fs::write(machine.join("mosaic-image-dev-qemu.wic.bmap"), "map").unwrap();
-    fs::write(machine.join("mosaic-image-dev-qemu.ext4.manifest"), "manifest").unwrap();
+    fs::write(
+        machine.join("mosaic-image-dev-qemu.ext4.manifest"),
+        "manifest",
+    )
+    .unwrap();
     fs::write(machine.join("mosaic-image-dev-qemu.wic.sha256"), "checksum").unwrap();
     assert!(mosaic_yocto::stage_images(&deploy, &output, "dev").is_err());
     fs::write(machine.join("mosaic-image-dev-qemu.wic"), "image").unwrap();

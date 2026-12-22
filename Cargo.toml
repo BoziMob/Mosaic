@@ -1,7 +1,6 @@
 [workspace]
 members = ["crates/mosaic-build", "crates/mosaic-project", "studio", "crates/mosaic-manifest", "crates/mosaic-yocto", "tools/mosaic-cli"]
 exclude = [
-    "apps/pet-simulator/services/pet",
     "shell/rust/mosaic-notifications",
 ]
 resolver = "3"

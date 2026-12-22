@@ -1,1 +1,0 @@
-This example combines two independent workloads. It generates grayscale image frames and highlights moving defects with a worker thread. Separately, it reads synthetic temperature snapshots written by the background telemetry service. The application only reads telemetry; systemd owns the service lifecycle.

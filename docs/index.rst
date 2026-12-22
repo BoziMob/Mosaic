@@ -32,6 +32,7 @@ See :doc:`applications` for the toolkit and display integration contract.
 
    building
    projects
+   studio
    applications
    notifications
    app-generation

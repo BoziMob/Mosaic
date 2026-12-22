@@ -3,7 +3,7 @@ Application layer generation
 
 Application bundles become part of a Mosaic image through a generated BitBake
 layer. Developers supply a manifest, application code, and any required services
-under ``apps/`` without editing shared shell source or writing BitBake recipes.
+under the project’s ``apps/`` without editing shared shell source or writing BitBake recipes.
 
 Build flow
 ----------
@@ -66,14 +66,17 @@ The launcher reads this file to discover the application and its launch command.
 Validate and generate locally
 -----------------------------
 
-With stable Rust installed, run these commands from the repository root:
+With stable Rust installed, run these commands from the Mosaic checkout,
+substituting your project directory:
 
 .. code-block:: bash
 
-   cargo run --locked -p mosaic-cli -- validate --apps-dir apps
-   cargo run --locked -p mosaic-cli -- layer generate --apps-dir apps --output build/generated/meta-mosaic-apps
+   cargo run --locked -p mosaic-cli -- validate --apps-dir /path/to/project/apps
+   cargo run --locked -p mosaic-cli -- layer generate --apps-dir /path/to/project/apps --output build/generated/meta-mosaic-apps
 
-Both commands default to the checkout's ``apps/`` directory. Use a dedicated
+The checkout has no bundled applications. Without ``--apps-dir``, these
+commands use the checkout's ``apps/`` directory if present, or an empty
+bundle list otherwise. Use a dedicated
 output directory for generation. Each successful generation replaces that
 directory in full, including any files placed there manually.
 For a CLI running outside the checkout,

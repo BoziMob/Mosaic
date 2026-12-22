@@ -14,13 +14,13 @@ assuming that removing an explicit package removes it from the image.
 Reference device
 ----------------
 
-Use the STM32MP135F-DK with 512 MiB RAM, ``terminate``, Example Application
-and its telemetry service. Record the image revision, profile, resolution,
+Use the STM32MP135F-DK with 512 MiB RAM, ``terminate``, a test application
+and its notification-enabled background service. Record the image revision, profile, resolution,
 workload, startup time and idle CPU usage. Verify boot, touch, keyboard,
 failed and successful login, and logout.
 
 * **Recovery** — crash the active test app. Check that the launcher returns,
-  the shell and telemetry service retain their PIDs, a new alert appears
+  the shell and background service retain their PIDs, a new alert appears
   and the app can be relaunched manually.
 * **Alerts** — send a :doc:`critical alert <notifications>` from the launcher
   and over a running app with a normal alert visible. Measure from shell

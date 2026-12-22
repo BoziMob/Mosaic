@@ -229,3 +229,17 @@ fn keyboard_palette_selects_only_available_commands() {
     assert!(studio.palette.is_none());
     assert_eq!(shortcut(&studio, &ctx, Key::O, Modifiers::COMMAND), None);
 }
+
+#[test]
+fn clicking_outside_palette_dismisses_without_a_command() {
+    let ctx = egui::Context::default();
+    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    studio.palette = Some(palette::Palette::default());
+    let mut command = None;
+    let mut draw = |ctx: &egui::Context| command = studio.palette(ctx);
+    frame(&ctx, vec![], &mut draw);
+    frame(&ctx, vec![], &mut draw);
+    click(&ctx, egui::pos2(5.0, 650.0), &mut draw);
+    assert_eq!(command, None);
+    assert!(studio.palette.is_none());
+}

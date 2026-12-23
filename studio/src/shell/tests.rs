@@ -656,6 +656,82 @@ fn source_edits_guard_close_and_check_disk_before_saving() {
 }
 
 #[test]
+fn project_replace_stages_unopened_files_and_keeps_unsaved_text() {
+    use std::{fs, path::Path};
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let active = Path::new("open.rs");
+    let unopened = Path::new("unopened.txt");
+    fs::write(root.join(active), "old").unwrap();
+    fs::write(root.join(unopened), "needle on disk").unwrap();
+    fs::write(root.join("mosaic-app.json"), "protected needle").unwrap();
+    fs::write(root.join(".mosaic/search-skip"), "internal needle").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), active);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "old").is_some()
+    });
+    let id = editor::source_id(studio.core.state().session, active);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![
+            key(Key::A, Modifiers::COMMAND),
+            Event::Text("needle in draft".into()),
+        ],
+        |ctx| {
+            draw_editor(&mut studio, ctx);
+        },
+    );
+    assert!(studio.editor_command(Command::FindInProject));
+    frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    let output = frame(&ctx, vec![Event::Text("needle".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let replacement = text_position(&output, "Replace with text");
+    click(&ctx, replacement, |ctx| draw_editor(&mut studio, ctx));
+    let output = frame(&ctx, vec![Event::Text("changed".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let find = text_position(&output, "Find");
+    click(&ctx, find, |ctx| draw_editor(&mut studio, ctx));
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "3 case-sensitive matches").is_some()
+    });
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    let stage = text_position(&output, "Stage Replacements in 2 Files");
+    click(&ctx, stage, |ctx| draw_editor(&mut studio, ctx));
+    editor_frame_until(&mut studio, &ctx, |studio, output| {
+        studio.editor.is_dirty(unopened) && find_text_position(output, "changed in draft").is_some()
+    });
+    assert_eq!(fs::read_to_string(root.join(active)).unwrap(), "old");
+    assert_eq!(
+        fs::read_to_string(root.join(unopened)).unwrap(),
+        "needle on disk"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("mosaic-app.json")).unwrap(),
+        "protected needle"
+    );
+    assert!(
+        studio
+            .core
+            .workspace_mut()
+            .unwrap()
+            .tabs
+            .iter()
+            .any(|tab| tab == unopened)
+    );
+    assert!(studio.editor_command(Command::CloseProject));
+    assert!(studio.editor.close_pending());
+    assert!(studio.core.state().project.is_some());
+}
+
+#[test]
 fn settings_search_shows_matching_controls() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);

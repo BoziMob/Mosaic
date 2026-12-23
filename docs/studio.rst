@@ -21,8 +21,9 @@ On Linux, run Studio in a desktop session with D-Bus and an
 Create or open a project
 ------------------------
 
-From Welcome, choose **New Project…**, enter a name, and select a new or
-empty folder. Use **Empty project** for a project scaffold, or **Hello World**
+From Welcome, choose **New Project…** or press **Cmd+N** on macOS or
+**Ctrl+N** on Linux. Enter a name and select a new or empty folder outside
+the Mosaic installation. Use **Empty project** for a scaffold, or **Hello World**
 for a scaffold with a sample application. **Minimal Example…** starts the
 creation dialog with **Hello World** selected.
 
@@ -32,8 +33,8 @@ Each Studio window holds one project, and a second instance reports an error
 if the same project is already open.
 
 Successfully opened projects appear under **Recent Projects**. If a location
-is unavailable, choose **Locate…** and select the manifest at its new
-location. Studio updates the recent entry after the project opens.
+is unavailable, choose **Locate…** and select ``mosaic-project.json`` at its
+new location. Studio updates the recent entry after the project opens.
 
 Use the workspace
 -----------------
@@ -42,12 +43,18 @@ Select **Project Settings** or a bundle manifest in the **Project** tree to
 open a read-only tab. Use the toolbar to show or hide **Project** and
 **Details**, or to select targets and a development or production profile.
 
-Choose **File > Close Project** to save the local workspace and return to
-Welcome. Quitting Studio also saves the workspace. When you reopen the
+Choose **File > Close Project** or press **Cmd+W** on macOS or **Ctrl+W** on
+Linux to save the local workspace and return to Welcome. Quitting Studio
+also saves the workspace. After an unexpected exit, Studio uses the last
+successfully saved layout. When you reopen the
 project, Studio restores open tabs, the active tab, expanded tree entries,
 panel sizes and visibility, selected targets, and the profile. Missing
 entries are dropped. If the saved workspace cannot be read, Studio opens
 with defaults and reports the problem.
+
+If saving fails while quitting, choose **Retry**, **Return to Studio**, or
+**Quit Without Saving**. Quitting without saving discards changes to the
+workspace layout.
 
 The project keeps this data in ``.mosaic/workspace.json`` and uses
 ``.mosaic/studio.lock`` to coordinate access between instances. Keep the
@@ -56,8 +63,9 @@ The project keeps this data in ``.mosaic/workspace.json`` and uses
 Validate a project
 ------------------
 
-Use **File > Validate Project…** and select a ``mosaic-project.json`` file to
-run a standalone check using the default development profile. Read the result
+Choose **File > Validate Project…** or press **Cmd+O** on macOS or **Ctrl+O**
+on Linux. Select a ``mosaic-project.json`` file to run a standalone check using
+the default development profile. Read the result
 under **Project Validation**. A successful check displays the project name
 and path. A failed check displays the path and diagnostic.
 

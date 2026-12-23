@@ -1,0 +1,63 @@
+//! Validated project edits and reversible managed filesystem operations.
+
+mod bundles;
+mod files;
+mod hardware;
+
+pub use bundles::{
+    BundleTemplate, ServiceTemplate, add_service, adopt_manifest, create_bundle, remove_bundle,
+    remove_service, rename_bundle, rename_service, save_manifest,
+};
+pub use files::Undo;
+pub use hardware::{add_target, create_layer};
+
+use crate::{
+    Project, Selection, project_manifests, selected_bundles, validate_project, validate_shape,
+};
+use anyhow::{Context, Result, ensure};
+use std::{fs, path::Path};
+
+/// Save a project form only if its original bytes still match the file.
+pub fn save_project(root: &Path, expected: &[u8], project: &Project) -> Result<Undo> {
+    let root = root.canonicalize()?;
+    validate_shape(project)?;
+    ensure!(
+        project.mosaic_version == crate::RELEASE,
+        "cannot change the Mosaic release"
+    );
+    validate_project(&root, project)?;
+    let manifests = project_manifests(&root)?;
+    selected_bundles(&manifests, project, crate::Profile::Dev)?;
+    let mut bytes = serde_json::to_vec_pretty(project)?;
+    bytes.push(b'\n');
+    files::apply(
+        &root,
+        vec![files::Edit::write("mosaic-project.json", expected, bytes)],
+    )
+}
+
+// Validate variants as well as the base project before accepting managed changes.
+fn validate(root: &Path) -> Result<()> {
+    crate::open(root, &Selection::default())?;
+    let variants = files::safe_path(root, Path::new("variants"))?;
+    if variants.try_exists()? {
+        ensure!(variants.is_dir(), "variants must be a directory");
+        for entry in fs::read_dir(variants)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "json") {
+                let name = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .context("invalid variant name")?;
+                crate::open(
+                    root,
+                    &Selection {
+                        variant: Some(name.into()),
+                        ..Selection::default()
+                    },
+                )?;
+            }
+        }
+    }
+    Ok(())
+}

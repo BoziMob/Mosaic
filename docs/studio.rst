@@ -1,7 +1,7 @@
 Mosaic Studio
 =============
 
-Mosaic Studio is a desktop tool for creating, browsing and validating
+Mosaic Studio is a desktop tool for creating, browsing, editing and validating
 independent Mosaic projects. You can use these workflows on macOS and Linux
 without Docker. See :doc:`projects` for the project format and command-line
 build workflow.
@@ -41,10 +41,24 @@ of a row to remove the entry and keep the project files.
 Use the workspace
 -----------------
 
-Select **Project Settings** or a bundle manifest in the **Project** tree to
-open a read-only tab. Show or hide the tree with the Explorer icon at the
-left edge or **View > Toggle Project Explorer**. Use **Validation** in the
-status bar to show or hide the validation panel.
+The Explorer opens in **Project** view. Expand **Bundles**, then a bundle,
+to see its manifest, application, and services. Select source files to open
+editor tabs. Excluded bundles remain available for editing.
+**Project Settings** and each **Manifest** open in read-only tabs.
+
+Switch to **User files** to browse project-owned files or **Full filesystem**
+to include workspace and build paths and browse the framework installation.
+Framework text files open in a read-only preview. Use **Refresh** to reload
+directory listings after changes outside Studio.
+
+Use the context menu on a file or folder to rename it, delete a file or
+empty folder, or create a file or folder. Close any open tabs under a path
+before renaming or deleting it. Studio protects bundle manifests, bundle
+directories, and paths referenced by bundle manifests from these operations.
+
+Show or hide the tree with the Explorer icon at the left edge or
+**View > Toggle Project Explorer**. Use **Details** in the status bar to
+show or hide the validation and terminal tabs.
 
 The build configuration picker on the right of the project toolbar shows
 the active profile and target selection. Open it to choose **Development**
@@ -53,8 +67,8 @@ or **Production** and to check individual targets or select **All targets**.
 Choose **File > Close Project** or press **Cmd+W** on macOS or **Ctrl+W** on
 Linux to save the local workspace and return to Welcome. Quitting Studio
 also saves the workspace. After an unexpected exit, Studio uses the last
-successfully saved layout. When you reopen the
-project, Studio restores open tabs, the active tab, expanded tree entries,
+successfully saved layout. When you reopen the project, Studio restores
+open tabs, the active tab, the explorer view and expanded tree entries,
 panel sizes and visibility, selected targets, and the profile. Missing
 entries are dropped. If the saved workspace cannot be read, Studio opens
 with defaults and reports the problem.

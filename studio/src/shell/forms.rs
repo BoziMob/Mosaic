@@ -1,0 +1,614 @@
+//! Specialized configuration forms and their shared raw JSON drafts.
+
+use eframe::egui;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+use studio_core::{ConfigurationChange, ProjectSession};
+
+const PROJECT: &str = "mosaic-project.json";
+
+#[derive(Default)]
+pub(super) struct Forms {
+    session: Option<u64>,
+    drafts: BTreeMap<PathBuf, Draft>,
+    navigation: Option<PathBuf>,
+}
+
+struct Draft {
+    base: String,
+    text: String,
+    undo: Vec<String>,
+    redo: Vec<String>,
+    raw: bool,
+    key: String,
+    saving: Option<String>,
+    error: Option<String>,
+}
+
+impl Draft {
+    fn new(text: &str) -> Self {
+        Self {
+            base: text.into(),
+            text: text.into(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            raw: false,
+            key: String::new(),
+            saving: None,
+            error: None,
+        }
+    }
+
+    fn edit(&mut self, text: String) {
+        if self.text != text {
+            self.undo.push(std::mem::replace(&mut self.text, text));
+            self.redo.clear();
+            self.saving = None;
+            self.error = None;
+        }
+    }
+
+    fn undo(&mut self) {
+        if let Some(previous) = self.undo.pop() {
+            self.redo.push(std::mem::replace(&mut self.text, previous));
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(next) = self.redo.pop() {
+            self.undo.push(std::mem::replace(&mut self.text, next));
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        self.text != self.base
+    }
+}
+
+impl Forms {
+    pub(super) fn sync(
+        &mut self,
+        project: &ProjectSession,
+        session: u64,
+        busy: bool,
+        error: Option<&str>,
+    ) {
+        if self.session != Some(session) {
+            self.session = Some(session);
+            self.drafts.clear();
+        }
+        self.drafts.retain(|path, draft| {
+            if !busy && draft.saving.is_some() {
+                if let Some(error) = error {
+                    draft.saving = None;
+                    draft.error = Some(error.into());
+                } else if let Some(disk) = if path == Path::new(PROJECT) {
+                    Some(&project.project_text)
+                } else {
+                    project.manifest_text.get(path)
+                } {
+                    draft.base = disk.clone();
+                    draft.text = disk.clone();
+                    draft.saving = None;
+                }
+            }
+            let disk = if path == Path::new(PROJECT) {
+                Some(&project.project_text)
+            } else {
+                project.manifest_text.get(path)
+            };
+            match disk {
+                Some(disk) if disk == &draft.base => true,
+                Some(disk) if draft.saving.as_ref() == Some(&draft.text) => {
+                    draft.base = disk.clone();
+                    draft.text = disk.clone();
+                    draft.saving = None;
+                    true
+                }
+                Some(disk) if draft.text == *disk => {
+                    draft.base = disk.clone();
+                    true
+                }
+                Some(disk) if !draft.dirty() => {
+                    *draft = Draft::new(disk);
+                    true
+                }
+                Some(disk) => {
+                    // A successful save may normalize whitespace and omit default fields
+                    let same = serde_json::from_str::<Value>(&draft.text).ok()
+                        == serde_json::from_str::<Value>(disk).ok();
+                    if same {
+                        draft.base = disk.clone();
+                        draft.text = disk.clone();
+                    }
+                    true
+                }
+                None => false,
+            }
+        });
+    }
+
+    pub(super) fn take_navigation(&mut self) -> Option<PathBuf> {
+        self.navigation.take()
+    }
+
+    pub(super) fn is_dirty(&self, path: &Path) -> bool {
+        self.drafts.get(path).is_some_and(Draft::dirty)
+    }
+
+    pub(super) fn dirty_count(&self) -> usize {
+        self.drafts.values().filter(|draft| draft.dirty()).count()
+    }
+
+    pub(super) fn forget(&mut self, path: &Path) {
+        self.drafts.remove(path);
+    }
+
+    pub(super) fn available(&self, path: &Path, undo: bool) -> bool {
+        self.drafts.get(path).is_some_and(|draft| {
+            if undo {
+                !draft.undo.is_empty()
+            } else {
+                !draft.redo.is_empty()
+            }
+        })
+    }
+
+    pub(super) fn history(&mut self, path: &Path, undo: bool) {
+        if let Some(draft) = self.drafts.get_mut(path) {
+            if undo {
+                draft.undo();
+            } else {
+                draft.redo();
+            }
+        }
+    }
+
+    pub(super) fn change(
+        &mut self,
+        project: &ProjectSession,
+        path: &Path,
+    ) -> Option<ConfigurationChange> {
+        let draft = self.drafts.get_mut(path)?;
+        if !draft.dirty() {
+            return None;
+        }
+        draft.saving = Some(draft.text.clone());
+        if path == Path::new(PROJECT) {
+            Some(ConfigurationChange::SaveProject {
+                expected: draft.base.clone(),
+                json: draft.text.clone(),
+            })
+        } else {
+            let bundle = project
+                .bundles
+                .iter()
+                .find(|bundle| bundle.manifest == path)?;
+            Some(ConfigurationChange::SaveManifest {
+                bundle: bundle.id.clone(),
+                expected: draft.base.clone(),
+                json: draft.text.clone(),
+            })
+        }
+    }
+
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &ProjectSession,
+        path: &Path,
+        advanced: bool,
+    ) {
+        let project_form = path == Path::new(PROJECT);
+        let Some(disk) = (if project_form {
+            Some(&project.project_text)
+        } else {
+            project.manifest_text.get(path)
+        }) else {
+            return;
+        };
+        let draft = self
+            .drafts
+            .entry(path.to_owned())
+            .or_insert_with(|| Draft::new(disk));
+        if project_form {
+            ui.heading("Project Settings");
+        } else if let Some(bundle) = project
+            .bundles
+            .iter()
+            .find(|bundle| bundle.manifest == path)
+        {
+            ui.heading(format!("{} Bundle Manifest", bundle.name));
+        } else {
+            ui.heading("Bundle Manifest");
+        }
+        if let Some(error) = &draft.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            ui.weak("Correct the indicated field and save again.");
+        }
+        if advanced {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut draft.raw, false, "Form");
+                ui.selectable_value(&mut draft.raw, true, "Raw JSON");
+            });
+        }
+        ui.separator();
+        if draft.raw && advanced {
+            let mut text = draft.text.clone();
+            if ui
+                .add(
+                    egui::TextEdit::multiline(&mut text)
+                        .code_editor()
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(24),
+                )
+                .changed()
+            {
+                draft.edit(text);
+            }
+            if let Err(error) = serde_json::from_str::<Value>(&draft.text) {
+                ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+            }
+        } else {
+            match serde_json::from_str::<Value>(&draft.text) {
+                Ok(mut value) if value.is_object() => {
+                    let previous = value.clone();
+                    if project_form {
+                        project_fields(ui, &mut value);
+                    } else {
+                        manifest_fields(
+                            ui,
+                            &mut value,
+                            &mut draft.key,
+                            project,
+                            &mut self.navigation,
+                        );
+                    }
+                    if value != previous
+                        && let Ok(text) = serde_json::to_string_pretty(&value)
+                    {
+                        draft.edit(format!("{text}\n"));
+                    }
+                }
+                _ => {
+                    ui.label("Correct the JSON in advanced mode to use this form.");
+                }
+            }
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!draft.undo.is_empty(), egui::Button::new("Undo"))
+                .clicked()
+            {
+                draft.undo();
+            }
+            if ui
+                .add_enabled(!draft.redo.is_empty(), egui::Button::new("Redo"))
+                .clicked()
+            {
+                draft.redo();
+            }
+            if draft.dirty() {
+                ui.weak("Unsaved changes");
+            }
+        });
+    }
+}
+
+fn label(key: &str) -> &'static str {
+    match key {
+        "id" => "ID",
+        "name" => "Name",
+        "version" => "Version",
+        "organization" => "Organization",
+        "description" => "Description",
+        "author" => "Author",
+        "license" => "License",
+        "license_file" => "License file",
+        "enabled" => "Enabled",
+        "include_in_prod" => "Include in production",
+        "source_dir" => "Source directory",
+        "ui_toolkit" => "UI toolkit",
+        "executable" => "Executable",
+        "arguments" => "Arguments",
+        "build_dependencies" => "Build dependencies",
+        "runtime_dependencies" => "Runtime dependencies",
+        "unit" => "Systemd units",
+        "start" => "Start",
+        "qt" => "Qt Core",
+        "notifications" => "Notifications",
+        "build_system" => "Build system",
+        "bundle" => "Bundle",
+        "service" => "Service",
+        "settings" => "Settings",
+        _ => "Value",
+    }
+}
+
+fn project_fields(ui: &mut egui::Ui, value: &mut Value) {
+    for key in [
+        "name",
+        "version",
+        "organization",
+        "description",
+        "author",
+        "license",
+    ] {
+        string_field(ui, value, key, true);
+    }
+    for key in ["targets", "layers", "bundles"] {
+        ui.collapsing(
+            match key {
+                "targets" => "Targets",
+                "layers" => "Custom layers",
+                _ => "Included bundles",
+            },
+            |ui| {
+                if key == "bundles" {
+                    let mut all = value.get(key).is_none_or(Value::is_null);
+                    if ui.checkbox(&mut all, "All enabled bundles").changed() {
+                        value[key] = if all { Value::Null } else { json!([]) };
+                    }
+                    if all {
+                        return;
+                    }
+                }
+                list_field(ui, value, key);
+            },
+        );
+    }
+    ui.weak("Mosaic release is pinned to the installed version.");
+}
+
+fn manifest_fields(
+    ui: &mut egui::Ui,
+    value: &mut Value,
+    key: &mut String,
+    project: &ProjectSession,
+    navigation: &mut Option<PathBuf>,
+) {
+    for field in ["enabled", "include_in_prod"] {
+        bool_field(ui, value, field);
+    }
+    ui.separator();
+    if let Some(id) = value.get("id").and_then(Value::as_str) {
+        ui.label(format!("Bundle ID ({id})"));
+        ui.weak("Use Rename Bundle to change the ID and update references.");
+    }
+    for field in ["name", "version", "license", "license_file"] {
+        string_field(ui, value, field, false);
+    }
+    if value.get("app").is_some_and(Value::is_object) {
+        ui.collapsing("Application", |ui| {
+            object_fields(ui, &mut value["app"], false)
+        });
+    }
+    if let Some(services) = value.get_mut("services").and_then(Value::as_array_mut) {
+        for (index, service) in services.iter_mut().enumerate() {
+            let name = service
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("Service")
+                .to_owned();
+            if service.is_object() {
+                ui.push_id(index, |ui| {
+                    ui.collapsing(format!("Service ({name})"), |ui| {
+                        object_fields(ui, service, true)
+                    });
+                });
+            } else {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    "Invalid service. Correct it in raw JSON.",
+                );
+            }
+        }
+    }
+    {
+        ui.collapsing("Shared services", |ui| {
+            let mut refs = value
+                .get("service_refs")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let before = refs.clone();
+            let mut remove = None;
+            for (index, reference) in refs.iter_mut().enumerate() {
+                if !reference.is_object() {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        "Invalid reference. Correct it in raw JSON.",
+                    );
+                    continue;
+                }
+                ui.push_id(index, |ui| {
+                    string_field(ui, reference, "bundle", false);
+                    string_field(ui, reference, "service", false);
+                    if let Some(bundle) = reference.get("bundle").and_then(Value::as_str)
+                        && let Some(owner) = project.bundles.iter().find(|owner| owner.id == bundle)
+                        && ui.button("Open owning manifest").clicked()
+                    {
+                        *navigation = Some(owner.manifest.clone());
+                    }
+                    if ui.button("Remove reference").clicked() {
+                        remove = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = remove {
+                refs.remove(index);
+            }
+            if ui.button("Add reference").clicked() {
+                refs.push(json!({"bundle":"", "service":""}));
+            }
+            if refs != before {
+                value["schema_version"] = json!(2);
+                value["service_refs"] = Value::Array(refs);
+            }
+        });
+    }
+    if let Some(profiles) = value.get_mut("profiles").and_then(Value::as_object_mut) {
+        ui.collapsing("Profiles", |ui| {
+            for (profile, data) in profiles {
+                ui.collapsing(profile, |ui| {
+                    if let Some(settings) = data.get_mut("settings").and_then(Value::as_object_mut)
+                    {
+                        let mut remove = None;
+                        for (name, setting) in settings.iter_mut() {
+                            ui.horizontal(|ui| {
+                                ui.label(name);
+                                match setting {
+                                    Value::String(text) => {
+                                        ui.text_edit_singleline(text);
+                                    }
+                                    Value::Bool(b) => {
+                                        ui.checkbox(b, "Enabled");
+                                    }
+                                    _ => {
+                                        ui.label(setting.to_string());
+                                    }
+                                }
+                                if ui.small_button("Remove").clicked() {
+                                    remove = Some(name.clone());
+                                }
+                            });
+                        }
+                        if let Some(name) = remove {
+                            settings.remove(&name);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.text_edit_singleline(key);
+                            if ui
+                                .add_enabled(
+                                    !key.trim().is_empty() && !settings.contains_key(key.as_str()),
+                                    egui::Button::new("Add setting"),
+                                )
+                                .clicked()
+                            {
+                                settings.insert(std::mem::take(key), json!(""));
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn object_fields(ui: &mut egui::Ui, object: &mut Value, service: bool) {
+    if !object.is_object() {
+        return;
+    }
+    for field in ["source_dir", "executable"] {
+        if object.get(field).is_some() {
+            string_field(ui, object, field, false);
+        }
+    }
+    if service && let Some(id) = object.get("id").and_then(Value::as_str) {
+        ui.label(format!("Service ID ({id})"));
+        ui.weak("Use Rename Service to change the ID and update references.");
+    }
+    for (field, options) in [
+        ("ui_toolkit", &["widgets", "quick"][..]),
+        ("build_system", &["cmake", "cargo", "python"][..]),
+        ("start", &["boot"][..]),
+    ] {
+        if let Some(current) = object.get(field).and_then(Value::as_str) {
+            let mut selected = current.to_owned();
+            egui::ComboBox::from_id_salt(field)
+                .selected_text(&selected)
+                .show_ui(ui, |ui| {
+                    for option in options {
+                        ui.selectable_value(&mut selected, (*option).into(), *option);
+                    }
+                });
+            object[field] = json!(selected);
+        }
+    }
+    for field in ["qt", "notifications"] {
+        if service {
+            bool_field(ui, object, field);
+        }
+    }
+    for field in ["arguments", "build_dependencies", "runtime_dependencies"] {
+        if !service || field != "arguments" {
+            ui.collapsing(label(field), |ui| list_field(ui, object, field));
+        }
+    }
+    if object.get("unit").is_some() {
+        ui.label(label("unit"));
+        if object["unit"].is_string() {
+            string_field(ui, object, "unit", false);
+        } else {
+            list_field(ui, object, "unit");
+        }
+    }
+}
+
+fn string_field(ui: &mut egui::Ui, object: &mut Value, key: &str, optional: bool) {
+    let mut text = object
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    ui.horizontal(|ui| {
+        ui.label(label(key));
+        if ui.text_edit_singleline(&mut text).changed() {
+            object[key] = if optional && text.is_empty() {
+                Value::Null
+            } else {
+                json!(text)
+            };
+        }
+    });
+}
+
+fn bool_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {
+    let mut checked = object.get(key).and_then(Value::as_bool).unwrap_or(false);
+    if ui.checkbox(&mut checked, label(key)).changed() {
+        object[key] = json!(checked);
+    }
+}
+
+fn list_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {
+    let mut items = object
+        .get(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let before = items.clone();
+    let mut remove = None;
+    for (index, item) in items.iter_mut().enumerate() {
+        let mut text = item.as_str().unwrap_or_default().to_owned();
+        ui.push_id(index, |ui| {
+            ui.horizontal(|ui| {
+                if ui.text_edit_singleline(&mut text).changed() {
+                    *item = json!(text);
+                }
+                if ui.small_button("Remove").clicked() {
+                    remove = Some(index);
+                }
+            })
+        });
+    }
+    if let Some(index) = remove {
+        items.remove(index);
+    }
+    if ui.button("Add item").clicked() {
+        items.push(json!(""));
+    }
+    if items != before {
+        object[key] = Value::Array(items);
+    }
+}
+
+#[cfg(test)]
+impl Forms {
+    pub(super) fn edit_for_test(&mut self, path: &Path, text: String) {
+        self.drafts.get_mut(path).expect("open form").edit(text);
+    }
+}

@@ -9,6 +9,7 @@ eframe = "0.33"
 studio-core = { path = "crates/studio-core" }
 studio-editor = { path = "crates/studio-editor" }
 rfd = "0.18"
+serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [dev-dependencies]

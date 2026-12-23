@@ -9,7 +9,9 @@ use studio_core::{Command, Core, Effect, TaskStatus, Theme};
 
 mod editor;
 mod explorer;
+mod forms;
 mod icons;
+mod managed;
 mod onboarding;
 mod palette;
 mod settings;
@@ -101,6 +103,8 @@ pub(crate) struct Studio {
     quit: shutdown::Quit,
     editor: editor::Editor,
     explorer: explorer::Explorer,
+    forms: forms::Forms,
+    managed: managed::Managed,
     terminals: terminal::Terminals,
 }
 
@@ -134,14 +138,53 @@ impl Studio {
             quit: shutdown::Quit::Idle,
             editor: editor::Editor::default(),
             explorer: explorer::Explorer::default(),
+            forms: forms::Forms::default(),
+            managed: managed::Managed::default(),
             terminals: terminal::Terminals::default(),
         }
     }
 
-    fn dispatch(&mut self, command: Command, ctx: &egui::Context, frame: &eframe::Frame) {
-        if !self.editor.availability(command, &self.core).is_enabled()
-            || self.editor_command(command)
+    fn availability(&self, command: Command) -> studio_core::Availability {
+        let availability = self.core.availability(command);
+        if !availability.is_enabled() {
+            return availability;
+        }
+        if let Some(path) = self
+            .core
+            .state()
+            .project
+            .as_ref()
+            .and_then(|p| p.workspace.active_tab.as_deref())
+            && self.is_form(path)
         {
+            return match command {
+                Command::SaveFile if self.core.state().busy => {
+                    studio_core::Availability::Disabled("Workspace operation in progress")
+                }
+                Command::SaveFile if !self.forms.is_dirty(path) => {
+                    studio_core::Availability::Disabled("No unsaved changes")
+                }
+                Command::Undo if !self.forms.available(path, true) => {
+                    studio_core::Availability::Disabled("Nothing to undo")
+                }
+                Command::Redo if !self.forms.available(path, false) => {
+                    studio_core::Availability::Disabled("Nothing to redo")
+                }
+                _ => availability,
+            };
+        }
+        self.editor.availability(command, &self.core)
+    }
+
+    fn is_form(&self, path: &std::path::Path) -> bool {
+        self.core.state().project.as_ref().is_some_and(|p| {
+            path == std::path::Path::new("mosaic-project.json")
+                || p.manifest_text.contains_key(path)
+        })
+    }
+
+    fn dispatch(&mut self, command: Command, ctx: &egui::Context, frame: &eframe::Frame) {
+        if !self.availability(command).is_enabled() || self.editor_command(command) {
             return;
         }
         if matches!(command, Command::ResetPreferences | Command::ClearRecents) {
@@ -193,19 +236,13 @@ impl Studio {
 
     fn command_button(&self, ui: &mut egui::Ui, command: Command, label: &str) -> bool {
         let shortcut = shortcut_label(ui.ctx(), command);
-        command_row(
-            ui,
-            command,
-            self.editor.availability(command, &self.core),
-            label,
-            |button| {
-                if let Some(shortcut) = shortcut {
-                    button.shortcut_text(shortcut)
-                } else {
-                    button
-                }
-            },
-        )
+        command_row(ui, command, self.availability(command), label, |button| {
+            if let Some(shortcut) = shortcut {
+                button.shortcut_text(shortcut)
+            } else {
+                button
+            }
+        })
         .clicked()
     }
 
@@ -381,6 +418,7 @@ impl Studio {
             || self.about
             || self.palette.is_some()
             || self.creation.is_some()
+            || self.managed.pending()
             || self.settings.is_some()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
         {
@@ -422,15 +460,14 @@ impl Studio {
             }
             None
         });
-        command.filter(|command| self.editor.availability(*command, &self.core).is_enabled())
+        command.filter(|command| self.availability(*command).is_enabled())
     }
 
     fn palette(&mut self, ctx: &egui::Context) -> Option<Command> {
-        let palette = self.palette.as_mut()?;
-        let (close, command) =
-            palette.show(ctx, |command| self.editor.availability(command, &self.core));
-        if close {
-            self.palette = None;
+        let mut palette = self.palette.take()?;
+        let (close, command) = palette.show(ctx, |command| self.availability(command));
+        if !close {
+            self.palette = Some(palette);
         }
         command
     }
@@ -501,6 +538,7 @@ impl eframe::App for Studio {
             }
         }
         self.creation(ctx, frame);
+        self.managed.show(ctx, &mut self.core);
         self.settings(ctx);
         self.about(ctx);
         if let Some(command) = self.palette(ctx) {

@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 mosaic-build = { path = "../../../crates/mosaic-build" }
+mosaic-manifest = { path = "../../../crates/mosaic-manifest" }
 mosaic-project = { path = "../../../crates/mosaic-project" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 

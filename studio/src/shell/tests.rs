@@ -942,3 +942,38 @@ fn welcome_removes_one_recent_project_and_keeps_its_files() {
     assert!(studio.core.state().recents.is_empty());
     assert!(project.join("mosaic-project.json").is_file());
 }
+
+#[test]
+fn configuration_form_shares_draft_and_preserves_invalid_save() {
+    use std::{fs, path::Path};
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("example");
+    studio
+        .core
+        .create_project(root.clone(), "Example".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+    let path = Path::new("apps/hello-world/mosaic-app.json");
+    let original = fs::read_to_string(root.join(path)).unwrap();
+    super::workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    assert!(
+        find_text_position(&output, "Hello World Bundle Manifest").is_some()
+            || find_text_position(&output, "Hello Application Bundle Manifest").is_some()
+    );
+    assert!(!studio.forms.is_dirty(path));
+    let mut json: serde_json::Value = serde_json::from_str(&original).unwrap();
+    json["app"]["source_dir"] = "missing-directory".into();
+    studio
+        .forms
+        .edit_for_test(path, serde_json::to_string_pretty(&json).unwrap());
+    assert!(studio.editor_command(Command::SaveFile));
+    drain_work(&mut studio);
+    assert!(studio.core.state().error.is_some());
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), original);
+    assert!(studio.forms.is_dirty(path));
+    assert!(studio.editor_command(Command::Undo));
+    assert!(!studio.forms.is_dirty(path));
+    assert!(studio.editor_command(Command::Redo));
+    assert!(studio.forms.is_dirty(path));
+}

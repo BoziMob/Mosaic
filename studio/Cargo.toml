@@ -7,6 +7,7 @@ authors = ["BoziMob Engineering"]
 [dependencies]
 eframe = "0.33"
 studio-core = { path = "crates/studio-core" }
+studio-editor = { path = "crates/studio-editor" }
 rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 

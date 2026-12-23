@@ -15,6 +15,8 @@ COPY studio/Cargo.toml studio/Cargo.toml
 COPY studio/src/ studio/src/
 COPY studio/crates/studio-core/Cargo.toml studio/crates/studio-core/Cargo.toml
 COPY studio/crates/studio-core/src/ studio/crates/studio-core/src/
+COPY studio/crates/studio-editor/Cargo.toml studio/crates/studio-editor/Cargo.toml
+COPY studio/crates/studio-editor/src/ studio/crates/studio-editor/src/
 COPY tools/mosaic-cli/Cargo.toml tools/mosaic-cli/Cargo.toml
 COPY tools/mosaic-cli/src/ tools/mosaic-cli/src/
 RUN cargo build --release --locked -p mosaic-cli

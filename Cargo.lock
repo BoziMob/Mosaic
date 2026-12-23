@@ -1974,6 +1974,7 @@ dependencies = [
  "image",
  "rfd",
  "studio-core",
+ "studio-editor",
  "tempfile",
 ]
 
@@ -3118,6 +3119,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "studio-editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "studio-core",
+ "tempfile",
 ]
 
 [[package]]

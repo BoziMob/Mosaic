@@ -191,3 +191,17 @@ fn picker_exclusion_and_failed_shutdown_save_can_be_retried() {
     assert!(core.request_shutdown());
     assert!(core.state().project.is_none());
 }
+
+#[test]
+fn toggling_theme_uses_system_appearance() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    assert_eq!(core.state().theme, Theme::System);
+    core.set_system_dark(true);
+    core.execute(Command::ToggleTheme);
+    settle(&mut core, &wake);
+    assert_eq!(core.state().theme, Theme::Light);
+    core.execute(Command::ToggleTheme);
+    settle(&mut core, &wake);
+    assert_eq!(core.state().theme, Theme::Dark);
+}

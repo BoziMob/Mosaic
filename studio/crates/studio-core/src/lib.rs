@@ -28,6 +28,7 @@ pub struct Core {
     open_picker: Option<(u64, Option<PathBuf>)>,
     shutdown_ready: bool,
     closing_project: bool,
+    system_dark: bool,
 }
 
 impl Core {
@@ -61,6 +62,7 @@ impl Core {
             open_picker: None,
             shutdown_ready: false,
             closing_project: false,
+            system_dark: false,
         };
         core.run_workflow(|path| {
             let store = path.open()?;
@@ -93,6 +95,7 @@ impl Core {
             }
             Command::ToggleTheme => {
                 self.set_theme(match self.state.theme {
+                    Theme::System if self.system_dark => Theme::Light,
                     Theme::System | Theme::Light => Theme::Dark,
                     Theme::Dark => Theme::Light,
                 });
@@ -236,6 +239,11 @@ impl Core {
 
     pub fn dismiss_error(&mut self) {
         self.state.error = None;
+    }
+
+    /// Supply the host appearance for toggling away from the System preference.
+    pub fn set_system_dark(&mut self, dark: bool) {
+        self.system_dark = dark;
     }
 
     pub fn set_theme(&mut self, theme: Theme) {

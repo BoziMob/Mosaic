@@ -1,5 +1,6 @@
 //! UI-independent Studio commands, state and background validation.
 mod state;
+pub mod storage;
 mod tasks;
 
 pub use state::{

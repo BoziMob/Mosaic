@@ -7,6 +7,7 @@ use std::{
 };
 use studio_core::{Command, Core, Effect, TaskStatus, Theme};
 
+mod explorer;
 mod icons;
 mod onboarding;
 mod palette;
@@ -84,6 +85,7 @@ pub(crate) struct Studio {
     folder_picker: Option<Picker>,
     settings: Option<settings::Settings>,
     quit: shutdown::Quit,
+    explorer: explorer::Explorer,
     terminals: terminal::Terminals,
 }
 
@@ -115,6 +117,7 @@ impl Studio {
             folder_picker: None,
             settings: None,
             quit: shutdown::Quit::Idle,
+            explorer: explorer::Explorer::default(),
             terminals: terminal::Terminals::default(),
         }
     }
@@ -284,6 +287,7 @@ impl Studio {
                             "Details",
                             |button| button.selected(visible).frame_when_inactive(visible),
                         )
+                        .on_hover_text("Show or hide validation and terminals")
                         .clicked()
                         {
                             chosen = Some(command);

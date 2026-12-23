@@ -292,7 +292,12 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     studio.core.open_recent(project_file.clone());
     finish_work(&mut studio);
 
-    for label in ["Project Settings", "Bundles", "hello-world Manifest"] {
+    for label in [
+        "Project Settings",
+        "Bundles",
+        "Hello Application",
+        "Manifest",
+    ] {
         let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
         let position = text_position(&output, label);
         click(&ctx, position, |ctx| studio.workspace(ctx));
@@ -349,7 +354,10 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
         before.active_tab.as_deref(),
         Some(std::path::Path::new("apps/hello-world/mosaic-app.json"))
     );
-    assert_eq!(before.expanded, [std::path::PathBuf::from("apps")]);
+    assert_eq!(
+        before.expanded,
+        ["apps", "apps/hello-world"].map(std::path::PathBuf::from)
+    );
     assert!(!before.details_visible);
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     let configuration = text_position(&output, "Development (2 targets)");
@@ -378,7 +386,7 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     assert_eq!(restored.targets, ["qemu"]);
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     text_position(&output, "Production (QEMU)");
-    text_position(&output, "hello-world Manifest");
+    text_position(&output, "Manifest");
 
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let explorer = Pos2::new(17.0, 63.0);
@@ -427,6 +435,81 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     narrow_frame();
     let output = narrow_frame();
     assert!(narrow_rect.contains(text_position(&output, "Production (QEMU)")));
+}
+
+#[test]
+fn explorer_switches_views_and_opens_a_source_tab() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+
+    let wait_for = |studio: &mut Studio, label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+            if let Some(position) = find_text_position(&output, label) {
+                break position;
+            }
+            assert!(Instant::now() < deadline, "text not found: {label}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for label in [
+        "Bundles",
+        "Hello Application",
+        "Application (hello-application)",
+        "src",
+        "main.cpp",
+    ] {
+        let position = wait_for(&mut studio, label);
+        click(&ctx, position, |ctx| studio.workspace(ctx));
+    }
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert_eq!(
+        workspace.active_tab.as_deref(),
+        Some(std::path::Path::new("apps/hello-world/app/src/main.cpp"))
+    );
+
+    for (current, next, expected) in [
+        (
+            "Project",
+            "User files",
+            studio_core::ExplorerView::UserFiles,
+        ),
+        (
+            "User files",
+            "Full filesystem",
+            studio_core::ExplorerView::FullFilesystem,
+        ),
+        (
+            "Full filesystem",
+            "Project",
+            studio_core::ExplorerView::Project,
+        ),
+    ] {
+        let selector = wait_for(&mut studio, current);
+        click(&ctx, selector, |ctx| studio.workspace(ctx));
+        let option = wait_for(&mut studio, next);
+        click(&ctx, option, |ctx| studio.workspace(ctx));
+        assert_eq!(studio.core.workspace_mut().unwrap().explorer_view, expected);
+        match expected {
+            studio_core::ExplorerView::UserFiles => {
+                wait_for(&mut studio, "mosaic-project.json");
+                let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+                assert!(find_text_position(&output, ".mosaic").is_none());
+            }
+            studio_core::ExplorerView::FullFilesystem => {
+                wait_for(&mut studio, ".mosaic");
+            }
+            studio_core::ExplorerView::Project => {
+                wait_for(&mut studio, "Manifest");
+            }
+        }
+    }
 }
 
 #[test]

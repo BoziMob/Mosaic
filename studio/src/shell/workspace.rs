@@ -1,6 +1,6 @@
 use super::{Studio, icons::paint_icon};
 use eframe::egui::{self, RichText};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use studio_core::{Command, Profile, ProjectSession, Workspace};
 
 const PROJECT_FILE: &str = "mosaic-project.json";
@@ -76,6 +76,7 @@ impl Studio {
             })
             .inner;
 
+        let mut file_change = None;
         if workspace.explorer_visible {
             let max_width = (ctx.content_rect().width() * 0.46).clamp(120.0, 600.0);
             let panel = egui::SidePanel::left(session.with("explorer"))
@@ -84,8 +85,9 @@ impl Studio {
                 .max_width(max_width)
                 .default_width(workspace.explorer_width.min(max_width))
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .show(ui, |ui| explorer(ui, project, session, &mut workspace));
+                    file_change =
+                        self.explorer
+                            .show(ui, &self.core, project, session, &mut workspace);
                 });
             if workspace.explorer_width <= max_width
                 || panel.response.rect.width() < max_width - 1.0
@@ -101,6 +103,9 @@ impl Studio {
             && let Some(current) = self.core.workspace_mut()
         {
             *current = workspace;
+        }
+        if let Some(change) = file_change {
+            self.core.change_file(change);
         }
         if toggle_explorer {
             self.core.execute(explorer_command);
@@ -213,56 +218,6 @@ fn profile_name(profile: Profile) -> &'static str {
     match profile {
         Profile::Dev => "Development",
         Profile::Prod => "Production",
-    }
-}
-
-fn explorer(
-    ui: &mut egui::Ui,
-    project: &ProjectSession,
-    session: egui::Id,
-    workspace: &mut Workspace,
-) {
-    ui.heading("Project");
-    ui.separator();
-    if ui
-        .selectable_label(
-            workspace.active_tab.as_deref() == Some(Path::new(PROJECT_FILE)),
-            "Project Settings",
-        )
-        .clicked()
-    {
-        open_tab(workspace, Path::new(PROJECT_FILE));
-    }
-    ui.add_space(4.0);
-    if project.manifests.is_empty() {
-        ui.weak("No bundles");
-        return;
-    }
-    let directory = PathBuf::from("apps");
-    let open = workspace.expanded.contains(&directory);
-    let header = egui::CollapsingHeader::new("Bundles")
-        .id_salt(session.with("bundles"))
-        .default_open(open)
-        .show(ui, |ui| {
-            for manifest in &project.manifests {
-                let label = document_title(manifest);
-                if ui
-                    .selectable_label(workspace.active_tab.as_ref() == Some(manifest), label)
-                    .clicked()
-                {
-                    open_tab(workspace, manifest);
-                }
-            }
-        });
-    if let Some(state) =
-        egui::collapsing_header::CollapsingState::load(ui.ctx(), header.header_response.id)
-        && state.is_open() != open
-    {
-        if state.is_open() {
-            workspace.expanded.push(directory);
-        } else {
-            workspace.expanded.retain(|path| path != &directory);
-        }
     }
 }
 
@@ -423,7 +378,7 @@ fn document_title(path: &Path) -> String {
     }
 }
 
-fn open_tab(workspace: &mut Workspace, path: &Path) {
+pub(super) fn open_tab(workspace: &mut Workspace, path: &Path) {
     if !workspace.tabs.iter().any(|tab| tab == path) {
         workspace.tabs.push(path.to_path_buf());
     }

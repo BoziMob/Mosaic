@@ -221,6 +221,17 @@ impl Core {
         }
     }
 
+    /// Remove one recent entry while leaving the project on disk.
+    pub fn remove_recent(&mut self, path: PathBuf) {
+        if self.availability(Command::OpenProject).is_enabled() {
+            self.run_workflow(move |path_to_store| {
+                let store = path_to_store.open()?;
+                store.remove_recent(&path)?;
+                Ok(Outcome::Recents(store.recents()?))
+            });
+        }
+    }
+
     pub fn locate_recent(&mut self, path: PathBuf) -> Option<Effect> {
         self.availability(Command::OpenProject)
             .is_enabled()

@@ -171,6 +171,15 @@ impl UserStore {
         Ok(())
     }
 
+    /// Remove only the recent entry matching this path.
+    pub fn remove_recent(&self, path: &Path) -> Result<()> {
+        self.0.execute(
+            "DELETE FROM recents WHERE path = ?1",
+            [path.as_os_str().as_bytes()],
+        )?;
+        Ok(())
+    }
+
     pub fn clear_recents(&self) -> Result<()> {
         self.0.execute("DELETE FROM recents", [])?;
         Ok(())

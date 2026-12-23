@@ -205,3 +205,32 @@ fn toggling_theme_uses_system_appearance() {
     settle(&mut core, &wake);
     assert_eq!(core.state().theme, Theme::Dark);
 }
+
+#[test]
+fn remove_recent_persists_without_changing_project_files_or_other_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = temp.path().join("preferences.sqlite");
+    let (mut studio, wake) = core(&store);
+    let first = temp.path().join("first");
+    let second = temp.path().join("second");
+    for project in [&first, &second] {
+        studio.create_project(project.clone(), "Example".into(), Template::Empty);
+        settle(&mut studio, &wake);
+        studio.execute(Command::CloseProject);
+        settle(&mut studio, &wake);
+    }
+
+    let first_path = first.canonicalize().unwrap().join("mosaic-project.json");
+    let project_file = fs::read(&first_path).unwrap();
+    let workspace_file = first.join(".mosaic/workspace.json");
+    let workspace = fs::read(&workspace_file).unwrap();
+    let remaining = studio.state().recents[0].clone();
+    studio.remove_recent(first_path.clone());
+    settle(&mut studio, &wake);
+    assert_eq!(studio.state().recents, std::slice::from_ref(&remaining));
+    assert_eq!(fs::read(first_path).unwrap(), project_file);
+    assert_eq!(fs::read(workspace_file).unwrap(), workspace);
+
+    let (reopened, _) = core(&store);
+    assert_eq!(reopened.state().recents, [remaining]);
+}

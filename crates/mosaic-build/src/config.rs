@@ -165,10 +165,24 @@ pub(crate) fn check_disk(root: &Path) -> Result<()> {
 }
 
 impl Storage {
+    pub(crate) fn require_sources(&self) -> Result<()> {
+        ensure!(
+            self.framework
+                .join("yocto/sources/openembedded-core/oe-init-build-env")
+                .is_file()
+                && self
+                    .framework
+                    .join("yocto/sources/bitbake/bin/bitbake")
+                    .is_file(),
+            "framework sources are not prepared; initialize the pinned Yocto submodules in the framework installation"
+        );
+        Ok(())
+    }
+
     pub(crate) fn compose_file(
         &self,
         root: &Path,
-        stage: &Path,
+        stage: Option<&Path>,
         image: &str,
         uid: u32,
         gid: u32,
@@ -181,19 +195,22 @@ impl Storage {
                 .replace('$', "$$"))
         }
         let platform = std::env::var("BUILD_PLATFORM").unwrap_or_else(|_| "linux/amd64".into());
+        let mut mounts = vec![
+            json!({"type":"bind","source":compose_path(&self.framework)?,"target":"/workspace","read_only":true}),
+            json!({"type":"bind","source":compose_path(root)?,"target":"/project","read_only":true}),
+            json!({"type":"volume","source":"project-build","target":"/build"}),
+            json!({"type":"volume","source":"downloads","target":"/downloads"}),
+            json!({"type":"volume","source":"sstate","target":"/sstate"}),
+        ];
+        if let Some(stage) = stage {
+            mounts.push(json!({"type":"bind","source":compose_path(stage)?,"target":"/export"}));
+        }
         let value = json!({
             "services": {"builder": {
                 "image": image,
                 "platform": platform,
                 "environment": {"MOSAIC_HOST_UID": uid.to_string(), "MOSAIC_HOST_GID": gid.to_string(), "MOSAIC_BUILD_DIR": "/build"},
-                "volumes": [
-                    {"type":"bind","source":compose_path(&self.framework)?,"target":"/workspace","read_only":true},
-                    {"type":"bind","source":compose_path(root)?,"target":"/project","read_only":true},
-                    {"type":"volume","source":"project-build","target":"/build"},
-                    {"type":"volume","source":"downloads","target":"/downloads"},
-                    {"type":"volume","source":"sstate","target":"/sstate"},
-                    {"type":"bind","source":compose_path(stage)?,"target":"/export"}
-                ]
+                "volumes": mounts
             }},
             "volumes": {
                 "project-build":{"external":true,"name":self.workspace},

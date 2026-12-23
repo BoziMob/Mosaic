@@ -216,3 +216,81 @@ fn example_telemetry_uses_qt_and_notifications() -> Result<()> {
     assert!(recipe.contains("example-application-telemetry.service.d/mosaic-notifications.conf"));
     Ok(())
 }
+
+#[test]
+fn selected_shared_python_service_is_packaged_once_and_checked_for_eligibility() -> Result<()> {
+    use mosaic_yocto::generate_selected_layers;
+    let root = tempfile::tempdir()?;
+    let owner_path = root.path().join("owner");
+    write(
+        &owner_path,
+        "worker/pyproject.toml",
+        "[build-system]\nrequires = [\"setuptools\"]\nbuild-backend = \"setuptools.build_meta\"\n",
+    )?;
+    write(
+        &owner_path,
+        "worker.service",
+        "[Service]\nExecStart=/usr/bin/worker\n",
+    )?;
+    let owner = fixture(&owner_path, |data| {
+        data["schema_version"] = json!(2);
+        data["id"] = json!("owner");
+        data.as_object_mut().unwrap().remove("app");
+        data["services"] = json!([{"id":"worker","source_dir":"worker","unit":"worker.service","start":"boot","build_system":"python","notifications":true}]);
+    })?;
+    let consumer = |name: &str| {
+        fixture(&root.path().join(name), |data| {
+            data["schema_version"] = json!(2);
+            data["id"] = json!(name);
+            data["service_refs"] = json!([{"bundle":"owner","service":"worker"}]);
+        })
+    };
+    let first = consumer("first")?;
+    let second = consumer("second")?;
+    let manifests = vec![owner, first, second];
+    let output = root.path().join("layer");
+    let clients = Path::new("/shell/rust");
+    generate_selected_layers(
+        &manifests,
+        &["first".into(), "second".into()],
+        true,
+        &output,
+        clients,
+    )?;
+    assert_eq!(fs::read_dir(output.join("recipes-services"))?.count(), 1);
+    let recipe = fs::read_to_string(output.join(
+        "recipes-services/mosaic-service-owner-worker/mosaic-service-owner-worker_1.2.3.bb",
+    ))?;
+    assert!(recipe.contains("inherit python_setuptools_build_meta pkgconfig systemd useradd"));
+    assert!(fs::read_to_string(output.join("conf/layer.conf"))?.contains("core qt6-layer mosaic"));
+    for name in ["first", "second"] {
+        let app = fs::read_to_string(output.join(format!(
+            "recipes-apps/mosaic-app-{name}/mosaic-app-{name}_1.2.3.bb"
+        )))?;
+        assert!(app.contains("mosaic-service-owner-worker"));
+    }
+    generate_selected_layers(&manifests, &["owner".into()], true, &output, clients)?;
+    assert!(
+        fs::read_to_string(output.join("conf/layer.conf"))?.contains("mosaic-service-owner-worker")
+    );
+    let manifest_path = owner_path.join("mosaic-app.json");
+    let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+    for field in ["enabled", "include_in_prod"] {
+        raw[field] = json!(false);
+        fs::write(&manifest_path, serde_json::to_vec(&raw)?)?;
+        let mut changed = manifests.clone();
+        changed[0] = mosaic_manifest::load_manifest(&manifest_path)?;
+        assert!(
+            generate_selected_layers(&changed, &["first".into()], true, &output, clients).is_err()
+        );
+        raw[field] = json!(true);
+    }
+    raw.as_object_mut().unwrap().remove("services");
+    raw["draft"] = json!(true);
+    fs::write(&manifest_path, serde_json::to_vec(&raw)?)?;
+    let draft = mosaic_manifest::load_manifest(&manifest_path)?;
+    assert!(
+        generate_selected_layers(&[draft], &["owner".into()], false, &output, clients).is_err()
+    );
+    Ok(())
+}

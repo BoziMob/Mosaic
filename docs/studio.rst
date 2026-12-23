@@ -131,3 +131,25 @@ Studio stores preferences and recent locations in ``studio.sqlite3`` beneath
 ``~/Library/Application Support/mosaic-studio/`` on macOS and
 ``$XDG_DATA_HOME/mosaic-studio/`` on Linux. If ``XDG_DATA_HOME`` is unset or
 relative, Linux uses ``~/.local/share/mosaic-studio/``.
+
+Use the terminals
+-----------------
+
+In **Details**, select **Host Terminal** or **Builder Terminal**, then
+choose **Start Shell**. Enter a line with **Enter** or **Send**. **Interrupt**
+sends Ctrl+C and **EOF** sends Ctrl+D. Select text in the output to copy it.
+These terminal tabs show a plain-text transcript and accept line input.
+
+The host shell opens in the project directory and uses ``$SHELL`` or
+``/bin/sh``. It works without Docker. The builder shell requires a local Docker
+engine with Compose, prepared Mosaic sources and a compatible builder image
+already in the local image store. It uses ``ghcr.io/bozimob/mosaic-builder:0.1.0``
+by default. Set ``MOSAIC_BUILDER_IMAGE`` before starting Studio or set the
+image in the project's local Compose override to use another compatible image.
+
+The builder mounts the project read-only at ``/project`` and sources
+``setup-build-env`` in the build volume for the selected profile. The shell
+can use project-specific configuration and generated layers from earlier CLI
+builds in that volume. Use **Stop Shell** to release the build lock before
+starting a CLI build or clean. Switching tabs keeps both shells running.
+Closing the project or quitting Studio stops them.

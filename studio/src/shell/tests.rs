@@ -97,6 +97,56 @@ fn key(key: Key, modifiers: Modifiers) -> Event {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn details_host_terminal_sends_input_and_stops_the_shell() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let host = text_position(&output, "Host Terminal");
+    click(&ctx, host, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let start = text_position(&output, "Start Shell");
+    click(&ctx, start, &mut draw);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let output = frame(&ctx, vec![], &mut draw);
+        if find_text_position(&output, "Send").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "terminal input did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let path = project.join("terminal-test.txt");
+    frame(
+        &ctx,
+        vec![Event::Text("printf ready > terminal-test.txt".into())],
+        &mut draw,
+    );
+    let output = frame(&ctx, vec![key(Key::Enter, Modifiers::NONE)], &mut draw);
+    while !std::fs::read_to_string(&path).is_ok_and(|content| content == "ready") {
+        assert!(Instant::now() < deadline, "terminal did not run its input");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    click(&ctx, text_position(&output, "Stop Shell"), &mut draw);
+    loop {
+        let output = frame(&ctx, vec![], &mut draw);
+        if find_text_position(&output, "Shell stopped").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "terminal did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn menu_frame(
     studio: &Studio,
     ctx: &egui::Context,

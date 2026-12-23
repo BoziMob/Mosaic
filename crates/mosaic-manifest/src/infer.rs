@@ -50,10 +50,34 @@ pub fn infer_manifest(bundle: &Path, existing: Option<&Value>) -> Result<Value, 
     if let Some(source) = source {
         let contents =
             fs::read_to_string(bundle.join(source).join("CMakeLists.txt")).map_err(fail)?;
-        let executable = Regex::new(r"(?i)\b(?:qt_?6?_?add_executable|qt_add_executable|add_executable)\s*\(\s*([A-Za-z0-9_+-]+)")
-            .unwrap()
-            .captures(&contents)
-            .map(|c| c[1].to_owned());
+        let target = Regex::new(r"(?i)\b(?:qt_?6?_?add_executable|qt_add_executable|add_executable)\s*\(\s*([A-Za-z0-9_+-]+)")
+            .unwrap().captures(&contents).map(|c| c[1].to_owned());
+        let output =
+            Regex::new(r#"(?i)\bOUTPUT_NAME\s+"?(\$\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z0-9._+-]+)"#)
+                .unwrap()
+                .captures(&contents)
+                .map(|c| c[1].to_owned());
+        let executable = match output {
+            Some(output) if output.starts_with("${") => {
+                let variable = &output[2..output.len() - 1];
+                let set = Regex::new(&format!(
+                    r#"(?i)\bset\s*\(\s*{}\s+"?([A-Za-z0-9._+-]+)"#,
+                    regex::escape(variable)
+                ))
+                .unwrap();
+                set.captures(&contents)
+                    .map(|c| c[1].to_owned())
+                    .or_else(|| {
+                        object
+                            .get("app")?
+                            .get("executable")?
+                            .as_str()
+                            .map(str::to_owned)
+                    })
+            }
+            Some(output) => Some(output),
+            None => target,
+        };
         let toolkit = if contents.contains("Qt6::Quick")
             || contents.contains("Qml")
             || contents.contains("Quick")
@@ -66,6 +90,9 @@ pub fn infer_manifest(bundle: &Path, existing: Option<&Value>) -> Result<Value, 
         };
         if let Some(executable) = executable {
             let app = object.entry("app").or_insert_with(|| json!({}));
+            if app.is_null() {
+                *app = json!({});
+            }
             if let Some(app) = app.as_object_mut() {
                 app.entry("source_dir").or_insert(json!(source));
                 app.insert("executable".into(), json!(executable));
@@ -140,14 +167,19 @@ pub fn infer_manifest(bundle: &Path, existing: Option<&Value>) -> Result<Value, 
             if let Some(current) = current.as_array_mut() {
                 for service in services {
                     if let Some(previous) = current.iter_mut().find(|s| s["id"] == service["id"]) {
-                        for key in [
-                            "source_dir",
-                            "unit",
-                            "build_system",
-                            "qt",
-                            "notifications",
-                            "build_dependencies",
-                        ] {
+                        if let Some(detected) = service["build_dependencies"].as_array() {
+                            let mut dependencies = previous["build_dependencies"]
+                                .as_array()
+                                .cloned()
+                                .unwrap_or_default();
+                            for dependency in detected {
+                                if !dependencies.contains(dependency) {
+                                    dependencies.push(dependency.clone());
+                                }
+                            }
+                            previous["build_dependencies"] = json!(dependencies);
+                        }
+                        for key in ["source_dir", "unit", "build_system", "qt", "notifications"] {
                             if let Some(value) = service.get(key) {
                                 previous[key] = value.clone();
                             }

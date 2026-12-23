@@ -652,3 +652,17 @@ fn inference_refreshes_source_evidence_and_preserves_metadata() {
     assert_eq!(updated["app"]["executable"], "second");
     assert_eq!(updated["license"], "MIT");
 }
+
+#[test]
+fn inference_uses_installed_cmake_name() {
+    let temp = TempDir::new().unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let template = include_str!("../../mosaic-project/templates/hello-world/app/CMakeLists.txt");
+    fs::write(app.join("CMakeLists.txt"), template).unwrap();
+    let data = mosaic_manifest::infer_manifest(temp.path(), None).unwrap();
+    assert_eq!(data["app"]["executable"], "hello-application");
+    fs::write(app.join("CMakeLists.txt"), "add_executable(internal main.cpp)\nset_target_properties(internal PROPERTIES OUTPUT_NAME \"installed\")").unwrap();
+    let updated = mosaic_manifest::infer_manifest(temp.path(), Some(&data)).unwrap();
+    assert_eq!(updated["app"]["executable"], "installed");
+}

@@ -1,7 +1,16 @@
+use crate::{ProjectSession, RecentProject, Theme};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    NewProject,
+    NewExample,
+    OpenProject,
+    CloseProject,
+    Settings,
+    Documentation,
+    ResetPreferences,
+    ClearRecents,
     ValidateProject,
     Cancel,
     ToggleTheme,
@@ -11,7 +20,15 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 14] = [
+        Self::NewProject,
+        Self::NewExample,
+        Self::OpenProject,
+        Self::CloseProject,
+        Self::Settings,
+        Self::Documentation,
+        Self::ResetPreferences,
+        Self::ClearRecents,
         Self::ValidateProject,
         Self::Cancel,
         Self::ToggleTheme,
@@ -22,6 +39,14 @@ impl Command {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::NewProject => "New Project",
+            Self::NewExample => "Minimal Example",
+            Self::OpenProject => "Open Project",
+            Self::CloseProject => "Close Project",
+            Self::Settings => "Settings",
+            Self::Documentation => "Documentation",
+            Self::ResetPreferences => "Reset Preferences",
+            Self::ClearRecents => "Clear Recent Projects",
             Self::ValidateProject => "Validate Project",
             Self::Cancel => "Cancel",
             Self::ToggleTheme => "Toggle Theme",
@@ -42,12 +67,6 @@ impl Availability {
     pub fn is_enabled(self) -> bool {
         matches!(self, Self::Enabled)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Theme {
-    Light,
-    Dark,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,13 +92,21 @@ pub enum ValidationResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
     PickProject { request: u64 },
+    NewProject { example: bool },
+    Settings,
+    Documentation,
     About,
     CommandPalette,
 }
 
-#[derive(Debug)]
 pub struct State {
     pub theme: Theme,
+    pub advanced: bool,
+    pub busy: bool,
+    pub error: Option<String>,
+    pub project: Option<ProjectSession>,
+    pub recents: Vec<RecentProject>,
+    pub(crate) stopping: bool,
     pub details_visible: bool,
     pub session: u64,
     pub task: Option<TaskStatus>,
@@ -90,7 +117,13 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            theme: Theme::Light,
+            theme: Theme::System,
+            advanced: false,
+            busy: false,
+            error: None,
+            project: None,
+            recents: Vec::new(),
+            stopping: false,
             details_visible: false,
             session: 0,
             task: None,
@@ -101,10 +134,42 @@ impl Default for State {
 }
 
 impl State {
+    pub fn shutting_down(&self) -> bool {
+        self.stopping
+    }
+
     pub fn availability(&self, command: Command) -> Availability {
         match command {
-            Command::ValidateProject if self.task.is_some() => {
-                Availability::Disabled("A validation is already in progress")
+            _ if self.stopping => Availability::Disabled("Studio is shutting down"),
+            Command::NewProject | Command::NewExample | Command::OpenProject
+                if self.project.is_some() =>
+            {
+                Availability::Disabled("Close the current project first")
+            }
+            Command::CloseProject if self.project.is_none() => {
+                Availability::Disabled("No project is open")
+            }
+            Command::NewProject
+            | Command::NewExample
+            | Command::OpenProject
+            | Command::CloseProject
+                if self.busy || self.task.is_some() =>
+            {
+                Availability::Disabled("Another operation is in progress")
+            }
+            Command::ToggleTheme | Command::ResetPreferences | Command::ClearRecents
+                if self.busy =>
+            {
+                Availability::Disabled("Another operation is in progress")
+            }
+            Command::ToggleDetails if self.project.is_some() && self.busy => {
+                Availability::Disabled("Another operation is in progress")
+            }
+            Command::ClearRecents if self.recents.is_empty() => {
+                Availability::Disabled("No recent projects")
+            }
+            Command::ValidateProject if self.task.is_some() || self.busy => {
+                Availability::Disabled("Another operation is in progress")
             }
             Command::Cancel if self.task.is_none() => {
                 Availability::Disabled("No validation is in progress")
@@ -113,7 +178,7 @@ impl State {
         }
     }
 
-    fn allocate(&mut self) -> u64 {
+    pub(crate) fn allocate(&mut self) -> u64 {
         self.next_id = self
             .next_id
             .checked_add(1)
@@ -126,6 +191,15 @@ impl State {
             return None;
         }
         match command {
+            Command::NewProject => Some(Effect::NewProject { example: false }),
+            Command::NewExample => Some(Effect::NewProject { example: true }),
+            Command::Settings => Some(Effect::Settings),
+            Command::Documentation => Some(Effect::Documentation),
+            Command::OpenProject
+            | Command::CloseProject
+            | Command::ClearRecents
+            | Command::ResetPreferences
+            | Command::ToggleTheme => None,
             Command::ValidateProject => {
                 let request = self.allocate();
                 self.task = Some(TaskStatus::Picking { request });
@@ -136,15 +210,12 @@ impl State {
                 self.result = Some(ValidationResult::Cancelled);
                 None
             }
-            Command::ToggleTheme => {
-                self.theme = match self.theme {
-                    Theme::Light => Theme::Dark,
-                    Theme::Dark => Theme::Light,
-                };
-                None
-            }
             Command::ToggleDetails => {
-                self.details_visible = !self.details_visible;
+                if let Some(project) = &mut self.project {
+                    project.workspace.details_visible = !project.workspace.details_visible;
+                } else {
+                    self.details_visible = !self.details_visible;
+                }
                 None
             }
             Command::About => Some(Effect::About),
@@ -261,9 +332,7 @@ mod tests {
     #[test]
     fn presentation_commands_share_availability() {
         let mut state = State::default();
-        state.execute(Command::ToggleTheme);
         state.execute(Command::ToggleDetails);
-        assert_eq!(state.theme, Theme::Dark);
         assert!(state.details_visible);
         assert_eq!(state.execute(Command::About), Some(Effect::About));
         assert_eq!(

@@ -103,6 +103,26 @@ impl Tasks {
         Ok(())
     }
 
+    pub(crate) fn run_workflow<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+        finished: impl FnOnce(anyhow::Result<T>) + Send + 'static,
+    ) -> anyhow::Result<()> {
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Studio is shutting down"))?;
+        let work = runtime.spawn_blocking(operation);
+        runtime.spawn(async move {
+            let result = match work.await {
+                Ok(result) => result,
+                Err(error) => Err(anyhow::anyhow!("Studio worker failed: {error}")),
+            };
+            finished(result);
+        });
+        Ok(())
+    }
+
     pub(crate) fn cancel(&mut self) {
         if let Some(flag) = self.cancellation.take() {
             flag.store(true, Ordering::Release);

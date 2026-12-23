@@ -1,28 +1,72 @@
-//! UI-independent Studio commands, state and background validation.
+//! UI-independent Studio commands, projects, and background tasks.
 mod state;
 pub mod storage;
 mod tasks;
+mod workflows;
 pub mod workspace;
 
-pub use state::{
-    Availability, Command, Effect, State, TaskId, TaskStatus, Theme, ValidationResult,
-};
+pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 
-use std::path::PathBuf;
+pub use mosaic_project::{Profile, Template};
+pub use storage::{RecentProject, Theme};
+pub use workflows::ProjectSession;
+pub use workspace::Workspace;
+
+use std::{path::PathBuf, sync::Arc};
+use storage::Preferences;
+use tokio::sync::mpsc;
+use workflows::{Outcome, StorePath};
 
 /// Owns the Studio state and its background worker.
 pub struct Core {
     state: State,
     tasks: tasks::Tasks,
+    store: StorePath,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    workflow_events: mpsc::UnboundedReceiver<anyhow::Result<Outcome>>,
+    workflow_sender: mpsc::UnboundedSender<anyhow::Result<Outcome>>,
+    open_picker: Option<(u64, Option<PathBuf>)>,
+    shutdown_ready: bool,
+    closing_project: bool,
 }
 
 impl Core {
     /// The callback requests a host repaint when a worker publishes an event.
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> anyhow::Result<Self> {
-        Ok(Self {
+        Self::with_store(StorePath::Default, wake)
+    }
+
+    /// Use an explicit SQLite file for an isolated Studio instance.
+    pub fn with_store_path(
+        path: PathBuf,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> anyhow::Result<Self> {
+        Self::with_store(StorePath::Explicit(path), wake)
+    }
+
+    fn with_store(
+        store: StorePath,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> anyhow::Result<Self> {
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let task_wake = wake.clone();
+        let (workflow_sender, workflow_events) = mpsc::unbounded_channel();
+        let mut core = Self {
             state: State::default(),
-            tasks: tasks::Tasks::new(wake)?,
-        })
+            tasks: tasks::Tasks::new(move || task_wake())?,
+            store,
+            wake,
+            workflow_events,
+            workflow_sender,
+            open_picker: None,
+            shutdown_ready: false,
+            closing_project: false,
+        };
+        core.run_workflow(|path| {
+            let store = path.open()?;
+            Ok(Outcome::Loaded(store.preferences()?, store.recents()?))
+        });
+        Ok(core)
     }
 
     pub fn state(&self) -> &State {
@@ -38,11 +82,56 @@ impl Core {
         if command == Command::Cancel && self.availability(command).is_enabled() {
             self.tasks.cancel();
         }
-        self.state.execute(command)
+        if !self.availability(command).is_enabled() {
+            return None;
+        }
+        match command {
+            Command::OpenProject => Some(self.pick_open(None)),
+            Command::CloseProject => {
+                self.close_project();
+                None
+            }
+            Command::ToggleTheme => {
+                self.set_theme(match self.state.theme {
+                    Theme::System | Theme::Light => Theme::Dark,
+                    Theme::Dark => Theme::Light,
+                });
+                None
+            }
+            Command::ResetPreferences => {
+                self.run_workflow(|path| {
+                    let store = path.open()?;
+                    store.reset_preferences()?;
+                    Ok(Outcome::Preferences(store.preferences()?))
+                });
+                None
+            }
+            Command::ClearRecents => {
+                self.run_workflow(|path| {
+                    let store = path.open()?;
+                    store.clear_recents()?;
+                    Ok(Outcome::Recents(store.recents()?))
+                });
+                None
+            }
+            _ => self.state.execute(command),
+        }
     }
 
     /// Complete a picker request with the selected project JSON file, or None on dismissal.
     pub fn project_picked(&mut self, request: u64, path: Option<PathBuf>) {
+        if self
+            .open_picker
+            .as_ref()
+            .is_some_and(|(id, _)| *id == request)
+        {
+            let (_, replaced) = self.open_picker.take().expect("pending open picker");
+            self.state.busy = false;
+            if let Some(path) = path {
+                self.open_project(path, replaced, None);
+            }
+            return;
+        }
         let Some(id) = self.state.picked(request, path.is_some()) else {
             return;
         };
@@ -56,7 +145,7 @@ impl Core {
     /// Apply at most one bounded batch of worker events. Returns the number consumed.
     pub fn drain(&mut self) -> usize {
         let mut count = 0;
-        while count < tasks::DRAIN_LIMIT {
+        while count < tasks::DRAIN_LIMIT - 1 {
             let Some(event) = self.tasks.next_event() else {
                 break;
             };
@@ -66,18 +155,235 @@ impl Core {
                 tasks::Event::Finished(id, result) => self.state.finish(id, result),
             }
         }
+        if let Ok(result) = self.workflow_events.try_recv() {
+            self.apply_workflow(result);
+            count += 1;
+        }
+        if self.state.stopping && !self.state.busy {
+            if self.state.project.is_some() {
+                self.close_project();
+            } else {
+                self.shutdown_ready = true;
+            }
+        }
         count
     }
 
-    /// Invalidate outstanding work when replacing the host session.
+    /// Invalidate outstanding validation and picker requests.
     pub fn replace_session(&mut self) {
         self.tasks.cancel();
         self.state.replace_session();
+        if self.open_picker.take().is_some() {
+            self.state.busy = false;
+        }
     }
 
-    /// Stop accepting work and release the runtime. Safe to call more than once.
+    /// Release the runtime after graceful shutdown. Safe to call more than once.
     pub fn shutdown(&mut self) {
         self.replace_session();
+        self.state.stopping = true;
         self.tasks.shutdown();
+    }
+
+    /// Starts graceful application shutdown. A subsequent drain completes the save.
+    pub fn request_shutdown(&mut self) -> bool {
+        if self.state.stopping {
+            return self.shutdown_ready;
+        }
+        self.state.stopping = true;
+        self.replace_session();
+        if !self.state.busy {
+            if self.state.project.is_some() {
+                self.close_project();
+            } else {
+                self.shutdown_ready = true;
+            }
+        }
+        self.shutdown_ready
+    }
+
+    pub fn create_project(&mut self, root: PathBuf, name: String, template: Template) {
+        if self.availability(Command::NewProject).is_enabled() {
+            self.open_project(
+                root.join("mosaic-project.json"),
+                None,
+                Some((root, name, template)),
+            );
+        }
+    }
+
+    pub fn open_recent(&mut self, path: PathBuf) {
+        if self.availability(Command::OpenProject).is_enabled() {
+            self.open_project(path, None, None);
+        }
+    }
+
+    pub fn locate_recent(&mut self, path: PathBuf) -> Option<Effect> {
+        self.availability(Command::OpenProject)
+            .is_enabled()
+            .then(|| self.pick_open(Some(path)))
+    }
+
+    pub fn workspace_mut(&mut self) -> Option<&mut Workspace> {
+        if self.state.busy || self.state.stopping {
+            return None;
+        }
+        self.state
+            .project
+            .as_mut()
+            .map(|project| &mut project.workspace)
+    }
+
+    pub fn dismiss_error(&mut self) {
+        self.state.error = None;
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.set_preferences(Preferences {
+            theme,
+            advanced: self.state.advanced,
+        });
+    }
+
+    pub fn set_advanced(&mut self, advanced: bool) {
+        self.set_preferences(Preferences {
+            theme: self.state.theme,
+            advanced,
+        });
+    }
+
+    fn set_preferences(&mut self, preferences: Preferences) {
+        if self.state.busy || self.state.stopping {
+            return;
+        }
+        self.run_workflow(move |path| {
+            path.open()?.save_preferences(&preferences)?;
+            Ok(Outcome::Preferences(preferences))
+        });
+    }
+
+    fn pick_open(&mut self, replaced: Option<PathBuf>) -> Effect {
+        let request = self.state.allocate();
+        self.open_picker = Some((request, replaced));
+        self.state.busy = true;
+        Effect::PickProject { request }
+    }
+
+    fn open_project(
+        &mut self,
+        path: PathBuf,
+        replaced: Option<PathBuf>,
+        creation: Option<(PathBuf, String, Template)>,
+    ) {
+        self.run_workflow(move |store| {
+            if let Some((root, name, template)) = creation {
+                mosaic_project::create(&root, Some(&name), template)?;
+            }
+            let (project, warning) = match workflows::open_project(&path) {
+                Ok(project) => project,
+                Err(error) => {
+                    let recents = store.open().and_then(|store| store.recents()).ok();
+                    return Ok(Outcome::OpenFailed(format!("{error:#}"), recents));
+                }
+            };
+            let recent = RecentProject {
+                name: project.name.clone(),
+                path: project.root.join("mosaic-project.json"),
+                available: true,
+            };
+            let recents: anyhow::Result<_> = (|| {
+                let store = store.open()?;
+                store.record_open(&recent, replaced.as_deref())?;
+                store.recents()
+            })();
+            let (warning, recents) = match recents {
+                Ok(recents) => (warning, Some(recents)),
+                Err(error) => {
+                    let message = format!("Updating recent projects: {error:#}");
+                    (
+                        Some(warning.map_or_else(
+                            || message.clone(),
+                            |warning| format!("{warning}\n{message}"),
+                        )),
+                        None,
+                    )
+                }
+            };
+            Ok(Outcome::Opened(Box::new(project), warning, recents))
+        });
+    }
+
+    fn close_project(&mut self) {
+        let project = self.state.project.as_ref().expect("an open project");
+        let root = project.root.clone();
+        let workspace = project.workspace.clone();
+        self.closing_project = true;
+        self.run_workflow(move |_| {
+            workspace.save(&root)?;
+            Ok(Outcome::Closed)
+        });
+    }
+
+    fn run_workflow(
+        &mut self,
+        operation: impl FnOnce(StorePath) -> anyhow::Result<Outcome> + Send + 'static,
+    ) {
+        debug_assert!(!self.state.busy);
+        self.state.busy = true;
+        self.state.error = None;
+        let store = self.store.clone();
+        let wake = self.wake.clone();
+        let sender = self.workflow_sender.clone();
+        if let Err(error) = self.tasks.run_workflow(
+            move || operation(store),
+            move |result| {
+                let _ = sender.send(result);
+                wake();
+            },
+        ) {
+            self.apply_workflow(Err(error));
+        }
+    }
+
+    fn apply_workflow(&mut self, result: anyhow::Result<Outcome>) {
+        self.state.busy = false;
+        let closing = std::mem::take(&mut self.closing_project);
+        match result {
+            Ok(Outcome::Loaded(preferences, recents)) => {
+                self.apply_preferences(preferences);
+                self.state.recents = recents;
+            }
+            Ok(Outcome::Opened(project, warning, recents)) => {
+                self.replace_session();
+                self.state.project = Some(*project);
+                self.state.error = warning;
+                if let Some(recents) = recents {
+                    self.state.recents = recents;
+                }
+            }
+            Ok(Outcome::OpenFailed(error, recents)) => {
+                self.state.error = Some(error);
+                if let Some(recents) = recents {
+                    self.state.recents = recents;
+                }
+            }
+            Ok(Outcome::Closed) => {
+                self.state.project = None;
+                self.replace_session();
+            }
+            Ok(Outcome::Preferences(preferences)) => self.apply_preferences(preferences),
+            Ok(Outcome::Recents(recents)) => self.state.recents = recents,
+            Err(error) => {
+                self.state.error = Some(format!("{error:#}"));
+                if closing {
+                    self.state.stopping = false;
+                }
+            }
+        }
+    }
+
+    fn apply_preferences(&mut self, preferences: Preferences) {
+        self.state.theme = preferences.theme;
+        self.state.advanced = preferences.advanced;
     }
 }

@@ -1,5 +1,9 @@
 //! Source buffers, literal project search, highlighting, and checked file saves.
 
+mod highlight;
+
+pub use highlight::{Language, Token, highlight};
+
 use anyhow::{Result, ensure};
 use std::{
     fs::{self, File},

@@ -2,6 +2,7 @@
 mod state;
 pub mod storage;
 mod tasks;
+pub mod workspace;
 
 pub use state::{
     Availability, Command, Effect, State, TaskId, TaskStatus, Theme, ValidationResult,

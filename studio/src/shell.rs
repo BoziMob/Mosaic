@@ -11,6 +11,7 @@ mod icons;
 mod onboarding;
 mod palette;
 mod settings;
+mod shutdown;
 mod workspace;
 
 const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 4] = [
@@ -81,7 +82,7 @@ pub(crate) struct Studio {
     creation: Option<onboarding::Creation>,
     folder_picker: Option<Picker>,
     settings: Option<settings::Settings>,
-    quitting: bool,
+    quit: shutdown::Quit,
 }
 
 impl Studio {
@@ -111,7 +112,7 @@ impl Studio {
             creation: None,
             folder_picker: None,
             settings: None,
-            quitting: false,
+            quit: shutdown::Quit::Idle,
         }
     }
 
@@ -307,7 +308,8 @@ impl Studio {
     }
 
     fn keyboard(&self, ctx: &egui::Context) -> Option<Command> {
-        if self.about
+        if self.quit == shutdown::Quit::Failed
+            || self.about
             || self.palette.is_some()
             || self.creation.is_some()
             || self.settings.is_some()
@@ -364,20 +366,7 @@ impl eframe::App for Studio {
             }
         }
         self.core.drain();
-        if self.quitting && !self.core.state().shutting_down() {
-            self.quitting = false;
-        }
-        if ctx.input(|i| i.viewport().close_requested()) || self.quitting {
-            if self.core.request_shutdown() {
-                if self.quitting {
-                    self.quitting = false;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            } else {
-                self.quitting = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            }
-        }
+        self.handle_close_request(ctx);
         let theme = match self.core.state().theme {
             Theme::System => ctx.system_theme().unwrap_or(egui::Theme::Light),
             Theme::Light => egui::Theme::Light,
@@ -427,6 +416,7 @@ impl eframe::App for Studio {
         if let Some(command) = self.palette(ctx) {
             self.dispatch(command, ctx, frame);
         }
+        self.quit_recovery(ctx);
     }
 
     fn persist_egui_memory(&self) -> bool {

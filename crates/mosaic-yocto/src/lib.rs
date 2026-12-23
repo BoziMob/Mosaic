@@ -96,7 +96,19 @@ pub fn generate_selected_layers(
             files.push(render::service(manifest, service, rust_clients_dir)?);
         }
     }
-    files.push(("conf/layer.conf".into(), render::config(&enabled)));
+    files.push((
+        "conf/layer.conf".into(),
+        render::config(
+            &enabled,
+            manifests.iter().any(|m| {
+                m.services().iter().any(|s| {
+                    s.notifications()
+                        && (enabled.iter().any(|e| e.id() == m.id())
+                            || needed.contains(&(m.id(), s.id())))
+                })
+            }),
+        ),
+    ));
 
     replace::validate(output, manifests)?;
     replace::replace_layer(output, &files)

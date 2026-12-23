@@ -370,7 +370,7 @@ pub(super) fn service_package(manifest: &Manifest, service: &Service) -> String 
     format!("mosaic-service-{}-{}", manifest.id(), service.id())
 }
 
-pub(super) fn config(enabled_manifests: &[&Manifest]) -> String {
+pub(super) fn config(enabled_manifests: &[&Manifest], needs_notifications: bool) -> String {
     let packages = |prod| {
         enabled_manifests
             .iter()
@@ -398,14 +398,7 @@ pub(super) fn config(enabled_manifests: &[&Manifest]) -> String {
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let shell_layer = if enabled_manifests
-        .iter()
-        .any(|manifest| manifest.services().iter().any(Service::notifications))
-    {
-        " mosaic"
-    } else {
-        ""
-    };
+    let shell_layer = if needs_notifications { " mosaic" } else { "" };
     format!(
         include_str!("layer.conf.in"),
         shell_layer = shell_layer,

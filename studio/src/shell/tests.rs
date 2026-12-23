@@ -131,11 +131,12 @@ fn details_host_terminal_sends_input_and_stops_the_shell() {
         vec![Event::Text("printf ready > terminal-test.txt".into())],
         &mut draw,
     );
-    let output = frame(&ctx, vec![key(Key::Enter, Modifiers::NONE)], &mut draw);
+    frame(&ctx, vec![key(Key::Enter, Modifiers::NONE)], &mut draw);
     while !std::fs::read_to_string(&path).is_ok_and(|content| content == "ready") {
         assert!(Instant::now() < deadline, "terminal did not run its input");
         std::thread::sleep(Duration::from_millis(20));
     }
+    let output = frame(&ctx, vec![], &mut draw);
     click(&ctx, text_position(&output, "Stop Shell"), &mut draw);
     loop {
         let output = frame(&ctx, vec![], &mut draw);

@@ -44,7 +44,25 @@ Use the workspace
 The Explorer opens in **Project** view. Expand **Bundles**, then a bundle,
 to see its manifest, application, and services. Select source files to open
 editor tabs. Excluded bundles remain available for editing.
-**Project Settings** and each **Manifest** open in read-only tabs.
+**Project Settings** and each **Manifest** open in specialized editing tabs.
+Bundle settings apply to the entire bundle. Use **Enabled** and
+**Include in production** to control image selection while keeping sources
+available in the Explorer.
+
+Use **Project actions** to create a bundle, generate a manifest for an
+existing directory under ``apps``, create a local layer or add a custom target.
+For an existing bundle, open its context menu to add a service with a supplied
+systemd unit, regenerate its manifest, rename or remove it. Service context
+menus provide rename and removal. Renaming updates shared references, and
+removing a referenced service is rejected. Use the Project actions menu to
+undo or redo managed changes. Save or discard open edits before making
+managed changes.
+
+Project and bundle forms share their drafts with **Raw JSON** when global
+advanced mode is enabled. A shared service reference can open its owning
+manifest. Save validates changes and preserves the previous file on failure.
+An incomplete bundle can be kept as a draft, but a build selecting it is
+rejected.
 
 Switch to **User files** to browse project-owned files or **Full filesystem**
 to include workspace and build paths and browse the framework installation.
@@ -85,8 +103,8 @@ Edit source files
 -----------------
 
 Select a project file in the Explorer to open it in a tab. Source tabs
-support plain-text UTF-8 files up to 1 MiB. Project Settings, bundle manifests
-and framework previews are read-only. Use **File > Save File** or
+support plain-text UTF-8 files up to 1 MiB. Framework previews are read-only.
+Project Settings and bundle manifests use forms with optional raw JSON. Use **File > Save File** or
 **Cmd+S** on macOS and **Ctrl+S** on Linux to save the active draft. The
 **Edit** menu provides undo and redo. Studio asks before closing a tab,
 project or window that contains unsaved changes.

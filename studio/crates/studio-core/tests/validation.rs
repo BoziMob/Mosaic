@@ -103,8 +103,10 @@ fn latest_request_succeeds_after_rapid_cancel_and_session_replacement() {
     let block_next = std::sync::Arc::new(AtomicBool::new(false));
     let wake_guard = block_next.clone();
     let mut core = Core::with_store_path(store, move || {
+        // Decide whether to block before waking the test thread.
+        let should_block = wake_guard.swap(false, Ordering::AcqRel);
         let _ = wake_send.send(());
-        if wake_guard.swap(false, Ordering::AcqRel) {
+        if should_block {
             gate.lock()
                 .unwrap()
                 .recv_timeout(Duration::from_secs(10))

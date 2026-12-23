@@ -219,6 +219,7 @@ impl Studio {
                             for command in [
                                 Command::CommandPalette,
                                 Command::ToggleTheme,
+                                Command::ToggleProjectExplorer,
                                 Command::ToggleDetails,
                                 Command::Settings,
                             ] {
@@ -245,7 +246,7 @@ impl Studio {
     }
 
     fn status(&self, ctx: &egui::Context) -> Option<Command> {
-        let mut cancel = false;
+        let mut chosen = None;
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 match &self.core.state().task {
@@ -267,11 +268,28 @@ impl Studio {
                 ui.separator();
                 ui.label("Tasks");
                 if self.command_button(ui, Command::Cancel, "Cancel") {
-                    cancel = true;
+                    chosen = Some(Command::Cancel);
+                }
+                if let Some(project) = &self.core.state().project {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let command = Command::ToggleDetails;
+                        let visible = project.workspace.details_visible;
+                        if command_row(
+                            ui,
+                            command,
+                            self.core.availability(command),
+                            "Validation",
+                            |button| button.selected(visible).frame_when_inactive(visible),
+                        )
+                        .clicked()
+                        {
+                            chosen = Some(command);
+                        }
+                    });
                 }
             });
         });
-        cancel.then_some(Command::Cancel)
+        chosen
     }
 
     fn error_bar(&mut self, ctx: &egui::Context) {

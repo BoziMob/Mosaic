@@ -17,10 +17,11 @@ pub enum Command {
     About,
     CommandPalette,
     ToggleDetails,
+    ToggleProjectExplorer,
 }
 
 impl Command {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
@@ -35,6 +36,7 @@ impl Command {
         Self::About,
         Self::CommandPalette,
         Self::ToggleDetails,
+        Self::ToggleProjectExplorer,
     ];
 
     pub fn title(self) -> &'static str {
@@ -52,7 +54,8 @@ impl Command {
             Self::ToggleTheme => "Toggle Theme",
             Self::About => "About Mosaic Studio",
             Self::CommandPalette => "Command Palette",
-            Self::ToggleDetails => "Toggle Details",
+            Self::ToggleDetails => "Toggle Validation Panel",
+            Self::ToggleProjectExplorer => "Toggle Project Explorer",
         }
     }
 }
@@ -146,7 +149,7 @@ impl State {
             {
                 Availability::Disabled("Close the current project first")
             }
-            Command::CloseProject if self.project.is_none() => {
+            Command::CloseProject | Command::ToggleProjectExplorer if self.project.is_none() => {
                 Availability::Disabled("No project is open")
             }
             Command::NewProject
@@ -215,6 +218,12 @@ impl State {
                     project.workspace.details_visible = !project.workspace.details_visible;
                 } else {
                     self.details_visible = !self.details_visible;
+                }
+                None
+            }
+            Command::ToggleProjectExplorer => {
+                if let Some(project) = &mut self.project {
+                    project.workspace.explorer_visible = !project.workspace.explorer_visible;
                 }
                 None
             }

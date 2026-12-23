@@ -273,19 +273,35 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
         .core
         .create_project(project.clone(), "Demo".into(), Template::HelloWorld);
     finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    let project_file = project.join("mosaic-project.json");
+    let manifest = std::fs::read_to_string(&project_file).unwrap();
+    std::fs::write(
+        &project_file,
+        manifest.replace("\"qemu\"", "\"qemu\", \"raspberrypi4\""),
+    )
+    .unwrap();
+    studio.core.open_recent(project_file.clone());
+    finish_work(&mut studio);
 
-    for label in [
-        "Project Settings",
-        "Bundles",
-        "hello-world Manifest",
-        "Details",
-    ] {
+    for label in ["Project Settings", "Bundles", "hello-world Manifest"] {
         let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
         let position = text_position(&output, label);
         click(&ctx, position, |ctx| studio.workspace(ctx));
     }
-    let drag_start = Pos2::new(220.0, 250.0);
-    let drag_end = Pos2::new(265.0, 250.0);
+    let mut draw = |ctx: &egui::Context| {
+        if let Some(command) = studio.status(ctx) {
+            studio.core.execute(command);
+        }
+        studio.workspace(ctx);
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    let validation = text_position(&output, "Validation");
+    click(&ctx, validation, &mut draw);
+
+    let drag_start = Pos2::new(254.0, 250.0);
+    let drag_end = Pos2::new(299.0, 250.0);
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let _ = frame(&ctx, vec![Event::PointerMoved(drag_start)], &mut draw);
     let _ = frame(
@@ -329,16 +345,21 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     assert_eq!(before.expanded, [std::path::PathBuf::from("apps")]);
     assert!(!before.details_visible);
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
-    let development = text_position(&output, "Development");
-    click(&ctx, development, |ctx| studio.workspace(ctx));
+    let configuration = text_position(&output, "Development (2 targets)");
+    click(&ctx, configuration, |ctx| studio.workspace(ctx));
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     let production = text_position(&output, "Production");
     click(&ctx, production, |ctx| studio.workspace(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let raspberry_pi = text_position(&output, "raspberrypi4");
+    click(&ctx, raspberry_pi, |ctx| studio.workspace(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Production (QEMU)");
     studio.core.execute(Command::CloseProject);
     finish_work(&mut studio);
     assert!(studio.core.state().project.is_none());
 
-    studio.core.open_recent(project.join("mosaic-project.json"));
+    studio.core.open_recent(project_file);
     finish_work(&mut studio);
     let restored = &studio.core.state().project.as_ref().unwrap().workspace;
     assert_eq!(restored.active_tab, before.active_tab);
@@ -347,11 +368,30 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     assert_eq!(restored.explorer_width, before.explorer_width);
     assert!(!restored.details_visible);
     assert_eq!(restored.profile, Profile::Prod);
+    assert_eq!(restored.targets, ["qemu"]);
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
-    text_position(&output, "Production");
+    text_position(&output, "Production (QEMU)");
     text_position(&output, "hello-world Manifest");
 
-    studio.core.workspace_mut().unwrap().explorer_visible = false;
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let explorer = Pos2::new(17.0, 63.0);
+    click(&ctx, explorer, &mut draw);
+    assert!(!studio.core.workspace_mut().unwrap().explorer_visible);
+    click(&ctx, explorer, |ctx| studio.workspace(ctx));
+    assert!(studio.core.workspace_mut().unwrap().explorer_visible);
+
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+    let view = text_position(&output, "View");
+    let mut chosen = None;
+    let mut draw_menu = |ctx: &egui::Context| chosen = studio.menu(ctx);
+    click(&ctx, view, &mut draw_menu);
+    let output = frame(&ctx, vec![], &mut draw_menu);
+    let toggle = text_position(&output, "Toggle Project Explorer");
+    click(&ctx, toggle, &mut draw_menu);
+    assert_eq!(chosen, Some(Command::ToggleProjectExplorer));
+    studio.core.execute(chosen.unwrap());
+    assert!(!studio.core.workspace_mut().unwrap().explorer_visible);
+
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
     let settings_tab = text_position(&output, "Project Settings");
@@ -379,8 +419,7 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     };
     narrow_frame();
     let output = narrow_frame();
-    assert!(narrow_rect.contains(text_position(&output, "Targets (1)")));
-    assert!(narrow_rect.contains(text_position(&output, "Production")));
+    assert!(narrow_rect.contains(text_position(&output, "Production (QEMU)")));
 }
 
 #[test]

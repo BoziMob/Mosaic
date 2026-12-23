@@ -27,7 +27,7 @@ pub(super) fn command_row<'a>(
     }
 }
 
-fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, color: Color32) {
+pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, color: Color32) {
     let point = |x: f32, y: f32| {
         egui::pos2(
             rect.left() + x * rect.width(),
@@ -78,9 +78,13 @@ fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, color: Color32)
             line(&[(0.5, 0.15), (0.5, 0.85)]);
             line(&[(0.5, 0.2), (0.3, 0.3), (0.2, 0.5), (0.3, 0.7), (0.5, 0.8)]);
         }
-        Command::ToggleDetails => {
+        Command::ToggleDetails | Command::ToggleProjectExplorer => {
             line(&[(0.1, 0.2), (0.9, 0.2), (0.9, 0.8), (0.1, 0.8), (0.1, 0.2)]);
-            line(&[(0.65, 0.2), (0.65, 0.8)]);
+            if command == Command::ToggleDetails {
+                line(&[(0.1, 0.58), (0.9, 0.58)]);
+            } else {
+                line(&[(0.39, 0.2), (0.39, 0.8)]);
+            }
         }
         Command::Settings => {
             for (height, thumb) in [(0.25, 0.35), (0.5, 0.65), (0.75, 0.4)] {

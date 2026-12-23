@@ -42,8 +42,13 @@ Use the workspace
 -----------------
 
 Select **Project Settings** or a bundle manifest in the **Project** tree to
-open a read-only tab. Use the toolbar to show or hide **Project** and
-**Details**, or to select targets and a development or production profile.
+open a read-only tab. Show or hide the tree with the Explorer icon at the
+left edge or **View > Toggle Project Explorer**. Use **Validation** in the
+status bar to show or hide the validation panel.
+
+The build configuration picker on the right of the project toolbar shows
+the active profile and target selection. Open it to choose **Development**
+or **Production** and to check individual targets or select **All targets**.
 
 Choose **File > Close Project** or press **Cmd+W** on macOS or **Ctrl+W** on
 Linux to save the local workspace and return to Welcome. Quitting Studio

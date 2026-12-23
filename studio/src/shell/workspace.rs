@@ -1,7 +1,7 @@
-use super::{Studio, onboarding::validation_result};
+use super::{Studio, icons::paint_icon, onboarding::validation_result};
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
-use studio_core::{Profile, ProjectSession, Workspace};
+use studio_core::{Command, Profile, ProjectSession, Workspace};
 
 const PROJECT_FILE: &str = "mosaic-project.json";
 
@@ -28,39 +28,19 @@ impl Studio {
                 spacing.interact_size.y = 28.0;
                 spacing.item_spacing = egui::vec2(8.0, 6.0);
                 spacing.button_padding = egui::vec2(10.0, 6.0);
-                spacing.combo_width = 110.0;
                 if !ui.visuals().dark_mode {
                     let visuals = ui.visuals_mut();
                     visuals.widgets.inactive.weak_bg_fill = visuals.extreme_bg_color;
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&project.name).strong());
-                    ui.toggle_value(&mut workspace.explorer_visible, "Project");
-                    ui.toggle_value(&mut workspace.details_visible, "Details");
-                    let profile_width = 128.0;
-                    let picker_width =
-                        ui.spacing().combo_width + ui.spacing().item_spacing.x + profile_width;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(picker_width, ui.spacing().interact_size.y),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            targets_picker(ui, &project.targets, &mut workspace.targets);
-                            egui::ComboBox::from_id_salt(session.with("profile"))
-                                .width(profile_width)
-                                .selected_text(profile_name(workspace.profile))
-                                .show_ui(ui, |ui| {
-                                    for profile in [Profile::Dev, Profile::Prod] {
-                                        ui.selectable_value(
-                                            &mut workspace.profile,
-                                            profile,
-                                            profile_name(profile),
-                                        );
-                                    }
-                                })
-                                .response
-                                .on_hover_text("Build profile");
-                        },
+                        egui::vec2(ui.available_width() * 0.60, ui.spacing().interact_size.y),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| build_configuration(ui, &project.targets, &mut workspace),
                     );
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(&project.name).strong()).truncate());
+                    });
                 });
             });
 
@@ -83,6 +63,20 @@ impl Studio {
                 workspace.details_height = panel.response.rect.height();
             }
         }
+
+        let explorer_command = Command::ToggleProjectExplorer;
+        let toggle_explorer = egui::SidePanel::left(session.with("tools"))
+            .exact_width(34.0)
+            .resizable(false)
+            .frame(egui::Frame::side_top_panel(&style).inner_margin(egui::Margin::symmetric(4, 6)))
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(
+                    self.core.availability(explorer_command).is_enabled(),
+                    |ui| explorer_button(ui, workspace.explorer_visible),
+                )
+                .inner
+            })
+            .inner;
 
         if workspace.explorer_visible {
             let max_width = (ctx.content_rect().width() * 0.46).clamp(120.0, 600.0);
@@ -110,49 +104,111 @@ impl Studio {
         {
             *current = workspace;
         }
+        if toggle_explorer {
+            self.core.execute(explorer_command);
+            ctx.request_repaint();
+        }
     }
 }
 
-fn targets_picker(ui: &mut egui::Ui, targets: &[String], selected: &mut Vec<String>) {
-    let count = if selected.is_empty() {
-        targets.len()
+fn explorer_button(ui: &mut egui::Ui, selected: bool) -> bool {
+    let command = Command::ToggleProjectExplorer;
+    let icon = egui::Id::new("explorer-icon");
+    let button = egui::Button::new(egui::Atom::custom(icon, egui::Vec2::splat(15.0)))
+        .min_size(egui::Vec2::splat(26.0))
+        .selected(selected)
+        .frame_when_inactive(selected)
+        .atom_ui(ui);
+    if let Some(rect) = button.rect(icon) {
+        let color = ui
+            .style()
+            .interact_selectable(&button.response, selected)
+            .text_color();
+        paint_icon(ui, rect, command, color);
+    }
+    button.response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            selected,
+            command.title(),
+        )
+    });
+    button.response.on_hover_text(command.title()).clicked()
+}
+
+fn build_configuration(ui: &mut egui::Ui, targets: &[String], workspace: &mut Workspace) {
+    let selected = if workspace.targets.is_empty() {
+        targets
     } else {
-        selected.len()
+        &workspace.targets
     };
-    egui::ComboBox::from_id_salt("workspace-targets")
-        .selected_text(format!("Targets ({count})"))
+    let target_summary = match selected {
+        [] => "No targets".to_owned(),
+        [target] => target_name(target).to_owned(),
+        targets => format!("{} targets", targets.len()),
+    };
+    let summary = format!("{} ({target_summary})", profile_name(workspace.profile));
+    egui::ComboBox::from_id_salt("build-configuration")
+        .selected_text(&summary)
+        .width(0.0)
+        .wrap_mode(egui::TextWrapMode::Truncate)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
-            if ui
-                .selectable_label(selected.is_empty(), "All targets")
-                .clicked()
-            {
-                selected.clear();
+            ui.strong("Build profile");
+            for profile in [Profile::Dev, Profile::Prod] {
+                ui.selectable_value(&mut workspace.profile, profile, profile_name(profile));
             }
             ui.separator();
-            for target in targets {
-                let mut checked = selected.is_empty() || selected.contains(target);
-                if ui
-                    .add_enabled(
-                        count > 1 || !checked,
-                        egui::Checkbox::new(&mut checked, target),
-                    )
-                    .changed()
-                {
-                    if selected.is_empty() {
-                        selected.extend_from_slice(targets);
-                    }
-                    if checked {
-                        selected.push(target.clone());
-                    } else {
-                        selected.retain(|value| value != target);
-                    }
-                    if selected.len() == targets.len() {
-                        selected.clear();
-                    }
-                }
+            ui.strong("Targets");
+            target_checklist(ui, targets, &mut workspace.targets);
+        })
+        .response
+        .on_hover_text(format!("Build configuration\n{summary}"));
+}
+
+fn target_checklist(ui: &mut egui::Ui, targets: &[String], selected: &mut Vec<String>) {
+    if targets.is_empty() {
+        ui.weak("No targets configured");
+        return;
+    }
+    if ui
+        .selectable_label(selected.is_empty(), "All targets")
+        .clicked()
+    {
+        selected.clear();
+    }
+    for target in targets {
+        let count = if selected.is_empty() {
+            targets.len()
+        } else {
+            selected.len()
+        };
+        let mut checked = selected.is_empty() || selected.contains(target);
+        if ui
+            .add_enabled(
+                count > 1 || !checked,
+                egui::Checkbox::new(&mut checked, target_name(target)),
+            )
+            .changed()
+        {
+            if selected.is_empty() {
+                selected.extend_from_slice(targets);
             }
-        });
+            if checked {
+                selected.push(target.clone());
+            } else {
+                selected.retain(|value| value != target);
+            }
+            if selected.len() == targets.len() {
+                selected.clear();
+            }
+        }
+    }
+}
+
+fn target_name(target: &str) -> &str {
+    if target == "qemu" { "QEMU" } else { target }
 }
 
 fn profile_name(profile: Profile) -> &'static str {

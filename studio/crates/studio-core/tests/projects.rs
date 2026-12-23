@@ -1,0 +1,193 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use studio_core::{Command, Core, Effect, Profile, Template, Theme, storage::UserStore};
+
+fn core(store: &Path) -> (Core, mpsc::Receiver<()>) {
+    let (send, wake) = mpsc::channel();
+    let mut core = Core::with_store_path(store.to_owned(), move || {
+        let _ = send.send(());
+    })
+    .unwrap();
+    settle(&mut core, &wake);
+    (core, wake)
+}
+
+fn settle(core: &mut Core, wake: &mpsc::Receiver<()>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        core.drain();
+        if !core.state().busy {
+            break;
+        }
+        wake.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+    }
+}
+
+fn open(core: &mut Core, path: PathBuf) {
+    let Some(Effect::PickProject { request }) = core.execute(Command::OpenProject) else {
+        panic!("expected open picker");
+    };
+    core.project_picked(request, Some(path));
+}
+
+#[test]
+fn create_close_and_shutdown_restore_workspace_and_release_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = temp.path().join("preferences.sqlite");
+    let root = temp.path().join("example");
+    let path = root.join("mosaic-project.json");
+    let (mut first, wake) = core(&store);
+    first.create_project(root.clone(), "Example".into(), Template::HelloWorld);
+    settle(&mut first, &wake);
+    let project = first.state().project.as_ref().unwrap();
+    assert_eq!(project.name, "Example");
+    let manifest: PathBuf = "apps/hello-world/mosaic-app.json".into();
+    assert_eq!(project.manifests, vec![manifest.clone()]);
+    assert!(project.manifest_text[&manifest].contains("hello-application"));
+    assert_eq!(project.mosaic_version, mosaic_project::RELEASE);
+    assert!(!first.availability(Command::OpenProject).is_enabled());
+
+    let (mut second, second_wake) = core(&store);
+    open(&mut second, path.clone());
+    settle(&mut second, &second_wake);
+    assert!(second.state().project.is_none());
+    assert!(
+        second
+            .state()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("already open")
+    );
+
+    let workspace = first.workspace_mut().unwrap();
+    workspace.tabs.push(manifest.clone());
+    workspace.active_tab = Some(manifest.clone());
+    workspace.explorer_width = 275.0;
+    workspace.details_visible = false;
+    workspace.targets.push("qemu".into());
+    workspace.profile = Profile::Prod;
+
+    first.execute(Command::CloseProject);
+    settle(&mut first, &wake);
+    assert!(first.state().project.is_none());
+    second.open_recent(path.clone());
+    settle(&mut second, &second_wake);
+    let workspace = second.workspace_mut().unwrap();
+    assert_eq!(workspace.active_tab, Some(manifest));
+    assert_eq!(workspace.explorer_width, 275.0);
+    assert!(!workspace.details_visible);
+    assert_eq!(workspace.targets, ["qemu"]);
+    assert_eq!(workspace.profile, Profile::Prod);
+
+    workspace.explorer_width = 310.0;
+    assert!(!second.request_shutdown());
+    settle(&mut second, &second_wake);
+    assert!(second.request_shutdown());
+    second.shutdown();
+
+    open(&mut first, path);
+    settle(&mut first, &wake);
+    assert_eq!(first.workspace_mut().unwrap().explorer_width, 310.0);
+}
+
+#[test]
+fn rejects_incompatible_projects_without_writes_and_keeps_recent_on_failed_relocation() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = temp.path().join("preferences.sqlite");
+    let root = temp.path().join("original");
+    let path = root.join("mosaic-project.json");
+    let (mut core, wake) = core(&store);
+    core.create_project(root.clone(), "Original".into(), Template::Empty);
+    settle(&mut core, &wake);
+    core.execute(Command::CloseProject);
+    settle(&mut core, &wake);
+
+    let moved = temp.path().join("moved");
+    fs::rename(root, &moved).unwrap();
+    let mismatch = temp.path().join("mismatch");
+    mosaic_project::create(&mismatch, None, Template::Empty).unwrap();
+    let wrong_path = mismatch.join("mosaic-project.json");
+    let original = fs::read_to_string(&wrong_path).unwrap().replace(
+        &format!("\"mosaic_version\": \"{}\"", mosaic_project::RELEASE),
+        "\"mosaic_version\": \"99.0.0\"",
+    );
+    fs::write(&wrong_path, &original).unwrap();
+
+    let old_recent = core.state().recents[0].path.clone();
+    let Some(Effect::PickProject { request }) = core.locate_recent(old_recent.clone()) else {
+        panic!("expected relocation picker");
+    };
+    core.project_picked(request, Some(wrong_path.clone()));
+    settle(&mut core, &wake);
+    assert!(core.state().project.is_none());
+    assert!(core.state().error.as_deref().unwrap().contains("99.0.0"));
+    assert_eq!(core.state().recents[0].path, old_recent);
+    assert!(!mismatch.join(".mosaic").exists());
+    assert_eq!(fs::read_to_string(wrong_path).unwrap(), original);
+
+    let Some(Effect::PickProject { request }) = core.locate_recent(old_recent) else {
+        panic!("expected relocation picker");
+    };
+    core.project_picked(request, Some(moved.join("mosaic-project.json")));
+    settle(&mut core, &wake);
+    assert!(!path.exists());
+    assert_eq!(core.state().recents.len(), 1);
+    assert_eq!(
+        core.state().recents[0].path,
+        moved.canonicalize().unwrap().join("mosaic-project.json")
+    );
+
+    core.set_theme(Theme::Dark);
+    settle(&mut core, &wake);
+    core.set_advanced(true);
+    settle(&mut core, &wake);
+    assert!(
+        UserStore::open(&store)
+            .unwrap()
+            .preferences()
+            .unwrap()
+            .advanced
+    );
+    core.execute(Command::ResetPreferences);
+    settle(&mut core, &wake);
+    assert!(!core.state().advanced);
+    assert_eq!(core.state().theme, Theme::System);
+    assert_eq!(core.state().recents.len(), 1);
+}
+
+#[test]
+fn picker_exclusion_and_failed_shutdown_save_can_be_retried() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = temp.path().join("preferences.sqlite");
+    let root = temp.path().join("project");
+    let (mut core, wake) = core(&store);
+    let Some(Effect::PickProject { request }) = core.execute(Command::OpenProject) else {
+        panic!("expected open picker");
+    };
+    assert!(!core.availability(Command::ValidateProject).is_enabled());
+    assert_eq!(core.execute(Command::ValidateProject), None);
+    core.project_picked(request, None);
+    assert!(core.availability(Command::ValidateProject).is_enabled());
+
+    core.create_project(root.clone(), "Project".into(), Template::Empty);
+    settle(&mut core, &wake);
+    let workspace_path = root.join(".mosaic/workspace.json");
+    fs::create_dir(&workspace_path).unwrap();
+    assert!(!core.request_shutdown());
+    settle(&mut core, &wake);
+    assert!(!core.state().shutting_down());
+    assert!(core.state().project.is_some());
+    assert!(core.state().error.is_some());
+
+    fs::remove_dir(workspace_path).unwrap();
+    assert!(!core.request_shutdown());
+    settle(&mut core, &wake);
+    assert!(core.request_shutdown());
+    assert!(core.state().project.is_none());
+}

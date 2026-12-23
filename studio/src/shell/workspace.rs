@@ -97,7 +97,14 @@ impl Studio {
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            editor(ui, project, session, &mut workspace);
+            editor(
+                ui,
+                &self.core,
+                &mut self.editor,
+                project,
+                session,
+                &mut workspace,
+            );
         });
         if workspace != project.workspace
             && let Some(current) = self.core.workspace_mut()
@@ -223,6 +230,8 @@ fn profile_name(profile: Profile) -> &'static str {
 
 fn editor(
     ui: &mut egui::Ui,
+    core: &studio_core::Core,
+    editor: &mut super::editor::Editor,
     project: &ProjectSession,
     session: egui::Id,
     workspace: &mut Workspace,
@@ -235,29 +244,49 @@ fn editor(
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
-                    for (index, path) in workspace.tabs.iter().enumerate() {
+                    for path in &workspace.tabs {
+                        let mut title = document_title(path);
+                        if editor.is_dirty(path) {
+                            title.push_str(" *");
+                        }
                         let (tab, cross) = editor_tab(
                             ui,
                             session.with(("tab", path)),
-                            &document_title(path),
+                            &title,
                             workspace.active_tab.as_ref() == Some(path),
                         );
                         if tab.clicked() {
-                            activate = Some(index);
+                            activate = Some(path.clone());
                         }
                         if cross.clicked() {
-                            close = Some(index);
+                            close = Some(path.clone());
                         }
                     }
                 });
             });
         ui.separator();
     }
-    if let Some(index) = activate {
-        workspace.active_tab = Some(workspace.tabs[index].clone());
+    let activated = activate.is_some() || workspace.active_tab != project.workspace.active_tab;
+    if let Some(path) = activate {
+        workspace.active_tab = Some(path);
     }
-    if let Some(index) = close {
-        close_tab(workspace, index);
+    if let Some(path) = close
+        && editor.availability(Command::CloseTab, core).is_enabled()
+        && editor.request_close(super::editor::CloseTarget::Tab(path.clone()))
+    {
+        editor.forget(&path);
+        close_tab(workspace, &path);
+    }
+    super::editor::editor_notice(ui, editor);
+    if let Some(path) = workspace.active_tab.as_deref()
+        && path != Path::new(PROJECT_FILE)
+        && !project.manifest_text.contains_key(path)
+    {
+        if activated {
+            editor.focus_source();
+        }
+        editor.show_source(ui, core, path);
+        return;
     }
     egui::ScrollArea::vertical()
         .id_salt(session.with("summary"))
@@ -385,9 +414,12 @@ pub(super) fn open_tab(workspace: &mut Workspace, path: &Path) {
     workspace.active_tab = Some(path.to_path_buf());
 }
 
-fn close_tab(workspace: &mut Workspace, index: usize) {
-    let removed = workspace.tabs.remove(index);
-    if workspace.active_tab.as_ref() == Some(&removed) {
+pub(super) fn close_tab(workspace: &mut Workspace, path: &Path) {
+    let Some(index) = workspace.tabs.iter().position(|tab| tab == path) else {
+        return;
+    };
+    workspace.tabs.remove(index);
+    if workspace.active_tab.as_deref() == Some(path) {
         workspace.active_tab = workspace
             .tabs
             .get(index)

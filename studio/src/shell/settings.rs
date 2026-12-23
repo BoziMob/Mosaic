@@ -1,4 +1,4 @@
-use super::{SHORTCUTS, Studio, shortcut_label};
+use super::{SHORTCUTS, Studio};
 use eframe::egui;
 use studio_core::{Command, Theme};
 
@@ -107,9 +107,9 @@ impl Studio {
                         matched = true;
                         ui.heading("Keyboard Shortcuts");
                         egui::Grid::new("shortcut-assignments").show(ui, |ui| {
-                            for (command, _, _) in SHORTCUTS {
+                            for (command, modifiers, key) in SHORTCUTS {
                                 ui.label(command.title());
-                                ui.label(shortcut_label(ctx, command).unwrap_or_default());
+                                ui.label(ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key)));
                                 ui.end_row();
                             }
                         });
@@ -123,7 +123,7 @@ impl Studio {
                         self.about_content(ui);
                     }
                     for (section, message) in [
-                        ("Editor", "Editor preferences will be available with source editing."),
+                        ("Editor", "Source tabs use a monospaced font and manual saving."),
                         ("Build", "Build preferences will be available with image builds."),
                         ("Docker", "Docker configuration will be available with image builds."),
                         ("Storage", "Build history and log storage preferences will be available with image builds."),

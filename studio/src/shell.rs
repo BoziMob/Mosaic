@@ -7,6 +7,7 @@ use std::{
 };
 use studio_core::{Command, Core, Effect, TaskStatus, Theme};
 
+mod editor;
 mod explorer;
 mod icons;
 mod onboarding;
@@ -16,7 +17,7 @@ mod shutdown;
 mod terminal;
 mod workspace;
 
-const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 4] = [
+const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 9] = [
     (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
     (
         Command::CloseProject,
@@ -35,6 +36,19 @@ const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 4] = [
         Command::ValidateProject,
         egui::Modifiers::COMMAND,
         egui::Key::O,
+    ),
+    (Command::SaveFile, egui::Modifiers::COMMAND, egui::Key::S),
+    (Command::Undo, egui::Modifiers::COMMAND, egui::Key::Z),
+    (
+        Command::Redo,
+        egui::Modifiers::SHIFT.plus(egui::Modifiers::COMMAND),
+        egui::Key::Z,
+    ),
+    (Command::Redo, egui::Modifiers::COMMAND, egui::Key::Y),
+    (
+        Command::FindInProject,
+        egui::Modifiers::SHIFT.plus(egui::Modifiers::COMMAND),
+        egui::Key::F,
     ),
 ];
 
@@ -85,6 +99,7 @@ pub(crate) struct Studio {
     folder_picker: Option<Picker>,
     settings: Option<settings::Settings>,
     quit: shutdown::Quit,
+    editor: editor::Editor,
     explorer: explorer::Explorer,
     terminals: terminal::Terminals,
 }
@@ -117,13 +132,16 @@ impl Studio {
             folder_picker: None,
             settings: None,
             quit: shutdown::Quit::Idle,
+            editor: editor::Editor::default(),
             explorer: explorer::Explorer::default(),
             terminals: terminal::Terminals::default(),
         }
     }
 
     fn dispatch(&mut self, command: Command, ctx: &egui::Context, frame: &eframe::Frame) {
-        if !self.core.availability(command).is_enabled() {
+        if !self.editor.availability(command, &self.core).is_enabled()
+            || self.editor_command(command)
+        {
             return;
         }
         if matches!(command, Command::ResetPreferences | Command::ClearRecents) {
@@ -178,7 +196,7 @@ impl Studio {
         command_row(
             ui,
             command,
-            self.core.availability(command),
+            self.editor.availability(command, &self.core),
             label,
             |button| {
                 if let Some(shortcut) = shortcut {
@@ -213,9 +231,19 @@ impl Studio {
                                 (Command::NewProject, "New Project…"),
                                 (Command::OpenProject, "Open Project…"),
                                 (Command::CloseProject, "Close Project"),
+                                (Command::CloseTab, "Close Tab"),
+                                (Command::SaveFile, "Save File"),
                                 (Command::ValidateProject, "Validate Project…"),
                             ] {
                                 if self.command_button(ui, command, label) {
+                                    chosen = Some(command);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("Edit", |ui| {
+                            for command in [Command::Undo, Command::Redo, Command::FindInProject] {
+                                if self.command_button(ui, command, command.title()) {
                                     chosen = Some(command);
                                     ui.close();
                                 }
@@ -344,6 +372,8 @@ impl Studio {
 
     fn keyboard(&self, ctx: &egui::Context) -> Option<Command> {
         if self.quit == shutdown::Quit::Failed
+            || self.editor.close_pending()
+            || self.editor.search_open()
             || self.about
             || self.palette.is_some()
             || self.creation.is_some()
@@ -352,8 +382,20 @@ impl Studio {
         {
             return None;
         }
+        let local_text_focus = ctx
+            .memory(|memory| memory.focused())
+            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+            && !self.editor.text_focused(ctx, &self.core);
         let command = ctx.input_mut(|input| {
             for (command, modifiers, key) in SHORTCUTS {
+                if local_text_focus
+                    && matches!(
+                        command,
+                        Command::Undo | Command::Redo | Command::SaveFile | Command::FindInProject
+                    )
+                {
+                    continue;
+                }
                 let mut found = false;
                 input.events.retain(|event| {
                     if let egui::Event::Key {
@@ -376,12 +418,13 @@ impl Studio {
             }
             None
         });
-        command.filter(|command| self.core.availability(*command).is_enabled())
+        command.filter(|command| self.editor.availability(*command, &self.core).is_enabled())
     }
 
     fn palette(&mut self, ctx: &egui::Context) -> Option<Command> {
         let palette = self.palette.as_mut()?;
-        let (close, command) = palette.show(ctx, &self.core);
+        let (close, command) =
+            palette.show(ctx, |command| self.editor.availability(command, &self.core));
         if close {
             self.palette = None;
         }
@@ -401,6 +444,7 @@ impl eframe::App for Studio {
             }
         }
         self.core.drain();
+        self.editor.update(&mut self.core);
         self.handle_close_request(ctx);
         self.core
             .set_system_dark(ctx.system_theme() == Some(egui::Theme::Dark));
@@ -458,6 +502,7 @@ impl eframe::App for Studio {
         if let Some(command) = self.palette(ctx) {
             self.dispatch(command, ctx, frame);
         }
+        self.editor_dialogs(ctx);
         self.quit_recovery(ctx);
     }
 

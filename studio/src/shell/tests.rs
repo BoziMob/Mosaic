@@ -562,6 +562,99 @@ fn explorer_switches_views_and_opens_a_source_tab() {
     }
 }
 
+fn draw_editor(studio: &mut Studio, ctx: &egui::Context) {
+    studio.editor.update(&mut studio.core);
+    if let Some(command) = studio.keyboard(ctx) {
+        assert!(studio.editor_command(command), "unexpected {command:?}");
+    }
+    studio.workspace(ctx);
+    studio.editor_dialogs(ctx);
+}
+
+fn editor_frame_until(
+    studio: &mut Studio,
+    ctx: &egui::Context,
+    condition: impl Fn(&Studio, &egui::FullOutput) -> bool,
+) -> egui::FullOutput {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let output = frame(ctx, vec![], |ctx| draw_editor(studio, ctx));
+        if condition(studio, &output) {
+            return output;
+        }
+        if Instant::now() >= deadline {
+            let texts: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(shape) => Some(shape.galley.job.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            panic!("editor did not reach expected state. Visible text: {texts:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn source_edits_guard_close_and_check_disk_before_saving() {
+    use std::{fs, path::Path};
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = Path::new("source.rs");
+    fs::write(root.join(path), "old").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "old").is_some()
+    });
+    let id = editor::source_id(studio.core.state().session, path);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![key(Key::A, Modifiers::COMMAND), Event::Text("draft".into())],
+        |ctx| {
+            draw_editor(&mut studio, ctx);
+        },
+    );
+    assert!(studio.editor.is_dirty(path));
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "old");
+
+    assert!(studio.editor_command(Command::CloseTab));
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Unsaved Changes").is_some()
+    });
+    let keep = text_position(&output, "Keep Editing");
+    click(&ctx, keep, |ctx| draw_editor(&mut studio, ctx));
+    assert!(studio.editor.is_dirty(path));
+    assert!(!studio.editor.close_pending());
+
+    fs::write(root.join(path), "external").unwrap();
+    frame(&ctx, vec![key(Key::S, Modifiers::COMMAND)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "This file changed outside Studio.").is_some()
+    });
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "external");
+    let overwrite = text_position(&output, "Overwrite Disk with Draft");
+    click(&ctx, overwrite, |ctx| draw_editor(&mut studio, ctx));
+    editor_frame_until(&mut studio, &ctx, |studio, _| !studio.editor.is_dirty(path));
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "draft");
+
+    assert!(studio.editor_command(Command::Undo));
+    assert!(studio.editor.is_dirty(path));
+    assert!(studio.editor_command(Command::Redo));
+    assert!(!studio.editor.is_dirty(path));
+    assert!(studio.editor_command(Command::CloseTab));
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+}
+
 #[test]
 fn settings_search_shows_matching_controls() {
     let ctx = egui::Context::default();

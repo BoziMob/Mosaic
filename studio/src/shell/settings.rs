@@ -1,0 +1,165 @@
+use super::{SHORTCUTS, Studio, shortcut_label};
+use eframe::egui;
+use studio_core::{Command, Theme};
+
+#[derive(Default)]
+pub(super) struct Settings {
+    query: String,
+    confirmation: Option<Command>,
+    focused: bool,
+}
+
+impl Settings {
+    pub(super) fn confirm(&mut self, command: Command) {
+        self.query.clear();
+        self.confirmation = Some(command);
+    }
+}
+
+impl Studio {
+    pub(super) fn settings(&mut self, ctx: &egui::Context) {
+        let Some(mut settings) = self.settings.take() else {
+            return;
+        };
+        let mut chosen = None;
+        let mut close = false;
+        let mut theme = self.core.state().theme;
+        let mut advanced = self.core.state().advanced;
+        let modal = egui::Modal::new(egui::Id::new("settings")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 500.0));
+            ui.horizontal(|ui| {
+                ui.heading("Settings");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = ui.button("Close").clicked();
+                });
+            });
+            let response = ui.add(egui::TextEdit::singleline(&mut settings.query)
+                .hint_text("Search settings").desired_width(f32::INFINITY));
+            if !settings.focused {
+                response.request_focus();
+                settings.focused = true;
+            }
+            let query = settings.query.trim().to_lowercase();
+            let matches = |keywords: &str| query.split_whitespace().all(|word| keywords.contains(word));
+            if let Some(command) = settings.confirmation {
+                let message = if command == Command::ResetPreferences {
+                    "Restore the default theme and advanced mode?"
+                } else {
+                    "Remove all projects from the recent list?"
+                };
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.label(message);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            settings.confirmation = None;
+                        }
+                        if ui.add_enabled(self.core.availability(command).is_enabled(), egui::Button::new(command.title())).clicked() {
+                            chosen = Some(command);
+                            settings.confirmation = None;
+                        }
+                    });
+                });
+            }
+            ui.separator();
+            if let Some(error) = &self.core.state().error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            let writable = self.core.availability(Command::ResetPreferences).is_enabled();
+            egui::ScrollArea::vertical()
+                .max_height((ctx.content_rect().height() - 155.0).max(100.0))
+                .show(ui, |ui| {
+                    let mut matched = false;
+                    if matches("appearance theme system light dark") {
+                        matched = true;
+                        ui.heading("Appearance");
+                        ui.add_enabled_ui(writable, |ui| {
+                            let label = ui.label("Theme");
+                            egui::ComboBox::from_id_salt("settings-theme")
+                                .selected_text(theme_name(theme))
+                                .show_ui(ui, |ui| {
+                                    for option in [Theme::System, Theme::Light, Theme::Dark] {
+                                        ui.selectable_value(&mut theme, option, theme_name(option));
+                                    }
+                                }).response.labelled_by(label.id);
+                        });
+                        ui.add_space(10.0);
+                    }
+                    if matches("general advanced mode preferences reset recent projects clear storage") {
+                        matched = true;
+                        ui.heading("General");
+                        ui.add_enabled(writable, egui::Checkbox::new(&mut advanced, "Advanced mode"));
+                        ui.horizontal_wrapped(|ui| {
+                            for (command, title) in [
+                                (Command::ResetPreferences, "Reset Preferences…"),
+                                (Command::ClearRecents, "Clear Recent Projects…"),
+                            ] {
+                                if self.command_button(ui, command, title) {
+                                    settings.confirmation = Some(command);
+                                }
+                            }
+                        });
+                        ui.add_space(10.0);
+                    }
+                    let shortcut_keywords = SHORTCUTS.iter()
+                        .map(|(command, _, _)| command.title().to_lowercase())
+                        .collect::<Vec<_>>().join(" ");
+                    if matches(&format!("keyboard shortcuts assignments edit {shortcut_keywords}")) {
+                        matched = true;
+                        ui.heading("Keyboard Shortcuts");
+                        egui::Grid::new("shortcut-assignments").show(ui, |ui| {
+                            for (command, _, _) in SHORTCUTS {
+                                ui.label(command.title());
+                                ui.label(shortcut_label(ctx, command).unwrap_or_default());
+                                ui.end_row();
+                            }
+                        });
+                        ui.add_enabled(false, egui::Button::new("Edit Shortcuts"))
+                            .on_disabled_hover_text("Shortcut assignments are read-only.");
+                        ui.add_space(10.0);
+                    }
+                    if matches("about mosaic studio version release bozimob engineering website") {
+                        matched = true;
+                        ui.heading("About");
+                        self.about_content(ui);
+                    }
+                    for (section, message) in [
+                        ("Editor", "Editor preferences will be available with source editing."),
+                        ("Build", "Build preferences will be available with image builds."),
+                        ("Docker", "Docker configuration will be available with image builds."),
+                        ("Storage", "Build history and log storage preferences will be available with image builds."),
+                        ("Devices", "Device preferences will be available with device discovery."),
+                    ] {
+                        if matches(&format!("{} {}", section.to_lowercase(), message.to_lowercase())) {
+                            matched = true;
+                            ui.heading(section);
+                            ui.weak(message);
+                            ui.add_space(10.0);
+                        }
+                    }
+                    if !matched {
+                        ui.weak("No matching settings.");
+                    }
+                });
+        });
+        if theme != self.core.state().theme {
+            self.core.set_theme(theme);
+        }
+        if advanced != self.core.state().advanced {
+            self.core.set_advanced(advanced);
+        }
+        if let Some(command) = chosen {
+            self.core.execute(command);
+        }
+        if !close && !modal.should_close() {
+            self.settings = Some(settings);
+        }
+    }
+}
+
+fn theme_name(theme: Theme) -> &'static str {
+    match theme {
+        Theme::System => "System",
+        Theme::Light => "Light",
+        Theme::Dark => "Dark",
+    }
+}

@@ -81,6 +81,28 @@ The project keeps this data in ``.mosaic/workspace.json`` and uses
 ``.mosaic/studio.lock`` to coordinate access between instances. Keep the
 ``.mosaic/`` directory out of version control.
 
+Edit source files
+-----------------
+
+Select a project file in the Explorer to open it in a tab. Source tabs
+support plain-text UTF-8 files up to 1 MiB. Project Settings, bundle manifests
+and framework previews are read-only. Use **File > Save File** or
+**Cmd+S** on macOS and **Ctrl+S** on Linux to save the active draft. The
+**Edit** menu provides undo and redo. Studio asks before closing a tab,
+project or window that contains unsaved changes.
+
+If a file changes on disk, Studio shows the conflict in its tab. Reload the
+disk version to discard the draft, or explicitly overwrite with the draft.
+Studio rechecks the disk version on every save. Git can help you reconcile
+the two versions before choosing how to proceed.
+
+Use **Edit > Find in Project** for case-sensitive literal search across
+project text files and open drafts. Select a result to jump to its location.
+**Stage Replacements** applies changes to drafts in editable files, opening
+tabs for any affected files. Review and save those drafts from their tabs.
+The workspace restores the tab layout after restarting. Drafts live in
+memory until you save them.
+
 Validate a project
 ------------------
 

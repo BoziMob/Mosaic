@@ -1,4 +1,5 @@
 //! UI-independent Studio commands, projects, and background tasks.
+mod explorer;
 mod state;
 pub mod storage;
 mod tasks;
@@ -8,12 +9,18 @@ pub mod workspace;
 
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 
+pub use explorer::{
+    Bundle, BundleSource, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectFiles,
+};
 pub use mosaic_project::{Profile, Selection, Template};
 pub use storage::{RecentProject, Theme};
 pub use workflows::ProjectSession;
 pub use workspace::Workspace;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc as blocking_channel},
+};
 use storage::Preferences;
 use tokio::sync::mpsc;
 use workflows::{Outcome, StorePath};
@@ -249,6 +256,62 @@ impl Core {
             .map(|project| &mut project.workspace)
     }
 
+    pub fn read_directory(
+        &self,
+        path: PathBuf,
+        framework: bool,
+    ) -> blocking_channel::Receiver<Result<Vec<ExplorerEntry>, String>> {
+        self.run_file_task(move |files| files.directory(&path, framework))
+    }
+
+    pub fn read_framework_preview(
+        &self,
+        path: PathBuf,
+    ) -> blocking_channel::Receiver<Result<String, String>> {
+        self.run_file_task(move |files| files.framework_preview(&path))
+    }
+
+    /// Run project file I/O on Studio's bounded worker and repaint on completion.
+    pub fn run_file_task<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(ProjectFiles) -> anyhow::Result<T> + Send + 'static,
+    ) -> blocking_channel::Receiver<Result<T, String>> {
+        let (send, receive) = blocking_channel::channel();
+        let sender = send.clone();
+        let wake = self.wake.clone();
+        let started = self.state.project.as_ref().map_or_else(
+            || Err(anyhow::anyhow!("No project is open")),
+            |project| {
+                let files = project.file_policy().clone();
+                self.tasks.run_workflow(
+                    move || read(files),
+                    move |result| {
+                        let _ = send.send(result.map_err(|error| format!("{error:#}")));
+                        wake();
+                    },
+                )
+            },
+        );
+        if let Err(error) = started {
+            let _ = sender.send(Err(format!("{error:#}")));
+        }
+        receive
+    }
+
+    pub fn change_file(&mut self, change: FileChange) {
+        if self.state.busy || self.state.stopping {
+            return;
+        }
+        if let Some(project) = &self.state.project {
+            let files = project.file_policy().clone();
+            let tabs = project.workspace.tabs.clone();
+            self.run_workflow(move |_| {
+                files.change(change, &tabs)?;
+                Ok(Outcome::FilesChanged)
+            });
+        }
+    }
+
     pub fn dismiss_error(&mut self) {
         self.state.error = None;
     }
@@ -393,6 +456,7 @@ impl Core {
             }
             Ok(Outcome::Preferences(preferences)) => self.apply_preferences(preferences),
             Ok(Outcome::Recents(recents)) => self.state.recents = recents,
+            Ok(Outcome::FilesChanged) => {}
             Err(error) => {
                 self.state.error = Some(format!("{error:#}"));
                 if closing {

@@ -5,12 +5,21 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Wake, Waker},
 };
-use studio_core::{Command, Core, Effect, TaskStatus, Theme, ValidationResult};
+use studio_core::{Command, Core, Effect, TaskStatus, Theme};
 
 mod icons;
+mod onboarding;
 mod palette;
+mod settings;
+mod workspace;
 
-const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 2] = [
+const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 4] = [
+    (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
+    (
+        Command::CloseProject,
+        egui::Modifiers::COMMAND,
+        egui::Key::W,
+    ),
     (
         Command::CommandPalette,
         egui::Modifiers {
@@ -68,7 +77,11 @@ pub(crate) struct Studio {
     picker: Option<(u64, Picker)>,
     about: bool,
     palette: Option<palette::Palette>,
-    applied_theme: Option<Theme>,
+    applied_theme: Option<egui::Theme>,
+    creation: Option<onboarding::Creation>,
+    folder_picker: Option<Picker>,
+    settings: Option<settings::Settings>,
+    quitting: bool,
 }
 
 impl Studio {
@@ -78,24 +91,38 @@ impl Studio {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let wake = ctx.clone();
         let core = Core::new(move || wake.request_repaint())?;
+        Ok(Self::with_core(ctx, image, core))
+    }
+
+    fn with_core(ctx: &egui::Context, image: image::RgbaImage, core: Core) -> Self {
         let size = [image.width() as usize, image.height() as usize];
         let logo = ctx.load_texture(
             "mosaic-logo",
             egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
             egui::TextureOptions::LINEAR,
         );
-        Ok(Self {
+        Self {
             core,
             logo,
             picker: None,
             about: false,
             palette: None,
             applied_theme: None,
-        })
+            creation: None,
+            folder_picker: None,
+            settings: None,
+            quitting: false,
+        }
     }
 
     fn dispatch(&mut self, command: Command, ctx: &egui::Context, frame: &eframe::Frame) {
         if !self.core.availability(command).is_enabled() {
+            return;
+        }
+        if matches!(command, Command::ResetPreferences | Command::ClearRecents) {
+            self.settings
+                .get_or_insert_with(settings::Settings::default)
+                .confirm(command);
             return;
         }
         if command == Command::Cancel {
@@ -103,18 +130,40 @@ impl Studio {
         }
         match self.core.execute(command) {
             Some(Effect::PickProject { request }) => {
-                let dialog = rfd::AsyncFileDialog::new()
-                    .set_parent(frame)
-                    .set_title("Validate Project")
-                    .set_file_name("mosaic-project.json")
-                    .add_filter("Project JSON", &["json"]);
-                self.picker = Some((request, Box::pin(dialog.pick_file())));
-                ctx.request_repaint();
+                let title = if command == Command::ValidateProject {
+                    "Validate Project"
+                } else {
+                    "Open Project"
+                };
+                self.pick_project(ctx, frame, request, title);
+            }
+            Some(Effect::NewProject { example }) => {
+                self.creation = Some(onboarding::Creation::new(example));
+            }
+            Some(Effect::Settings) => self.settings = Some(settings::Settings::default()),
+            Some(Effect::Documentation) => {
+                ctx.open_url(egui::OpenUrl::new_tab("https://docs.bozi.no/Mosaic"));
             }
             Some(Effect::About) => self.about = true,
             Some(Effect::CommandPalette) => self.palette = Some(palette::Palette::default()),
             None => {}
         }
+    }
+
+    fn pick_project(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+        request: u64,
+        title: &str,
+    ) {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(frame)
+            .set_title(title)
+            .set_file_name("mosaic-project.json")
+            .add_filter("Project JSON", &["json"]);
+        self.picker = Some((request, Box::pin(dialog.pick_file())));
+        ctx.request_repaint();
     }
 
     fn command_button(&self, ui: &mut egui::Ui, command: Command, label: &str) -> bool {
@@ -143,9 +192,16 @@ impl Studio {
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.menu_button("File", |ui| {
-                    if self.command_button(ui, Command::ValidateProject, "Validate Project…") {
-                        chosen = Some(Command::ValidateProject);
-                        ui.close();
+                    for (command, label) in [
+                        (Command::NewProject, "New Project…"),
+                        (Command::OpenProject, "Open Project…"),
+                        (Command::CloseProject, "Close Project"),
+                        (Command::ValidateProject, "Validate Project…"),
+                    ] {
+                        if self.command_button(ui, command, label) {
+                            chosen = Some(command);
+                            ui.close();
+                        }
                     }
                 });
                 ui.menu_button("View", |ui| {
@@ -153,6 +209,7 @@ impl Studio {
                         Command::CommandPalette,
                         Command::ToggleTheme,
                         Command::ToggleDetails,
+                        Command::Settings,
                     ] {
                         if self.command_button(ui, command, command.title()) {
                             chosen = Some(command);
@@ -161,9 +218,11 @@ impl Studio {
                     }
                 });
                 ui.menu_button("Help", |ui| {
-                    if self.command_button(ui, Command::About, "About Mosaic Studio") {
-                        chosen = Some(Command::About);
-                        ui.close();
+                    for command in [Command::Documentation, Command::About] {
+                        if self.command_button(ui, command, command.title()) {
+                            chosen = Some(command);
+                            ui.close();
+                        }
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -186,6 +245,10 @@ impl Studio {
                         ui.spinner();
                         ui.label(progress);
                     }
+                    None if self.core.state().busy => {
+                        ui.spinner();
+                        ui.label("Working…");
+                    }
                     None => {
                         ui.label("Ready");
                     }
@@ -200,115 +263,32 @@ impl Studio {
         cancel.then_some(Command::Cancel)
     }
 
-    fn welcome(&self, ctx: &egui::Context) -> Option<Command> {
-        let mut validate = false;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let width = ui.available_width().min(680.0);
-                ui.vertical_centered(|ui| {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(width, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.add_space(32.0);
-                            ui.horizontal(|ui| {
-                                ui.add(egui::Image::new((self.logo.id(), Vec2::splat(52.0))));
-                                ui.vertical(|ui| {
-                                    ui.heading(
-                                        RichText::new("Welcome to Mosaic Studio").size(25.0),
-                                    );
-                                    ui.label(RichText::new(AUTHORS).weak());
-                                });
-                            });
-                            ui.add_space(18.0);
-                            ui.label("Check a project file against the installed Mosaic release.");
-                            ui.add_space(12.0);
-                            let enabled = self
-                                .core
-                                .availability(Command::ValidateProject)
-                                .is_enabled();
-                            let button = egui::Button::new(
-                                RichText::new("    Validate Project…")
-                                    .color(Color32::WHITE)
-                                    .strong(),
-                            )
-                            .fill(ORANGE)
-                            .stroke(egui::Stroke::NONE);
-                            let response = ui.add_enabled(enabled, button);
-                            let center =
-                                egui::pos2(response.rect.left() + 11.0, response.rect.center().y);
-                            paint_icon(
-                                ui,
-                                egui::Rect::from_center_size(center, Vec2::splat(15.0)),
-                                Command::ValidateProject,
-                                Color32::WHITE,
-                            );
-                            if response.has_focus() {
-                                let rect = response.rect.shrink2(egui::vec2(5.0, 3.0));
-                                ui.painter().line_segment(
-                                    [rect.left_bottom(), rect.right_bottom()],
-                                    egui::Stroke::new(1.0_f32, Color32::WHITE),
-                                );
-                            }
-                            if response.clicked() {
-                                validate = true;
-                            }
-                            ui.add_space(24.0);
-                            ui.separator();
-                            ui.add_space(12.0);
-                            ui.heading("Project validation");
-                            match &self.core.state().result {
-                                Some(ValidationResult::Valid { path, name }) => {
-                                    ui.label(RichText::new("Valid project").strong());
-                                    ui.label(name);
-                                    ui.label(path.display().to_string());
-                                }
-                                Some(ValidationResult::Failed { path, error }) => {
-                                    ui.label(
-                                        RichText::new("Validation failed")
-                                            .color(ui.visuals().error_fg_color),
-                                    );
-                                    ui.label(path.display().to_string());
-                                    ui.label(error);
-                                }
-                                Some(ValidationResult::Cancelled) => {
-                                    ui.label("Validation cancelled");
-                                }
-                                None => {
-                                    ui.label(
-                                        RichText::new(
-                                            "No project has been validated in this session.",
-                                        )
-                                        .weak(),
-                                    );
-                                }
-                            }
-                        },
-                    );
+    fn error_bar(&mut self, ctx: &egui::Context) {
+        if let Some(error) = &self.core.state().error {
+            let mut dismiss = false;
+            egui::TopBottomPanel::top("project-error").show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                    dismiss = ui.button("Dismiss").clicked();
                 });
             });
-        });
-        validate.then_some(Command::ValidateProject)
+            if dismiss {
+                self.core.dismiss_error();
+            }
+        }
     }
 
-    fn details(&self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.heading("Details");
-            ui.separator();
-            ui.label("Session");
-            ui.label("Project validation is read-only.");
-            if let Some(result) = &self.core.state().result {
-                match result {
-                    ValidationResult::Valid { path, .. }
-                    | ValidationResult::Failed { path, .. } => {
-                        ui.label(path.display().to_string());
-                    }
-                    ValidationResult::Cancelled => {
-                        ui.label("Cancelled");
-                    }
-                }
-            }
+    fn about_content(&self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add(egui::Image::new((self.logo.id(), Vec2::splat(44.0))));
+            ui.vertical(|ui| {
+                ui.heading("Mosaic Studio");
+                ui.label(format!("Version {VERSION}"));
+            });
         });
+        ui.add_space(6.0);
+        ui.label(AUTHORS);
+        ui.hyperlink_to("bozi.no", "https://bozi.no");
     }
 
     fn about(&mut self, ctx: &egui::Context) {
@@ -316,11 +296,7 @@ impl Studio {
             let mut close = false;
             egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
                 ui.set_max_width(360.0);
-                ui.heading("About Mosaic Studio");
-                ui.add_space(8.0);
-                ui.label(format!("Mosaic Studio {VERSION}"));
-                ui.label(AUTHORS);
-                ui.hyperlink_to("bozi.no", "https://bozi.no");
+                self.about_content(ui);
                 ui.add_space(12.0);
                 close = ui.button("Close").clicked();
             });
@@ -333,6 +309,8 @@ impl Studio {
     fn keyboard(&self, ctx: &egui::Context) -> Option<Command> {
         if self.about
             || self.palette.is_some()
+            || self.creation.is_some()
+            || self.settings.is_some()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
         {
             return None;
@@ -386,15 +364,33 @@ impl eframe::App for Studio {
             }
         }
         self.core.drain();
-        let theme = self.core.state().theme;
+        if self.quitting && !self.core.state().shutting_down() {
+            self.quitting = false;
+        }
+        if ctx.input(|i| i.viewport().close_requested()) || self.quitting {
+            if self.core.request_shutdown() {
+                if self.quitting {
+                    self.quitting = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            } else {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+        }
+        let theme = match self.core.state().theme {
+            Theme::System => ctx.system_theme().unwrap_or(egui::Theme::Light),
+            Theme::Light => egui::Theme::Light,
+            Theme::Dark => egui::Theme::Dark,
+        };
         if self.applied_theme != Some(theme) {
             let mut visuals = match theme {
-                Theme::Light => egui::Visuals::light(),
-                Theme::Dark => egui::Visuals::dark(),
+                egui::Theme::Light => egui::Visuals::light(),
+                egui::Theme::Dark => egui::Visuals::dark(),
             };
             let (selection, text) = match theme {
-                Theme::Light => (Color32::from_gray(205), Color32::from_gray(20)),
-                Theme::Dark => (Color32::from_gray(75), Color32::WHITE),
+                egui::Theme::Light => (Color32::from_gray(205), Color32::from_gray(20)),
+                egui::Theme::Dark => (Color32::from_gray(75), Color32::WHITE),
             };
             visuals.selection.bg_fill = selection;
             visuals.selection.stroke = egui::Stroke::new(1.0_f32, text);
@@ -411,29 +407,30 @@ impl eframe::App for Studio {
         if let Some(command) = menu.or(status) {
             self.dispatch(command, ctx, frame);
         }
-        if self.core.state().details_visible {
-            if ctx.content_rect().width() < 700.0 {
-                egui::TopBottomPanel::bottom("details-narrow")
-                    .resizable(true)
-                    .default_height(110.0)
-                    .max_height(ctx.content_rect().height() * 0.35)
-                    .show(ctx, |ui| self.details(ui));
-            } else {
-                egui::SidePanel::right("details")
-                    .resizable(true)
-                    .default_width(220.0)
-                    .min_width(140.0)
-                    .max_width(ctx.content_rect().width() * 0.35)
-                    .show(ctx, |ui| self.details(ui));
+        self.error_bar(ctx);
+        if self.core.state().project.is_some() {
+            self.workspace(ctx);
+        } else if let Some(action) = self.welcome(ctx) {
+            match action {
+                onboarding::WelcomeAction::Command(command) => self.dispatch(command, ctx, frame),
+                onboarding::WelcomeAction::Open(path) => self.core.open_recent(path),
+                onboarding::WelcomeAction::Locate(path) => {
+                    if let Some(Effect::PickProject { request }) = self.core.locate_recent(path) {
+                        self.pick_project(ctx, frame, request, "Locate Project");
+                    }
+                }
             }
         }
-        if let Some(command) = self.welcome(ctx) {
-            self.dispatch(command, ctx, frame);
-        }
+        self.creation(ctx, frame);
+        self.settings(ctx);
         self.about(ctx);
         if let Some(command) = self.palette(ctx) {
             self.dispatch(command, ctx, frame);
         }
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        false
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

@@ -16,7 +16,9 @@ pub struct Manifest {
     pub(crate) include_in_prod: bool,
     pub(crate) license: String,
     pub(crate) license_file: PathBuf,
-    pub(crate) app: Application,
+    pub(crate) app: Option<Application>,
+    pub(crate) draft: bool,
+    pub(crate) service_refs: Vec<ServiceRef>,
     pub(crate) services: Vec<Service>,
     pub(crate) profiles: BTreeMap<String, Profile>,
 }
@@ -63,8 +65,22 @@ impl Manifest {
         &self.license_file
     }
 
+    /// Application for bundles that contain one
+    pub fn application(&self) -> Option<&Application> {
+        self.app.as_ref()
+    }
+
+    /// Legacy access for callers that require an application
     pub fn app(&self) -> &Application {
-        &self.app
+        self.app.as_ref().expect("bundle has no application")
+    }
+
+    pub fn is_draft(&self) -> bool {
+        self.draft
+    }
+
+    pub fn service_refs(&self) -> &[ServiceRef] {
+        &self.service_refs
     }
 
     pub fn services(&self) -> &[Service] {
@@ -73,6 +89,21 @@ impl Manifest {
 
     pub fn profiles(&self) -> &BTreeMap<String, Profile> {
         &self.profiles
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ServiceRef {
+    pub(crate) bundle: String,
+    pub(crate) service: String,
+}
+
+impl ServiceRef {
+    pub fn bundle(&self) -> &str {
+        &self.bundle
+    }
+    pub fn service(&self) -> &str {
+        &self.service
     }
 }
 
@@ -204,6 +235,7 @@ impl Profile {
 pub enum BuildSystem {
     Cmake,
     Cargo,
+    Python,
 }
 
 impl BuildSystem {
@@ -211,6 +243,7 @@ impl BuildSystem {
         match self {
             Self::Cmake => "cmake",
             Self::Cargo => "cargo",
+            Self::Python => "python",
         }
     }
 }

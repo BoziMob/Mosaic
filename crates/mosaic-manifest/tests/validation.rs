@@ -170,7 +170,7 @@ fn rejects_invalid_fields_with_field_context() {
         ("/schema_version", json!(true), "schema_version"),
         ("/schema_version", json!(1.0), "schema_version"),
         ("/schema_version", json!("1"), "schema_version"),
-        ("/schema_version", json!(2), "schema_version"),
+        ("/schema_version", json!(3), "schema_version"),
         ("/enabled", json!(1), "enabled"),
         ("/enabled", json!("true"), "enabled"),
         ("/id", json!("../app"), "id"),
@@ -576,4 +576,44 @@ fn discovered_bundles_and_manifests_must_stay_inside_apps() {
             .to_string()
             .contains("regular file")
     );
+}
+
+#[test]
+fn v2_supports_drafts_service_only_and_shared_references() {
+    let temp = TempDir::new().unwrap();
+    let apps = temp.path();
+    let mut owner = Bundle::new(apps, "owner");
+    owner.data["schema_version"] = json!(2);
+    owner.data["id"] = json!("owner");
+    owner.data.as_object_mut().unwrap().remove("app");
+    owner.write();
+    let mut consumer = Bundle::new(apps, "consumer");
+    consumer.data["schema_version"] = json!(2);
+    consumer.data["id"] = json!("consumer");
+    consumer.data.as_object_mut().unwrap().remove("services");
+    consumer.data["service_refs"] = json!([{"bundle":"owner","service":"worker"}]);
+    consumer.write();
+    let manifests = load_manifests(apps).unwrap();
+    assert!(
+        manifests
+            .iter()
+            .find(|m| m.id() == "owner")
+            .unwrap()
+            .application()
+            .is_none()
+    );
+    consumer.data["service_refs"][0]["service"] = json!("missing");
+    consumer.write();
+    assert!(
+        load_manifests(apps)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown service")
+    );
+    let mut draft = Bundle::new(apps, "draft");
+    draft.data["schema_version"] = json!(2);
+    draft.data["draft"] = json!(true);
+    draft.data.as_object_mut().unwrap().remove("app");
+    draft.data.as_object_mut().unwrap().remove("services");
+    assert!(draft.load().is_draft());
 }

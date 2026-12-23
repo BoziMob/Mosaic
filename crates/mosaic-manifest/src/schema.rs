@@ -88,3 +88,27 @@ pub fn manifest_schema() -> Value {
     schema["title"] = json!("Mosaic application manifest v1");
     schema
 }
+
+/// Return the v2 schema for applications, services and incomplete bundles
+pub fn manifest_v2_schema() -> Value {
+    let mut schema = manifest_schema();
+    schema["title"] = json!("Mosaic bundle manifest v2");
+    schema["properties"]["schema_version"] = json!({"const": 2});
+    schema["properties"]["app"] =
+        json!({"oneOf": [schema["properties"]["app"].clone(), {"type": "null"}]});
+    schema["properties"]["draft"] = json!({"type": "boolean", "default": false});
+    schema["properties"]["service_refs"] = json!({
+        "type": "array", "uniqueItems": true, "default": [],
+        "items": object(json!({"bundle": patterned(validate::ID_PATTERN), "service": patterned(validate::ID_PATTERN)}), &["bundle", "service"])
+    });
+    schema["properties"]["services"]["items"]["properties"]["build_system"] =
+        json!({"type": "string", "enum": ["cmake", "cargo", "python"]});
+    let required = schema["required"].as_array_mut().unwrap();
+    required.retain(|field| field != "app");
+    schema["allOf"] = json!([{
+        "if": {"properties": {"draft": {"const": true}}, "required": ["draft"]},
+        "then": {"properties": {"app": {"type": "null"}, "services": {"maxItems": 0}, "service_refs": {"maxItems": 0}}},
+        "else": {"anyOf": [{"required": ["app"], "properties": {"app": {"type": "object"}}}, {"required": ["services"], "properties": {"services": {"minItems": 1}}}]}
+    }]);
+    schema
+}

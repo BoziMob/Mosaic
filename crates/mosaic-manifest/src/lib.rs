@@ -7,8 +7,10 @@ mod schema;
 mod validate;
 
 pub use json::parse as parse_json;
-pub use model::{Application, BuildSystem, Crate, Manifest, Profile, Service, Start, UiToolkit};
-pub use schema::manifest_schema;
+pub use model::{
+    Application, BuildSystem, Crate, Manifest, Profile, Service, ServiceRef, Start, UiToolkit,
+};
+pub use schema::{manifest_schema, manifest_v2_schema};
 
 use std::{
     collections::BTreeMap,
@@ -114,6 +116,26 @@ pub fn load_manifests(apps_dir: &Path) -> Result<Vec<Manifest>, ManifestError> {
             }
         }
         manifests.push(manifest);
+    }
+    for manifest in &manifests {
+        for reference in manifest.service_refs() {
+            if !manifests.iter().any(|owner| {
+                owner.id() == reference.bundle()
+                    && owner
+                        .services()
+                        .iter()
+                        .any(|service| service.id() == reference.service())
+            }) {
+                return Err(ManifestError::new(
+                    manifest.manifest_path(),
+                    format!(
+                        "service_refs: unknown service {}/{}",
+                        reference.bundle(),
+                        reference.service()
+                    ),
+                ));
+            }
+        }
     }
     Ok(manifests)
 }

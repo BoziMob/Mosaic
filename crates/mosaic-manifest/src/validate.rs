@@ -8,7 +8,9 @@ use std::{
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::{Application, BuildSystem, Manifest, Profile, Service, Start, UiToolkit, cargo_lock};
+use crate::{
+    Application, BuildSystem, Manifest, Profile, Service, ServiceRef, Start, UiToolkit, cargo_lock,
+};
 
 type Validation<T> = Result<T, String>;
 
@@ -37,8 +39,8 @@ pub(crate) fn manifest(path: &Path, data: &Value) -> Validation<Manifest> {
     let schema_version = object.required("schema_version", |value| {
         value
             .as_u64()
-            .filter(|&version| version == SCHEMA_VERSION)
-            .ok_or("expected schema version 1".into())
+            .filter(|&version| version == 1 || version == 2)
+            .ok_or("expected schema version 1 or 2".into())
     })?;
     let id = object.required("id", |value| pattern(value, &ID, "invalid identifier"))?;
     let name = object.required("name", text_owned)?;
@@ -51,16 +53,57 @@ pub(crate) fn manifest(path: &Path, data: &Value) -> Validation<Manifest> {
     let license_file = object.required("license_file", |value| {
         bundle_path(bundle, value, Path::is_file, "file")
     })?;
-    let app = application(bundle, object.take_required("app")?)?;
+    let (app, draft, service_refs) = if schema_version == 1 {
+        (
+            Some(application(bundle, object.take_required("app")?)?),
+            false,
+            Vec::new(),
+        )
+    } else {
+        let app = object
+            .optional("app", |value| {
+                if value.is_null() {
+                    Ok(None)
+                } else {
+                    application(bundle, value).map(Some)
+                }
+            })?
+            .flatten();
+        let draft = object.optional("draft", boolean)?.unwrap_or(false);
+        let refs = object
+            .optional("service_refs", |value| {
+                list(value, |entry| {
+                    let mut reference = Object::new(entry, "service reference".into())?;
+                    let bundle =
+                        reference.required("bundle", |v| pattern(v, &ID, "invalid identifier"))?;
+                    let service =
+                        reference.required("service", |v| pattern(v, &ID, "invalid identifier"))?;
+                    reference.finish()?;
+                    Ok(ServiceRef { bundle, service })
+                })
+            })?
+            .unwrap_or_default();
+        let unique: BTreeSet<_> = refs.iter().collect();
+        if unique.len() != refs.len() {
+            return Err("manifest.service_refs: duplicate reference".into());
+        }
+        (app, draft, refs)
+    };
     let services = object
         .optional("services", array)?
         .unwrap_or_default()
         .iter()
         .enumerate()
-        .map(|(index, value)| service(bundle, value, index))
+        .map(|(index, value)| service(bundle, value, index, schema_version))
         .collect::<Validation<Vec<_>>>()?;
     let profiles = object.optional("profiles", profiles)?.unwrap_or_default();
     object.finish()?;
+    if schema_version == 2 {
+        let empty = app.is_none() && services.is_empty();
+        if draft != empty || (draft && !service_refs.is_empty()) {
+            return Err("manifest.draft: only empty bundles must be marked as drafts".into());
+        }
+    }
 
     let mut ids = BTreeSet::new();
     let mut units = BTreeSet::new();
@@ -90,6 +133,8 @@ pub(crate) fn manifest(path: &Path, data: &Value) -> Validation<Manifest> {
         license,
         license_file,
         app,
+        draft,
+        service_refs,
         services,
         profiles,
     })
@@ -134,7 +179,7 @@ fn application(bundle: &Path, data: &Value) -> Validation<Application> {
     })
 }
 
-fn service(bundle: &Path, data: &Value, index: usize) -> Validation<Service> {
+fn service(bundle: &Path, data: &Value, index: usize, version: u64) -> Validation<Service> {
     let field = format!("manifest.services[{index}]");
     let mut object = Object::new(data, field.clone())?;
     let source_dir = object.required("source_dir", |value| {
@@ -172,10 +217,23 @@ fn service(bundle: &Path, data: &Value, index: usize) -> Validation<Service> {
     let notifications = object
         .optional("notifications", boolean)?
         .unwrap_or_default();
+    let declared_system = if version == 2 {
+        object.optional("build_system", |value| match value.as_str() {
+            Some("cmake") => Ok(BuildSystem::Cmake),
+            Some("cargo") => Ok(BuildSystem::Cargo),
+            Some("python") => Ok(BuildSystem::Python),
+            _ => Err("expected cmake, cargo or python".into()),
+        })?
+    } else {
+        None
+    };
     object.finish()?;
 
-    let (build_system, crates) = build_system(bundle, &source_dir, qt)
+    let (build_system, crates) = build_system(bundle, &source_dir, qt, version)
         .map_err(|error| format!("{field}.source_dir: {error}"))?;
+    if declared_system.is_some_and(|system| system != build_system) {
+        return Err(format!("{field}.build_system: does not match source files"));
+    }
     if notifications {
         check_notification_units(&unit).map_err(|error| format!("{field}.{error}"))?;
     }
@@ -197,10 +255,19 @@ fn build_system(
     bundle: &Path,
     source: &Path,
     qt: bool,
+    version: u64,
 ) -> Validation<(BuildSystem, Vec<crate::Crate>)> {
     let cmake = source.join("CMakeLists.txt");
     let cargo = source.join("Cargo.toml");
     let lock = source.join("Cargo.lock");
+    let python = source.join("pyproject.toml");
+    if version == 2 && python.is_file() {
+        if cmake.is_file() || cargo.is_file() || qt {
+            return Err("Python services cannot use CMake, Cargo or Qt".into());
+        }
+        check_build_file(bundle, &python)?;
+        return Ok((BuildSystem::Python, Vec::new()));
+    }
     match (cmake.is_file(), cargo.is_file()) {
         (true, false) => {
             check_build_file(bundle, &cmake)?;

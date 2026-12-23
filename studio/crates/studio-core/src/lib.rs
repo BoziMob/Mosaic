@@ -2,12 +2,13 @@
 mod state;
 pub mod storage;
 mod tasks;
+pub mod terminal;
 mod workflows;
 pub mod workspace;
 
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 
-pub use mosaic_project::{Profile, Template};
+pub use mosaic_project::{Profile, Selection, Template};
 pub use storage::{RecentProject, Theme};
 pub use workflows::ProjectSession;
 pub use workspace::Workspace;

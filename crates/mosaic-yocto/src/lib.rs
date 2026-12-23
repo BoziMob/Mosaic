@@ -7,7 +7,7 @@ pub use builder::{configure, stage_images};
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use mosaic_manifest::Manifest;
 
 /// Render and replace a generated-only layer directory.
@@ -19,17 +19,79 @@ pub fn generate_layers(
     output: &Path,
     rust_clients_dir: &Path,
 ) -> Result<()> {
+    let selected = manifests
+        .iter()
+        .filter(|m| m.enabled())
+        .map(|m| m.id().to_owned())
+        .collect::<Vec<_>>();
+    generate_selected_layers(manifests, &selected, false, output, rust_clients_dir)
+}
+
+/// Generate only selected bundles and the services they reference
+pub fn generate_selected_layers(
+    manifests: &[Manifest],
+    selected: &[String],
+    production: bool,
+    output: &Path,
+    rust_clients_dir: &Path,
+) -> Result<()> {
     let mut enabled: Vec<_> = manifests
         .iter()
-        .filter(|manifest| manifest.enabled())
+        .filter(|m| selected.iter().any(|id| id == m.id()))
         .collect();
-    enabled.sort_by_key(|manifest| manifest.id());
-
-    let mut files = Vec::new();
+    enabled.sort_by_key(|m| m.id());
+    let mut needed = std::collections::BTreeSet::new();
     for manifest in &enabled {
-        files.push(render::application(manifest)?);
-        let mut services: Vec<_> = manifest.services().iter().collect();
-        services.sort_by_key(|service| service.id());
+        if !manifest.enabled() || (production && !manifest.include_in_prod()) {
+            bail!("bundle {} is not eligible for this build", manifest.id());
+        }
+        if manifest.is_draft() {
+            bail!("bundle {} is an incomplete draft", manifest.id());
+        }
+        for reference in manifest.service_refs() {
+            let Some(owner) = manifests.iter().find(|m| m.id() == reference.bundle()) else {
+                bail!(
+                    "bundle {} references unknown bundle {}",
+                    manifest.id(),
+                    reference.bundle()
+                );
+            };
+            if !owner.enabled() || (production && !owner.include_in_prod()) {
+                bail!(
+                    "bundle {} references ineligible bundle {}",
+                    manifest.id(),
+                    owner.id()
+                );
+            }
+            if !owner
+                .services()
+                .iter()
+                .any(|s| s.id() == reference.service())
+            {
+                bail!(
+                    "bundle {} references unknown service {}/{}",
+                    manifest.id(),
+                    owner.id(),
+                    reference.service()
+                );
+            }
+            needed.insert((owner.id(), reference.service()));
+        }
+    }
+    let mut files = Vec::new();
+    let mut owners: Vec<_> = manifests.iter().collect();
+    owners.sort_by_key(|m| m.id());
+    for manifest in owners {
+        let selected = enabled.iter().any(|m| m.id() == manifest.id());
+        if selected && manifest.application().is_some() {
+            files.push(render::application(manifest)?);
+        }
+        let mut services: Vec<_> = manifest
+            .services()
+            .iter()
+            .filter(|s| selected || needed.contains(&(manifest.id(), s.id())))
+            .collect();
+        services.sort_by_key(|s| s.id());
         for service in services {
             files.push(render::service(manifest, service, rust_clients_dir)?);
         }

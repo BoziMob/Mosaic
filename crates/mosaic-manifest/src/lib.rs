@@ -1,11 +1,13 @@
 //! Read and validate Mosaic application bundles without generating files.
 
 mod cargo_lock;
+mod infer;
 mod json;
 mod model;
 mod schema;
 mod validate;
 
+pub use infer::infer_manifest;
 pub use json::parse as parse_json;
 pub use model::{
     Application, BuildSystem, Crate, Manifest, Profile, Service, ServiceRef, Start, UiToolkit,
@@ -41,6 +43,24 @@ impl fmt::Display for ManifestError {
 }
 
 impl std::error::Error for ManifestError {}
+
+/// Validate proposed manifest data without changing the file
+pub fn validate_manifest_data(
+    path: &Path,
+    data: &serde_json::Value,
+) -> Result<Manifest, ManifestError> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| ManifestError::new(path, "manifest requires a bundle directory"))?;
+    let parent = parent
+        .canonicalize()
+        .map_err(|e| ManifestError::new(path, e.to_string()))?;
+    let path = parent.join(
+        path.file_name()
+            .ok_or_else(|| ManifestError::new(path, "manifest requires a filename"))?,
+    );
+    validate::manifest(&path, data).map_err(|error| ManifestError::new(&path, error))
+}
 
 /// Return a validated manifest with canonical absolute paths.
 pub fn load_manifest(path: &Path) -> Result<Manifest, ManifestError> {

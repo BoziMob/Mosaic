@@ -70,11 +70,6 @@ impl Manifest {
         self.app.as_ref()
     }
 
-    /// Legacy access for callers that require an application
-    pub fn app(&self) -> &Application {
-        self.app.as_ref().expect("bundle has no application")
-    }
-
     pub fn is_draft(&self) -> bool {
         self.draft
     }

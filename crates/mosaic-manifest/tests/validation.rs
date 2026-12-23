@@ -85,12 +85,21 @@ fn loads_existing_example_without_writes() {
     let service = &manifest.services()[0];
     assert_eq!(manifest.manifest_path(), path);
     assert_eq!(manifest.id(), "example-application");
-    assert_eq!(manifest.app().ui_toolkit(), UiToolkit::Widgets);
     assert_eq!(
-        manifest.app().source_dir(),
+        manifest.application().unwrap().ui_toolkit(),
+        UiToolkit::Widgets
+    );
+    assert_eq!(
+        manifest.application().unwrap().source_dir(),
         path.parent().unwrap().join("app")
     );
-    assert!(manifest.app().build_dependencies().is_empty());
+    assert!(
+        manifest
+            .application()
+            .unwrap()
+            .build_dependencies()
+            .is_empty()
+    );
     assert_eq!(service.id(), "telemetry");
     assert_eq!(service.build_system(), BuildSystem::Cmake);
     assert!(service.qt());
@@ -132,16 +141,22 @@ fn normalizes_units_and_preserves_order_and_arguments() {
     )
     .unwrap();
     let manifest = bundle.load();
-    assert_eq!(manifest.app().ui_toolkit(), UiToolkit::Quick);
     assert_eq!(
-        manifest.app().arguments(),
+        manifest.application().unwrap().ui_toolkit(),
+        UiToolkit::Quick
+    );
+    assert_eq!(
+        manifest.application().unwrap().arguments(),
         ["--label", "two words", "", "newline\n"]
     );
     assert_eq!(
-        manifest.app().build_dependencies(),
+        manifest.application().unwrap().build_dependencies(),
         ["qtdeclarative-native", "qtbase", "qtbase"]
     );
-    assert_eq!(manifest.app().runtime_dependencies(), ["qtbase-plugins"]);
+    assert_eq!(
+        manifest.application().unwrap().runtime_dependencies(),
+        ["qtbase-plugins"]
+    );
     let service = &manifest.services()[0];
     assert_eq!(service.runtime_dependencies(), ["bash"]);
     assert!(!service.qt());
@@ -347,7 +362,7 @@ fn validates_disabled_bundles_and_loads_directory_order() {
     assert!(!manifests[0].enabled());
     assert!(manifests[0].services().is_empty());
     assert!(manifests[0].profiles().is_empty());
-    assert!(manifests[0].app().arguments().is_empty());
+    assert!(manifests[0].application().unwrap().arguments().is_empty());
     disabled.data["app"]["source_dir"] = json!("missing");
     disabled.write();
     assert!(
@@ -616,4 +631,24 @@ fn v2_supports_drafts_service_only_and_shared_references() {
     draft.data.as_object_mut().unwrap().remove("app");
     draft.data.as_object_mut().unwrap().remove("services");
     assert!(draft.load().is_draft());
+}
+
+#[test]
+fn inference_refreshes_source_evidence_and_preserves_metadata() {
+    let temp = TempDir::new().unwrap();
+    let bundle = temp.path().join("sample");
+    fs::create_dir_all(bundle.join("app")).unwrap();
+    fs::write(bundle.join("app/CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(Sample VERSION 1.2.3)\nqt_add_executable(first main.cpp)\nfind_package(Qt6 COMPONENTS Widgets)\n").unwrap();
+    let mut data = mosaic_manifest::infer_manifest(&bundle, None).unwrap();
+    assert_eq!(data["version"], "1.2.3");
+    assert_eq!(data["app"]["executable"], "first");
+    data["license"] = json!("MIT");
+    fs::write(
+        bundle.join("app/CMakeLists.txt"),
+        "add_executable(second main.cpp)\nQt6::Widgets\n",
+    )
+    .unwrap();
+    let updated = mosaic_manifest::infer_manifest(&bundle, Some(&data)).unwrap();
+    assert_eq!(updated["app"]["executable"], "second");
+    assert_eq!(updated["license"], "MIT");
 }

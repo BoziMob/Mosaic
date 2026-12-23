@@ -36,22 +36,15 @@ impl BuildInternal {
             profile: self.profile,
             targets: self.targets,
         };
-        let resolved = mosaic_project::open(&project, &selection)?;
+        let (resolved, manifests) = mosaic_project::open_with_manifests(&project, &selection)?;
         let profile = match resolved.profile {
             Profile::Dev => "dev",
             Profile::Prod => "prod",
         };
-        let apps = project.join("apps");
-        let manifests = if apps.exists() {
-            mosaic_manifest::load_manifests(&apps)?
-                .into_iter()
-                .filter(|m| resolved.bundles.iter().any(|id| id == m.id()))
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        mosaic_yocto::generate_layers(
+        mosaic_yocto::generate_selected_layers(
             &manifests,
+            &resolved.bundles,
+            resolved.profile == Profile::Prod,
             &build.join("generated/meta-mosaic-apps"),
             &framework.join("shell/rust"),
         )?;

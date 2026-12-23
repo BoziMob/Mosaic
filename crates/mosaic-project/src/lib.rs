@@ -82,11 +82,27 @@ pub fn open(root: &Path, selection: &Selection) -> Result<ResolvedProject> {
     open_with_release(root, selection, RELEASE)
 }
 
+/// Open a project and return every validated bundle manifest, including disabled bundles.
+pub fn open_with_manifests(
+    root: &Path,
+    selection: &Selection,
+) -> Result<(ResolvedProject, Vec<mosaic_manifest::Manifest>)> {
+    resolve(root, selection, RELEASE)
+}
+
 pub(crate) fn open_with_release(
     root: &Path,
     selection: &Selection,
     release: &str,
 ) -> Result<ResolvedProject> {
+    resolve(root, selection, release).map(|(project, _)| project)
+}
+
+fn resolve(
+    root: &Path,
+    selection: &Selection,
+    release: &str,
+) -> Result<(ResolvedProject, Vec<mosaic_manifest::Manifest>)> {
     let root = root.canonicalize().context("locating project directory")?;
     let path = contained(&root, Path::new("mosaic-project.json"))?;
     let mut data = read_json(&path)?;
@@ -138,13 +154,17 @@ pub(crate) fn open_with_release(
         }
         selection.targets.clone()
     };
-    let bundles = load_bundles(&root, &project, selection.profile)?;
-    Ok(ResolvedProject {
-        project,
-        profile: selection.profile,
-        targets,
-        bundles,
-    })
+    let manifests = project_manifests(&root)?;
+    let bundles = selected_bundles(&manifests, &project, selection.profile)?;
+    Ok((
+        ResolvedProject {
+            project,
+            profile: selection.profile,
+            targets,
+            bundles,
+        },
+        manifests,
+    ))
 }
 
 fn read_json(path: &Path) -> Result<Value> {
@@ -282,8 +302,11 @@ fn validate_project(root: &Path, project: &Project) -> Result<()> {
     Ok(())
 }
 
-fn load_bundles(root: &Path, project: &Project, profile: Profile) -> Result<Vec<String>> {
-    let manifests = project_manifests(root)?;
+fn selected_bundles(
+    manifests: &[mosaic_manifest::Manifest],
+    project: &Project,
+    profile: Profile,
+) -> Result<Vec<String>> {
     if let Some(ids) = &project.bundles {
         for id in ids {
             ensure!(

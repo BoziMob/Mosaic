@@ -367,6 +367,9 @@ impl eframe::App for Studio {
         }
         self.core.drain();
         self.handle_close_request(ctx);
+        self.core
+            .set_system_dark(ctx.system_theme() == Some(egui::Theme::Dark));
+
         let theme = match self.core.state().theme {
             Theme::System => ctx.system_theme().unwrap_or(egui::Theme::Light),
             Theme::Light => egui::Theme::Light,

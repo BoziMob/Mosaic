@@ -70,7 +70,7 @@ digits, dots, plus signs, tildes and hyphens.
 The optional ``bundles`` list selects the IDs declared in bundle manifests.
 Omit it to select all enabled bundles, or use an empty list
 to select none. Bundles live under ``apps/<bundle>/mosaic-app.json``. See
-:doc:`applications` for the v1 manifest and source integration contract.
+:doc:`applications` for the manifest and source integration contract.
 
 Use ``--profile dev`` (the default) or ``--profile prod``. Disabled bundles
 are always excluded. Production additionally requires ``include_in_prod``.
@@ -90,6 +90,31 @@ Custom layers are project-relative directories containing ``conf/layer.conf``.
 Register a custom target in a layer using
 ``conf/machine/<target>.conf`` or ``conf/multiconfig/<target>.conf``.
 Project paths must remain inside the project, including after resolving symlinks.
+
+In Studio, project settings edit the metadata and hardware lists. Create a
+local layer to register its directory automatically, then add a target by
+selecting that layer and supplying the Yocto machine name. Studio writes a
+multiconfig that selects the supplied machine. Edit the generated configuration
+in the layer for advanced hardware settings. External layer registration is
+not available in Studio.
+
+Bundles and recovery
+~~~~~~~~~~~~~~~~~~~~
+
+Studio can create an application bundle using Qt Widgets or Qt Quick, adopt an
+existing CMake bundle under ``apps/``, or create an incomplete draft. Add a
+Rust, C++, Qt Core or Python service with a supplied systemd unit. A service
+can live in its own bundle. Shared services remain in their owning bundle and
+consumers refer to the owning bundle and service IDs. A build cannot select
+an incomplete draft.
+
+The bundle manifest controls inclusion for the whole bundle. Excluding it
+keeps its files available for editing. Rename updates project and variant
+selections and shared service references. Managed operations can be undone and
+redone. Removed content is kept under the project’s local ``.mosaic/trash/``
+until explicitly discarded. Changes made outside Studio can prevent undo from
+overwriting a file. Save validates the draft and preserves the previous file
+when validation fails or the file changed externally.
 
 Variants
 --------
@@ -125,15 +150,16 @@ standard output.
 
    mosaic schema project > project.schema.json
    mosaic schema variant > variant.schema.json
-   mosaic schema manifest > manifest.schema.json
+   mosaic schema manifest > manifest-v1.schema.json
+   mosaic schema manifest-v2 > manifest-v2.schema.json
 
 Schemas describe JSON structure. Use project validation as well to check
 release compatibility, filesystem paths, bundle references and contents.
-Unknown fields are rejected in v1 project, variant and manifest objects.
+Unknown fields are rejected in project, variant and manifest objects.
 Manifest profile settings remain application-defined JSON objects. Manifest
 validation also checks build files, license files, unit files and duplicate IDs.
-Each v1 bundle requires an application. Optional services belong to that
-bundle. Empty or service-only bundles require a future manifest format.
+Each v1 bundle requires an application. The v2 manifest also supports
+service-only bundles, explicit incomplete drafts and shared service references.
 Add new fields only when the corresponding schema version supports them.
 
 Run the following command to upgrade explicitly.

@@ -39,7 +39,7 @@ fn new_validate_schema_and_clone() {
             assert_eq!(value["project"]["name"], "Kitchen");
         }
     }
-    for schema in ["project", "variant", "manifest"] {
+    for schema in ["project", "variant", "manifest", "manifest-v2"] {
         let output = mosaic(&["schema", schema], root);
         assert!(output.status.success(), "{output:?}");
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

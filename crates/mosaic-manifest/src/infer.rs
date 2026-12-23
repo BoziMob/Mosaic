@@ -166,7 +166,17 @@ pub fn infer_manifest(bundle: &Path, existing: Option<&Value>) -> Result<Value, 
             let current = object.entry("services").or_insert_with(|| json!([]));
             if let Some(current) = current.as_array_mut() {
                 for service in services {
-                    if let Some(previous) = current.iter_mut().find(|s| s["id"] == service["id"]) {
+                    // IDs can be renamed independently of their source directories.
+                    let source = bundle
+                        .join(service["source_dir"].as_str().unwrap())
+                        .canonicalize()
+                        .ok();
+                    if let Some(previous) = current.iter_mut().find(|s| {
+                        s["source_dir"]
+                            .as_str()
+                            .and_then(|path| bundle.join(path).canonicalize().ok())
+                            .is_some_and(|path| Some(path) == source)
+                    }) {
                         if let Some(detected) = service["build_dependencies"].as_array() {
                             let mut dependencies = previous["build_dependencies"]
                                 .as_array()

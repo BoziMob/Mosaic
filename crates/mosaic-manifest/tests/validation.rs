@@ -666,3 +666,33 @@ fn inference_uses_installed_cmake_name() {
     let updated = mosaic_manifest::infer_manifest(temp.path(), Some(&data)).unwrap();
     assert_eq!(updated["app"]["executable"], "installed");
 }
+
+#[test]
+fn inference_preserves_renamed_service_ids() {
+    let temp = TempDir::new().unwrap();
+    let bundle = temp.path();
+    let source = bundle.join("services/sensor");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(bundle.join("LICENSE"), "MIT").unwrap();
+    fs::write(source.join("CMakeLists.txt"), "project(sensor)").unwrap();
+    fs::write(
+        source.join("sensor.service"),
+        "[Service]\nExecStart=/usr/bin/sensor\n",
+    )
+    .unwrap();
+    let original = json!({
+        "schema_version": 2, "id": "backend", "name": "Backend", "version": "1.0",
+        "enabled": true, "include_in_prod": true, "license": "MIT", "license_file": "LICENSE",
+        "services": [{"id": "telemetry", "source_dir": "services/sensor",
+            "unit": "services/sensor/sensor.service", "start": "boot"}]
+    });
+    let generated = mosaic_manifest::infer_manifest(bundle, Some(&original)).unwrap();
+    assert_eq!(generated["services"].as_array().unwrap().len(), 1);
+    assert_eq!(generated["services"][0]["id"], "telemetry");
+    let path = bundle.join("mosaic-app.json");
+    fs::write(&path, serde_json::to_vec(&generated).unwrap()).unwrap();
+    assert_eq!(
+        load_manifest(&path).unwrap().services()[0].id(),
+        "telemetry"
+    );
+}

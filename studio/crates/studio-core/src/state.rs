@@ -52,7 +52,7 @@ impl Command {
     pub fn title(self) -> &'static str {
         match self {
             Self::NewProject => "New Project",
-            Self::NewExample => "Minimal Example",
+            Self::NewExample => "New From Template",
             Self::OpenProject => "Open Project",
             Self::CloseProject => "Close Project",
             Self::CloseTab => "Close Tab",

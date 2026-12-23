@@ -343,16 +343,20 @@ impl Studio {
     }
 
     fn about_content(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.add(egui::Image::new((self.logo.id(), Vec2::splat(44.0))));
-            ui.vertical(|ui| {
-                ui.heading("Mosaic Studio");
-                ui.label(format!("Version {VERSION}"));
+        egui::Frame::new()
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Image::new((self.logo.id(), Vec2::splat(44.0))));
+                    ui.vertical(|ui| {
+                        ui.heading("Mosaic Studio");
+                        ui.label(format!("Version {VERSION}"));
+                    });
+                });
+                ui.add_space(6.0);
+                ui.label(AUTHORS);
+                ui.hyperlink_to("bozi.no", "https://bozi.no");
             });
-        });
-        ui.add_space(6.0);
-        ui.label(AUTHORS);
-        ui.hyperlink_to("bozi.no", "https://bozi.no");
     }
 
     fn about(&mut self, ctx: &egui::Context) {

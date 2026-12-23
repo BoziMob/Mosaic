@@ -187,47 +187,60 @@ impl Studio {
 
     fn menu(&self, ctx: &egui::Context) -> Option<Command> {
         let mut chosen = None;
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.menu_button("File", |ui| {
-                    for (command, label) in [
-                        (Command::NewProject, "New Project…"),
-                        (Command::OpenProject, "Open Project…"),
-                        (Command::CloseProject, "Close Project"),
-                        (Command::ValidateProject, "Validate Project…"),
-                    ] {
-                        if self.command_button(ui, command, label) {
-                            chosen = Some(command);
-                            ui.close();
-                        }
-                    }
-                });
-                ui.menu_button("View", |ui| {
-                    for command in [
-                        Command::CommandPalette,
-                        Command::ToggleTheme,
-                        Command::ToggleDetails,
-                        Command::Settings,
-                    ] {
-                        if self.command_button(ui, command, command.title()) {
-                            chosen = Some(command);
-                            ui.close();
-                        }
-                    }
-                });
-                ui.menu_button("Help", |ui| {
-                    for command in [Command::Documentation, Command::About] {
-                        if self.command_button(ui, command, command.title()) {
-                            chosen = Some(command);
-                            ui.close();
-                        }
-                    }
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(VERSION).small().weak());
-                });
+        egui::TopBottomPanel::top("menu")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::side_top_panel(&ctx.style())
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
+            .show(ctx, |ui| {
+                egui::MenuBar::new()
+                    .style(|style: &mut egui::Style| {
+                        egui::containers::menu::menu_style(style);
+                        style.spacing.button_padding = egui::vec2(10.0, 4.0);
+                        style.spacing.item_spacing.x = 2.0;
+                        style.spacing.interact_size.y = 28.0;
+                    })
+                    .ui(ui, |ui| {
+                        ui.menu_button("File", |ui| {
+                            for (command, label) in [
+                                (Command::NewProject, "New Project…"),
+                                (Command::OpenProject, "Open Project…"),
+                                (Command::CloseProject, "Close Project"),
+                                (Command::ValidateProject, "Validate Project…"),
+                            ] {
+                                if self.command_button(ui, command, label) {
+                                    chosen = Some(command);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("View", |ui| {
+                            for command in [
+                                Command::CommandPalette,
+                                Command::ToggleTheme,
+                                Command::ToggleDetails,
+                                Command::Settings,
+                            ] {
+                                if self.command_button(ui, command, command.title()) {
+                                    chosen = Some(command);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("Help", |ui| {
+                            for command in [Command::Documentation, Command::About] {
+                                if self.command_button(ui, command, command.title()) {
+                                    chosen = Some(command);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(VERSION).small().weak());
+                        });
+                    });
             });
-        });
         chosen
     }
 

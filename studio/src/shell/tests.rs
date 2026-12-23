@@ -350,6 +350,37 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     text_position(&output, "Production");
     text_position(&output, "hello-world Manifest");
+
+    studio.core.workspace_mut().unwrap().explorer_visible = false;
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    let settings_tab = text_position(&output, "Project Settings");
+    let settings_close = text_position(&output, "×");
+    click(&ctx, settings_tab, &mut draw);
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(std::path::Path::new("mosaic-project.json"))
+    );
+    click(&ctx, settings_close, |ctx| studio.workspace(ctx));
+    let workspace = studio.core.workspace_mut().unwrap();
+    let manifest = std::path::Path::new("apps/hello-world/mosaic-app.json");
+    assert_eq!(workspace.tabs, [manifest]);
+    assert_eq!(workspace.active_tab.as_deref(), Some(manifest));
+
+    let narrow_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(340.0, 360.0));
+    let mut narrow_frame = || {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(narrow_rect),
+                ..Default::default()
+            },
+            |ctx| studio.workspace(ctx),
+        )
+    };
+    narrow_frame();
+    let output = narrow_frame();
+    assert!(narrow_rect.contains(text_position(&output, "Targets (1)")));
+    assert!(narrow_rect.contains(text_position(&output, "Production")));
 }
 
 #[test]

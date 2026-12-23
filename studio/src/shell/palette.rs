@@ -1,4 +1,4 @@
-use super::{paint_icon, shortcut_label};
+use super::{command_row, shortcut_label};
 use eframe::egui::{self, Vec2};
 use studio_core::{Command, Core};
 
@@ -79,44 +79,28 @@ impl Palette {
                         }
                         for (index, candidate) in commands.iter().copied().enumerate() {
                             let availability = core.availability(candidate);
-                            let label = egui::RichText::new(format!("    {}", candidate.title()))
-                                .size(12.0);
+                            let label = egui::RichText::new(candidate.title()).size(12.0);
                             let selected = index == self.selected;
                             let fill = if ui.visuals().dark_mode {
                                 egui::Color32::from_gray(65)
                             } else {
                                 egui::Color32::from_gray(215)
                             };
-                            let button = egui::Button::new(label)
-                                .fill(fill)
-                                .stroke(egui::Stroke::NONE)
-                                .selected(selected)
-                                .frame_when_inactive(selected)
-                                .shortcut_text(
-                                    egui::RichText::new(
-                                        shortcut_label(ui.ctx(), candidate).unwrap_or_default(),
-                                    )
-                                    .size(11.0),
-                                )
-                                .min_size(Vec2::new(ui.available_width(), 22.0));
-                            let response = ui.add_enabled(availability.is_enabled(), button);
-                            let center =
-                                egui::pos2(response.rect.left() + 11.0, response.rect.center().y);
-                            paint_icon(
-                                ui,
-                                egui::Rect::from_center_size(center, Vec2::splat(15.0)),
-                                candidate,
-                                ui.visuals().text_color(),
-                            );
+                            let shortcut = shortcut_label(ui.ctx(), candidate).unwrap_or_default();
+                            let width = ui.available_width();
+                            let response =
+                                command_row(ui, candidate, availability, label, |button| {
+                                    button
+                                        .fill(fill)
+                                        .stroke(egui::Stroke::NONE)
+                                        .selected(selected)
+                                        .frame_when_inactive(selected)
+                                        .shortcut_text(egui::RichText::new(shortcut).size(11.0))
+                                        .min_size(Vec2::new(width, 22.0))
+                                });
                             if index == self.selected && (up || down) {
                                 response.scroll_to_me(Some(egui::Align::Center));
                             }
-                            let response = match availability {
-                                studio_core::Availability::Disabled(reason) => {
-                                    response.on_disabled_hover_text(reason)
-                                }
-                                _ => response,
-                            };
                             if response.clicked() {
                                 command = Some(candidate);
                                 close = true;

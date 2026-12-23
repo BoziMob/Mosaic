@@ -1,9 +1,10 @@
 Mosaic Studio
 =============
 
-Mosaic Studio is a desktop tool for checking independent Mosaic projects.
-The current interface validates projects in read-only development mode.
-It does not yet edit workspaces or build images with Docker.
+Mosaic Studio is a desktop tool for creating, browsing and validating
+independent Mosaic projects. You can use these workflows on macOS and Linux
+without Docker. See :doc:`projects` for the project format and command-line
+build workflow.
 
 Start Studio
 ------------
@@ -15,31 +16,82 @@ From the Mosaic checkout, use a stable Rust toolchain to start Studio.
    cargo run --locked -p mosaic-studio
 
 On Linux, run Studio in a desktop session with D-Bus and an
-``xdg-desktop-portal`` file chooser backend for your desktop. The native
-file dialog uses the desktop portal.
+``xdg-desktop-portal`` file chooser backend for your desktop.
+
+Create or open a project
+------------------------
+
+From Welcome, choose **New Project…** or press **Cmd+N** on macOS or
+**Ctrl+N** on Linux. Enter a name and select a new or empty folder outside
+the Mosaic installation. Use **Empty project** for a scaffold, or **Hello World**
+for a scaffold with a sample application. **Minimal Example…** starts the
+creation dialog with **Hello World** selected.
+
+Choose **Open Project…** and select the project's ``mosaic-project.json``.
+Studio checks the project against its Mosaic release before opening it.
+Each Studio window holds one project, and a second instance reports an error
+if the same project is already open.
+
+Successfully opened projects appear under **Recent Projects**. Select a
+project row to open it. When a project path is unavailable, choose
+**Locate…** and select ``mosaic-project.json`` at its new location. Studio
+updates the recent entry after the project opens. Select **×** at the end
+of a row to remove the entry and keep the project files.
+
+Use the workspace
+-----------------
+
+Select **Project Settings** or a bundle manifest in the **Project** tree to
+open a read-only tab. Show or hide the tree with the Explorer icon at the
+left edge or **View > Toggle Project Explorer**. Use **Validation** in the
+status bar to show or hide the validation panel.
+
+The build configuration picker on the right of the project toolbar shows
+the active profile and target selection. Open it to choose **Development**
+or **Production** and to check individual targets or select **All targets**.
+
+Choose **File > Close Project** or press **Cmd+W** on macOS or **Ctrl+W** on
+Linux to save the local workspace and return to Welcome. Quitting Studio
+also saves the workspace. After an unexpected exit, Studio uses the last
+successfully saved layout. When you reopen the
+project, Studio restores open tabs, the active tab, expanded tree entries,
+panel sizes and visibility, selected targets, and the profile. Missing
+entries are dropped. If the saved workspace cannot be read, Studio opens
+with defaults and reports the problem.
+
+If saving fails while quitting, choose **Retry**, **Return to Studio**, or
+**Quit Without Saving**. Quitting without saving discards changes to the
+workspace layout.
+
+The project keeps this data in ``.mosaic/workspace.json`` and uses
+``.mosaic/studio.lock`` to coordinate access between instances. Keep the
+``.mosaic/`` directory out of version control.
 
 Validate a project
 ------------------
 
-1. Create or obtain an independent project as described in :doc:`projects`.
-2. Choose **File > Validate Project** or press **Cmd+O** on macOS or
-   **Ctrl+O** on Linux.
-3. Select the project's ``mosaic-project.json`` file. Studio checks the
-   project against the installed Mosaic release using the default development
-   profile.
-4. Look under **Project validation** for the result. A valid project shows
-   its name and path. A failure shows the path and an error message.
+Choose **File > Validate Project…** or press **Cmd+O** on macOS or **Ctrl+O**
+on Linux. Select a ``mosaic-project.json`` file to run a standalone check using
+the default development profile. Read the result
+under **Project Validation**. A successful check displays the project name
+and path. A failed check displays the path and diagnostic.
 
-Use **View > Toggle Details** to show the details panel and the selected
-path. **View > Toggle Theme** switches between light and dark appearances.
-Open **View > Command Palette** or press **Cmd+Shift+P** or
-**Ctrl+Shift+P**. Select a command and press **Enter** to run it.
+While validation runs, use **Cancel** in the task status bar to end the check.
+Studio shows **Validation cancelled** and makes **Validate Project** available
+again. Open **View > Command Palette**, or press **Cmd+Shift+P** on macOS or
+**Ctrl+Shift+P** on Linux, to find available commands. Select a command and
+press **Enter** to run it.
 
-Cancellation and command availability
--------------------------------------
+Preferences
+-----------
 
-While a validation is in progress, **Validate Project** is unavailable and
-**Cancel** is available in the task status bar. Cancel a running validation
-and check that the result shows **Validation cancelled**. Once the task ends,
-validation becomes available again and **Cancel** is disabled. Open the
-command palette while busy to check the same command availability there.
+Open **View > Settings** to search preferences, choose the appearance,
+change the global advanced-mode preference, or view keyboard assignments.
+Shortcut editing is disabled. **Reset Preferences…** restores preference
+defaults while keeping recent projects and per-project workspaces.
+**Clear Recent Projects…** clears only the recent-project list.
+
+Studio stores preferences and recent locations in ``studio.sqlite3`` beneath
+``~/Library/Application Support/mosaic-studio/`` on macOS and
+``$XDG_DATA_HOME/mosaic-studio/`` on Linux. If ``XDG_DATA_HOME`` is unset or
+relative, Linux uses ``~/.local/share/mosaic-studio/``.

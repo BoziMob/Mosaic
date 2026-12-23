@@ -1,5 +1,29 @@
 use super::*;
 use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
+use std::time::{Duration, Instant};
+use studio_core::{Profile, Template, ValidationResult};
+
+fn test_studio(ctx: &egui::Context) -> (Studio, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::with_store_path(dir.path().join("studio.sqlite3"), || {}).unwrap();
+    let mut studio = Studio::with_core(ctx, image::RgbaImage::new(1, 1), core);
+    finish_work(&mut studio);
+    (studio, dir)
+}
+
+fn finish_work(studio: &mut Studio) {
+    drain_work(studio);
+    assert_eq!(studio.core.state().error, None);
+}
+
+fn drain_work(studio: &mut Studio) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while studio.core.state().busy {
+        studio.core.drain();
+        assert!(Instant::now() < deadline, "Studio worker timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 fn frame(
     ctx: &egui::Context,
@@ -17,6 +41,10 @@ fn frame(
 }
 
 fn text_position(output: &egui::FullOutput, text: &str) -> Pos2 {
+    find_text_position(output, text).unwrap_or_else(|| panic!("text not found: {text}"))
+}
+
+fn find_text_position(output: &egui::FullOutput, text: &str) -> Option<Pos2> {
     fn find(shape: &egui::Shape, text: &str) -> Option<Pos2> {
         match shape {
             egui::Shape::Text(shape) if shape.galley.job.text.trim() == text => {
@@ -30,7 +58,6 @@ fn text_position(output: &egui::FullOutput, text: &str) -> Pos2 {
         .shapes
         .iter()
         .find_map(|shape| find(&shape.shape, text))
-        .unwrap_or_else(|| panic!("text not found: {text}"))
 }
 
 fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
@@ -83,7 +110,7 @@ fn menu_frame(
 #[test]
 fn file_menu_uses_shared_availability() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     let (output, _) = menu_frame(&studio, &ctx, vec![]);
     let file = text_position(&output, "File");
     let mut chosen = None;
@@ -115,7 +142,7 @@ fn file_menu_uses_shared_availability() {
 #[test]
 fn status_shows_progress_and_cancels_with_details_closed() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     let Some(Effect::PickProject { request }) = studio.core.execute(Command::ValidateProject)
     else {
         panic!("expected picker");
@@ -154,7 +181,7 @@ fn shortcut(
 #[test]
 fn shortcut_and_modal_respect_availability() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     assert_eq!(
         shortcut(&studio, &ctx, Key::O, Modifiers::COMMAND),
         Some(Command::ValidateProject)
@@ -169,7 +196,7 @@ fn shortcut_and_modal_respect_availability() {
 #[test]
 fn keyboard_palette_selects_only_available_commands() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     assert_eq!(
         shortcut(
             &studio,
@@ -198,7 +225,7 @@ fn keyboard_palette_selects_only_available_commands() {
     palette_frame(&mut studio, vec![key(Key::ArrowUp, Modifiers::NONE)]);
     assert_eq!(
         palette_frame(&mut studio, vec![key(Key::Enter, Modifiers::NONE)]),
-        Some(Command::ValidateProject)
+        Some(Command::NewProject)
     );
 
     studio.palette = Some(palette::Palette::default());
@@ -233,7 +260,7 @@ fn keyboard_palette_selects_only_available_commands() {
 #[test]
 fn clicking_outside_palette_dismisses_without_a_command() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     studio.palette = Some(palette::Palette::default());
     let mut command = None;
     let mut draw = |ctx: &egui::Context| command = studio.palette(ctx);
@@ -242,4 +269,373 @@ fn clicking_outside_palette_dismisses_without_a_command() {
     click(&ctx, egui::pos2(5.0, 650.0), &mut draw);
     assert_eq!(command, None);
     assert!(studio.palette.is_none());
+}
+
+#[test]
+fn project_workspace_restores_tabs_expansion_and_layout_controls() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    let project_file = project.join("mosaic-project.json");
+    let manifest = std::fs::read_to_string(&project_file).unwrap();
+    std::fs::write(
+        &project_file,
+        manifest.replace("\"qemu\"", "\"qemu\", \"raspberrypi4\""),
+    )
+    .unwrap();
+    studio.core.open_recent(project_file.clone());
+    finish_work(&mut studio);
+
+    for label in ["Project Settings", "Bundles", "hello-world Manifest"] {
+        let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+        let position = text_position(&output, label);
+        click(&ctx, position, |ctx| studio.workspace(ctx));
+    }
+    let mut draw = |ctx: &egui::Context| {
+        if let Some(command) = studio.status(ctx) {
+            studio.core.execute(command);
+        }
+        studio.workspace(ctx);
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    let validation = text_position(&output, "Validation");
+    click(&ctx, validation, &mut draw);
+
+    let drag_start = Pos2::new(254.0, 250.0);
+    let drag_end = Pos2::new(299.0, 250.0);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let _ = frame(&ctx, vec![Event::PointerMoved(drag_start)], &mut draw);
+    let _ = frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: drag_start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+        &mut draw,
+    );
+    let _ = frame(&ctx, vec![Event::PointerMoved(drag_end)], &mut draw);
+    let _ = frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: drag_end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+        &mut draw,
+    );
+    let before = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .workspace
+        .clone();
+    assert_eq!(before.tabs.len(), 2);
+    assert!(
+        before.explorer_width > 240.0,
+        "Explorer should resize after dragging"
+    );
+    assert_eq!(
+        before.active_tab.as_deref(),
+        Some(std::path::Path::new("apps/hello-world/mosaic-app.json"))
+    );
+    assert_eq!(before.expanded, [std::path::PathBuf::from("apps")]);
+    assert!(!before.details_visible);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let configuration = text_position(&output, "Development (2 targets)");
+    click(&ctx, configuration, |ctx| studio.workspace(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let production = text_position(&output, "Production");
+    click(&ctx, production, |ctx| studio.workspace(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let raspberry_pi = text_position(&output, "raspberrypi4");
+    click(&ctx, raspberry_pi, |ctx| studio.workspace(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Production (QEMU)");
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    assert!(studio.core.state().project.is_none());
+
+    studio.core.open_recent(project_file);
+    finish_work(&mut studio);
+    let restored = &studio.core.state().project.as_ref().unwrap().workspace;
+    assert_eq!(restored.active_tab, before.active_tab);
+    assert_eq!(restored.tabs, before.tabs);
+    assert_eq!(restored.expanded, before.expanded);
+    assert_eq!(restored.explorer_width, before.explorer_width);
+    assert!(!restored.details_visible);
+    assert_eq!(restored.profile, Profile::Prod);
+    assert_eq!(restored.targets, ["qemu"]);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Production (QEMU)");
+    text_position(&output, "hello-world Manifest");
+
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let explorer = Pos2::new(17.0, 63.0);
+    click(&ctx, explorer, &mut draw);
+    assert!(!studio.core.workspace_mut().unwrap().explorer_visible);
+    click(&ctx, explorer, |ctx| studio.workspace(ctx));
+    assert!(studio.core.workspace_mut().unwrap().explorer_visible);
+
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+    let view = text_position(&output, "View");
+    let mut chosen = None;
+    let mut draw_menu = |ctx: &egui::Context| chosen = studio.menu(ctx);
+    click(&ctx, view, &mut draw_menu);
+    let output = frame(&ctx, vec![], &mut draw_menu);
+    let toggle = text_position(&output, "Toggle Project Explorer");
+    click(&ctx, toggle, &mut draw_menu);
+    assert_eq!(chosen, Some(Command::ToggleProjectExplorer));
+    studio.core.execute(chosen.unwrap());
+    assert!(!studio.core.workspace_mut().unwrap().explorer_visible);
+
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    let settings_tab = text_position(&output, "Project Settings");
+    let settings_close = text_position(&output, "×");
+    click(&ctx, settings_tab, &mut draw);
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(std::path::Path::new("mosaic-project.json"))
+    );
+    click(&ctx, settings_close, |ctx| studio.workspace(ctx));
+    let workspace = studio.core.workspace_mut().unwrap();
+    let manifest = std::path::Path::new("apps/hello-world/mosaic-app.json");
+    assert_eq!(workspace.tabs, [manifest]);
+    assert_eq!(workspace.active_tab.as_deref(), Some(manifest));
+
+    let narrow_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(340.0, 360.0));
+    let mut narrow_frame = || {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(narrow_rect),
+                ..Default::default()
+            },
+            |ctx| studio.workspace(ctx),
+        )
+    };
+    narrow_frame();
+    let output = narrow_frame();
+    assert!(narrow_rect.contains(text_position(&output, "Production (QEMU)")));
+}
+
+#[test]
+fn settings_search_shows_matching_controls() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    studio.settings = Some(settings::Settings::default());
+    let _ = frame(&ctx, vec![], |ctx| studio.settings(ctx));
+    let output = frame(&ctx, vec![Event::Text("keyboard".into())], |ctx| {
+        studio.settings(ctx)
+    });
+    text_position(&output, "Keyboard Shortcuts");
+    text_position(&output, "Edit Shortcuts");
+}
+
+#[test]
+fn welcome_offers_to_locate_a_recent_project_after_it_moves() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+
+    // Studio still has the most recent SQLite snapshot when the project moves.
+    let original = project.canonicalize().unwrap().join("mosaic-project.json");
+    std::fs::rename(&project, dir.path().join("moved")).unwrap();
+    let mut action = None;
+    let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    assert!(find_text_position(&output, "Locate…").is_none());
+    assert!(find_text_position(&output, "Open").is_none());
+    let project_row = text_position(&output, "Demo");
+    click(&ctx, project_row, &mut draw);
+    let Some(onboarding::WelcomeAction::Open(path)) = action else {
+        panic!("Recent project row did not produce an open action");
+    };
+    assert_eq!(path, original);
+    studio.core.open_recent(path);
+    drain_work(&mut studio);
+    assert!(studio.core.state().error.is_some());
+    assert!(!studio.core.state().recents[0].available);
+
+    let mut action = None;
+    let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    let locate = text_position(&output, "Locate…");
+    let project_row = text_position(&output, "Demo");
+    click(&ctx, project_row, &mut draw);
+    assert!(action.is_none());
+    click(&ctx, locate, |ctx| action = studio.welcome(ctx));
+    assert!(matches!(
+        action,
+        Some(onboarding::WelcomeAction::Locate(path))
+        if path == original
+    ));
+}
+
+#[test]
+fn save_failure_gives_user_an_explicit_way_to_quit() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    std::fs::create_dir(project.join(".mosaic/workspace.json")).unwrap();
+
+    let mut input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(940.0, 660.0))),
+        ..Default::default()
+    };
+    input
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .events
+        .push(egui::ViewportEvent::Close);
+    let output = ctx.run(input, |ctx| studio.handle_close_request(ctx));
+    assert!(matches!(studio.quit, shutdown::Quit::Saving));
+    assert!(
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::CancelClose))
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while studio.core.state().busy {
+        studio.core.drain();
+        assert!(Instant::now() < deadline, "Studio worker timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = frame(&ctx, vec![], |ctx| studio.handle_close_request(ctx));
+    assert!(matches!(studio.quit, shutdown::Quit::Failed));
+    assert!(studio.core.state().project.is_some());
+
+    let _ = frame(&ctx, vec![], |ctx| studio.quit_recovery(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.quit_recovery(ctx));
+    let quit = text_position(&output, "Quit Without Saving");
+    let output = click(&ctx, quit, |ctx| studio.quit_recovery(ctx));
+    assert!(matches!(studio.quit, shutdown::Quit::Closing));
+    assert!(
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::Close))
+    );
+}
+
+#[test]
+fn file_menu_icons_have_space_before_the_command_labels() {
+    let ctx = egui::Context::default();
+    let (studio, _dir) = test_studio(&ctx);
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+    let file = text_position(&output, "File");
+    let _ = click(&ctx, file, |ctx| {
+        studio.menu(ctx);
+    });
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+
+    for label in [
+        "New Project…",
+        "Open Project…",
+        "Close Project",
+        "Validate Project…",
+    ] {
+        let text = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text.trim() == label => {
+                    Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing command label {label}"));
+        let mut strokes = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) => Some(path.visual_bounding_rect()),
+                _ => None,
+            })
+            .filter(|stroke| stroke.y_range().intersects(text.y_range()));
+        assert!(strokes.clone().next().is_some(), "Missing icon for {label}");
+        assert!(
+            strokes.all(|stroke| stroke.right() < text.left()),
+            "Icon overlaps {label}"
+        );
+    }
+}
+
+#[test]
+fn welcome_removes_one_recent_project_and_keeps_its_files() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    let name = "Controller Configuration for the Assembly Line ".repeat(5);
+    studio
+        .core
+        .create_project(project.clone(), name.trim().into(), Template::Empty);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+
+    let mut action = None;
+    let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    let remove = text_position(&output, "×");
+    let name_bounds = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == name.trim() => {
+                Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .expect("recent project name");
+    assert!(name_bounds.right() < remove.x);
+    let hovered = frame(&ctx, vec![Event::PointerMoved(remove)], &mut draw);
+    let mut backgrounds = hovered
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.rect.top() > 0.0 && rect.rect.contains(remove) => {
+                Some(rect.rect)
+            }
+            _ => None,
+        });
+    let row = backgrounds.next().expect("recent project hover background");
+    assert!(row.contains(name_bounds.center()));
+    assert!((row.center().y - remove.y).abs() <= 1.0);
+    assert!(
+        backgrounds.next().is_none(),
+        "remove has its own background"
+    );
+    let _ = click(&ctx, remove, &mut draw);
+    let Some(onboarding::WelcomeAction::Remove(path)) = action else {
+        panic!("Recent entry remove button did not produce a remove action");
+    };
+    assert_eq!(path, studio.core.state().recents[0].path);
+    studio.core.remove_recent(path);
+    finish_work(&mut studio);
+    assert!(studio.core.state().recents.is_empty());
+    assert!(project.join("mosaic-project.json").is_file());
 }

@@ -115,7 +115,17 @@ fn profiles_filter_bundles_independently_of_targets() {
     );
     selection.profile = Profile::Prod;
     selection.targets = vec!["qemu".into()];
-    assert_eq!(open(dir.path(), &selection).unwrap().bundles, ["one"]);
+    let (resolved, manifests) =
+        mosaic_project::open_with_manifests(dir.path(), &selection).unwrap();
+    assert_eq!(resolved, open(dir.path(), &selection).unwrap());
+    assert_eq!(resolved.bundles, ["one"]);
+    assert_eq!(
+        manifests
+            .iter()
+            .map(|manifest| manifest.id())
+            .collect::<Vec<_>>(),
+        ["one", "three", "two"]
+    );
 }
 
 #[test]

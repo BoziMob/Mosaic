@@ -1,4 +1,4 @@
-use super::{Studio, icons::paint_icon, onboarding::validation_result};
+use super::{Studio, icons::paint_icon};
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
 use studio_core::{Command, Profile, ProjectSession, Workspace};
@@ -52,10 +52,8 @@ impl Studio {
                 .max_height(max_height)
                 .default_height(workspace.details_height.min(max_height))
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.heading("Project Validation");
-                        validation_result(ui, state.result.as_ref());
-                    });
+                    self.terminals
+                        .show(ui, project, &workspace, state.result.as_ref());
                 });
             if workspace.details_height <= max_height
                 || panel.response.rect.height() < max_height - 1.0

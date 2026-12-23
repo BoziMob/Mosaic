@@ -304,8 +304,8 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
         studio.workspace(ctx);
     };
     let output = frame(&ctx, vec![], &mut draw);
-    let validation = text_position(&output, "Validation");
-    click(&ctx, validation, &mut draw);
+    let details = text_position(&output, "Details");
+    click(&ctx, details, &mut draw);
 
     let drag_start = Pos2::new(254.0, 250.0);
     let drag_end = Pos2::new(299.0, 250.0);

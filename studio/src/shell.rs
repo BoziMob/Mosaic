@@ -12,6 +12,7 @@ mod onboarding;
 mod palette;
 mod settings;
 mod shutdown;
+mod terminal;
 mod workspace;
 
 const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 4] = [
@@ -83,6 +84,7 @@ pub(crate) struct Studio {
     folder_picker: Option<Picker>,
     settings: Option<settings::Settings>,
     quit: shutdown::Quit,
+    terminals: terminal::Terminals,
 }
 
 impl Studio {
@@ -113,6 +115,7 @@ impl Studio {
             folder_picker: None,
             settings: None,
             quit: shutdown::Quit::Idle,
+            terminals: terminal::Terminals::default(),
         }
     }
 
@@ -278,7 +281,7 @@ impl Studio {
                             ui,
                             command,
                             self.core.availability(command),
-                            "Validation",
+                            "Details",
                             |button| button.selected(visible).frame_when_inactive(visible),
                         )
                         .clicked()
@@ -428,6 +431,9 @@ impl eframe::App for Studio {
             self.dispatch(command, ctx, frame);
         }
         self.error_bar(ctx);
+        let state = self.core.state();
+        self.terminals
+            .sync_project(state.project.as_ref().map(|_| state.session));
         if self.core.state().project.is_some() {
             self.workspace(ctx);
         } else if let Some(action) = self.welcome(ctx) {
@@ -456,6 +462,7 @@ impl eframe::App for Studio {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.terminals.shutdown();
         self.core.shutdown();
     }
 }

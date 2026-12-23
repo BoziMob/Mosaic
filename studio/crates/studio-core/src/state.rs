@@ -54,7 +54,7 @@ impl Command {
             Self::ToggleTheme => "Toggle Theme",
             Self::About => "About Mosaic Studio",
             Self::CommandPalette => "Command Palette",
-            Self::ToggleDetails => "Toggle Validation Panel",
+            Self::ToggleDetails => "Toggle Details Panel",
             Self::ToggleProjectExplorer => "Toggle Project Explorer",
         }
     }

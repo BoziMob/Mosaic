@@ -278,7 +278,7 @@ fn primary(ui: &mut egui::Ui, enabled: bool, label: &str) -> bool {
         let rect = response.rect.shrink2(egui::vec2(5.0, 3.0));
         ui.painter().line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            egui::Stroke::new(1.0, Color32::WHITE),
+            egui::Stroke::new(1.0_f32, Color32::WHITE),
         );
     }
     response.clicked()

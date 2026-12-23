@@ -61,7 +61,7 @@ impl Wake for Repaint {
 
 type Picker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
 
-use icons::paint_icon;
+use icons::command_row;
 
 pub(crate) fn logo_image() -> image::DynamicImage {
     image::load_from_memory_with_format(
@@ -168,24 +168,21 @@ impl Studio {
     }
 
     fn command_button(&self, ui: &mut egui::Ui, command: Command, label: &str) -> bool {
-        let availability = self.core.availability(command);
-        let mut button = egui::Button::new(format!("    {label}"));
-        if let Some(shortcut) = shortcut_label(ui.ctx(), command) {
-            button = button.shortcut_text(shortcut);
-        }
-        let response = ui.add_enabled(availability.is_enabled(), button);
-        let center = egui::pos2(response.rect.left() + 11.0, response.rect.center().y);
-        paint_icon(
+        let shortcut = shortcut_label(ui.ctx(), command);
+        command_row(
             ui,
-            egui::Rect::from_center_size(center, Vec2::splat(15.0)),
             command,
-            ui.visuals().text_color(),
-        );
-        let response = match availability {
-            studio_core::Availability::Disabled(reason) => response.on_disabled_hover_text(reason),
-            _ => response,
-        };
-        response.clicked()
+            self.core.availability(command),
+            label,
+            |button| {
+                if let Some(shortcut) = shortcut {
+                    button.shortcut_text(shortcut)
+                } else {
+                    button
+                }
+            },
+        )
+        .clicked()
     }
 
     fn menu(&self, ctx: &egui::Context) -> Option<Command> {

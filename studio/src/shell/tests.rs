@@ -444,3 +444,46 @@ fn save_failure_gives_user_an_explicit_way_to_quit() {
             .any(|command| matches!(command, egui::ViewportCommand::Close))
     );
 }
+
+#[test]
+fn file_menu_icons_have_space_before_the_command_labels() {
+    let ctx = egui::Context::default();
+    let (studio, _dir) = test_studio(&ctx);
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+    let file = text_position(&output, "File");
+    let _ = click(&ctx, file, |ctx| {
+        studio.menu(ctx);
+    });
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+
+    for label in [
+        "New Project…",
+        "Open Project…",
+        "Close Project",
+        "Validate Project…",
+    ] {
+        let text = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text.trim() == label => {
+                    Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing command label {label}"));
+        let mut strokes = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Path(path) => Some(path.visual_bounding_rect()),
+                _ => None,
+            })
+            .filter(|stroke| stroke.y_range().intersects(text.y_range()));
+        assert!(strokes.clone().next().is_some(), "Missing icon for {label}");
+        assert!(
+            strokes.all(|stroke| stroke.right() < text.left()),
+            "Icon overlaps {label}"
+        );
+    }
+}

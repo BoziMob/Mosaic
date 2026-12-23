@@ -1,7 +1,33 @@
 use eframe::egui::{self, Color32};
-use studio_core::Command;
+use studio_core::{Availability, Command};
 
-pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, color: Color32) {
+pub(super) fn command_row<'a>(
+    ui: &mut egui::Ui,
+    command: Command,
+    availability: Availability,
+    label: impl Into<egui::WidgetText>,
+    style: impl FnOnce(egui::Button<'a>) -> egui::Button<'a>,
+) -> egui::Response {
+    let slot = egui::Id::new("command-icon");
+    let button = style(egui::Button::new((
+        egui::Atom::custom(slot, egui::Vec2::splat(15.0)),
+        label.into(),
+    )));
+    let response = ui.add_enabled(availability.is_enabled(), |ui: &mut egui::Ui| {
+        let row = button.atom_ui(ui);
+        if let Some(rect) = row.rect(slot) {
+            let color = ui.style().interact(&row.response).text_color();
+            paint_icon(ui, rect, command, color);
+        }
+        row.response
+    });
+    match availability {
+        Availability::Enabled => response,
+        Availability::Disabled(reason) => response.on_disabled_hover_text(reason),
+    }
+}
+
+fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, color: Color32) {
     let point = |x: f32, y: f32| {
         egui::pos2(
             rect.left() + x * rect.width(),

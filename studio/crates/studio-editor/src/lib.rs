@@ -1,8 +1,10 @@
 //! Source buffers, literal project search, highlighting, and checked file saves.
 
 mod highlight;
+mod search;
 
 pub use highlight::{Language, Token, highlight};
+pub use search::{Replacement, SearchResults, search};
 
 use anyhow::{Result, ensure};
 use std::{

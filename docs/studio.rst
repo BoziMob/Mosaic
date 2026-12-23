@@ -32,11 +32,11 @@ Studio checks the project against its Mosaic release before opening it.
 Each Studio window holds one project, and a second instance reports an error
 if the same project is already open.
 
-Successfully opened projects appear under **Recent Projects**. If a location
-is unavailable, choose **Locate…** and select ``mosaic-project.json`` at its
-new location. Studio updates the recent entry after the project opens.
-Select **×** in the corner of a card to remove that entry. Studio keeps the
-project files.
+Successfully opened projects appear under **Recent Projects**. Select a
+project row to open it. When a project path is unavailable, choose
+**Locate…** and select ``mosaic-project.json`` at its new location. Studio
+updates the recent entry after the project opens. Select **×** at the end
+of a row to remove the entry and keep the project files.
 
 Use the workspace
 -----------------

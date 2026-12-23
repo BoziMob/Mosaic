@@ -12,13 +12,17 @@ fn test_studio(ctx: &egui::Context) -> (Studio, tempfile::TempDir) {
 }
 
 fn finish_work(studio: &mut Studio) {
+    drain_work(studio);
+    assert_eq!(studio.core.state().error, None);
+}
+
+fn drain_work(studio: &mut Studio) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while studio.core.state().busy {
         studio.core.drain();
         assert!(Instant::now() < deadline, "Studio worker timed out");
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(studio.core.state().error, None);
 }
 
 fn frame(
@@ -37,6 +41,10 @@ fn frame(
 }
 
 fn text_position(output: &egui::FullOutput, text: &str) -> Pos2 {
+    find_text_position(output, text).unwrap_or_else(|| panic!("text not found: {text}"))
+}
+
+fn find_text_position(output: &egui::FullOutput, text: &str) -> Option<Pos2> {
     fn find(shape: &egui::Shape, text: &str) -> Option<Pos2> {
         match shape {
             egui::Shape::Text(shape) if shape.galley.job.text.trim() == text => {
@@ -50,7 +58,6 @@ fn text_position(output: &egui::FullOutput, text: &str) -> Pos2 {
         .shapes
         .iter()
         .find_map(|shape| find(&shape.shape, text))
-        .unwrap_or_else(|| panic!("text not found: {text}"))
 }
 
 fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
@@ -453,8 +460,27 @@ fn welcome_offers_to_locate_a_recent_project_after_it_moves() {
     let mut action = None;
     let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
     let output = frame(&ctx, vec![], &mut draw);
+    assert!(find_text_position(&output, "Locate…").is_none());
+    assert!(find_text_position(&output, "Open").is_none());
+    let project_row = text_position(&output, "Demo");
+    click(&ctx, project_row, &mut draw);
+    let Some(onboarding::WelcomeAction::Open(path)) = action else {
+        panic!("Recent project row did not produce an open action");
+    };
+    assert_eq!(path, original);
+    studio.core.open_recent(path);
+    drain_work(&mut studio);
+    assert!(studio.core.state().error.is_some());
+    assert!(!studio.core.state().recents[0].available);
+
+    let mut action = None;
+    let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
     let locate = text_position(&output, "Locate…");
-    let _ = click(&ctx, locate, &mut draw);
+    let project_row = text_position(&output, "Demo");
+    click(&ctx, project_row, &mut draw);
+    assert!(action.is_none());
+    click(&ctx, locate, |ctx| action = studio.welcome(ctx));
     assert!(matches!(
         action,
         Some(onboarding::WelcomeAction::Locate(path))
@@ -586,6 +612,23 @@ fn welcome_removes_one_recent_project_and_keeps_its_files() {
         })
         .expect("recent project name");
     assert!(name_bounds.right() < remove.x);
+    let hovered = frame(&ctx, vec![Event::PointerMoved(remove)], &mut draw);
+    let mut backgrounds = hovered
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.rect.top() > 0.0 && rect.rect.contains(remove) => {
+                Some(rect.rect)
+            }
+            _ => None,
+        });
+    let row = backgrounds.next().expect("recent project hover background");
+    assert!(row.contains(name_bounds.center()));
+    assert!((row.center().y - remove.y).abs() <= 1.0);
+    assert!(
+        backgrounds.next().is_none(),
+        "remove has its own background"
+    );
     let _ = click(&ctx, remove, &mut draw);
     let Some(onboarding::WelcomeAction::Remove(path)) = action else {
         panic!("Recent entry remove button did not produce a remove action");

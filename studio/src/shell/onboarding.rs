@@ -101,8 +101,11 @@ impl Studio {
                                 ui.weak("Your recently opened projects will appear here.");
                             }
                             let enabled = self.core.availability(Command::OpenProject).is_enabled();
-                            for recent in recents {
-                                if let Some(chosen) = recent_card(ui, recent, enabled) {
+                            for (index, recent) in recents.iter().enumerate() {
+                                if index > 0 {
+                                    ui.add(egui::Separator::default().spacing(2.0));
+                                }
+                                if let Some(chosen) = recent_row(ui, recent, enabled) {
                                     action = Some(chosen);
                                 }
                             }
@@ -246,49 +249,118 @@ impl Studio {
     }
 }
 
-fn recent_card(ui: &mut egui::Ui, recent: &RecentProject, enabled: bool) -> Option<WelcomeAction> {
-    let mut action = None;
+fn recent_row(ui: &mut egui::Ui, recent: &RecentProject, enabled: bool) -> Option<WelcomeAction> {
     ui.push_id(&recent.path, |ui| {
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                let remove = ui.add_enabled(enabled, egui::Button::new("×"));
-                remove.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
-                        remove.enabled(),
-                        format!("Remove {} from Recent Projects", recent.name),
-                    )
+        let mut row = egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .corner_radius(4)
+            .begin(ui);
+        let remove_width = 28.0;
+        let locate = row
+            .content_ui
+            .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(remove_width);
+                let locate = !recent.available
+                    && ui
+                        .add_enabled(enabled, egui::Button::new("Locate…"))
+                        .clicked();
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    recent_row_content(ui, recent);
                 });
-                let tooltip = "Remove from Recent Projects. Project files are kept.";
-                if remove
-                    .on_hover_text(tooltip)
-                    .on_disabled_hover_text(tooltip)
-                    .clicked()
-                {
-                    action = Some(WelcomeAction::Remove(recent.path.clone()));
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    ui.add(egui::Label::new(RichText::new(&recent.name).strong()).wrap());
-                });
+                locate
+            })
+            .inner;
+
+        let rect = row.allocate_space(ui).rect;
+        let mut remove_rect = rect;
+        remove_rect.min.x = rect.right() - remove_width - f32::from(row.frame.inner_margin.right);
+        let mut open_rect = rect;
+        open_rect.max.x = remove_rect.left();
+        let open_enabled = recent.available && enabled;
+        let open_sense = if open_enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let open = ui.interact(open_rect, ui.id().with("open"), open_sense);
+        if open_enabled {
+            open.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    true,
+                    format!("Open {}", recent.name),
+                )
             });
-            ui.weak(recent.path.display().to_string());
-            if recent.available {
-                if ui.add_enabled(enabled, egui::Button::new("Open")).clicked() {
-                    action = Some(WelcomeAction::Open(recent.path.clone()));
-                }
-            } else {
-                ui.colored_label(ui.visuals().error_fg_color, "Project path unavailable");
-            }
-            if ui
-                .add_enabled(enabled, egui::Button::new("Locate…"))
-                .clicked()
-            {
-                action = Some(WelcomeAction::Locate(recent.path.clone()));
-            }
+        }
+        let remove_sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let remove = ui.interact(remove_rect, ui.id().with("remove"), remove_sense);
+        remove.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                enabled,
+                format!("Remove {} from Recent Projects", recent.name),
+            )
         });
-    });
-    action
+
+        if open_enabled
+            && (open.hovered() || open.has_focus() || remove.hovered() || remove.has_focus())
+        {
+            let visuals = ui.visuals();
+            row.frame.fill = visuals
+                .panel_fill
+                .lerp_to_gamma(visuals.widgets.hovered.weak_bg_fill, 0.6);
+            row.paint(ui);
+        }
+        let mut icon_rect = remove_rect;
+        icon_rect.max.x -= f32::from(row.frame.inner_margin.right);
+        ui.painter().text(
+            icon_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            egui::TextStyle::Body.resolve(ui.style()),
+            ui.style().interact(&remove).text_color(),
+        );
+
+        if enabled
+            && remove
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+        {
+            Some(WelcomeAction::Remove(recent.path.clone()))
+        } else if locate {
+            Some(WelcomeAction::Locate(recent.path.clone()))
+        } else if open_enabled
+            && open
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+        {
+            Some(WelcomeAction::Open(recent.path.clone()))
+        } else {
+            None
+        }
+    })
+    .inner
+}
+
+fn recent_row_content(ui: &mut egui::Ui, recent: &RecentProject) {
+    ui.set_width(ui.available_width());
+    ui.add(
+        egui::Label::new(RichText::new(&recent.name).strong())
+            .wrap()
+            .selectable(false),
+    );
+    ui.add(
+        egui::Label::new(RichText::new(recent.path.display().to_string()).weak())
+            .wrap()
+            .selectable(false),
+    );
+    if !recent.available {
+        ui.colored_label(ui.visuals().error_fg_color, "Project path unavailable");
+    }
 }
 
 fn primary(ui: &mut egui::Ui, enabled: bool, label: &str) -> bool {

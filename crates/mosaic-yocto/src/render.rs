@@ -280,7 +280,7 @@ pub(super) fn service(
         }
     }
 
-    let build = service
+    let mut build = service
         .build_dependencies()
         .iter()
         .map(String::as_str)
@@ -290,6 +290,12 @@ pub(super) fn service(
         .iter()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
+    if service.qt() {
+        build.insert("qtbase");
+    }
+    if service.build_system() == mosaic_manifest::BuildSystem::Python {
+        runtime.insert("python3-core");
+    }
     let username = service.notifications().then(|| {
         runtime.insert("shell");
         let account_id = format!("{:x}", Sha256::digest(package.as_bytes()));

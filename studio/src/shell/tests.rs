@@ -1,5 +1,25 @@
 use super::*;
 use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
+use std::time::{Duration, Instant};
+use studio_core::{Profile, Template, ValidationResult};
+
+fn test_studio(ctx: &egui::Context) -> (Studio, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::with_store_path(dir.path().join("studio.sqlite3"), || {}).unwrap();
+    let mut studio = Studio::with_core(ctx, image::RgbaImage::new(1, 1), core);
+    finish_work(&mut studio);
+    (studio, dir)
+}
+
+fn finish_work(studio: &mut Studio) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while studio.core.state().busy {
+        studio.core.drain();
+        assert!(Instant::now() < deadline, "Studio worker timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(studio.core.state().error, None);
+}
 
 fn frame(
     ctx: &egui::Context,
@@ -83,7 +103,7 @@ fn menu_frame(
 #[test]
 fn file_menu_uses_shared_availability() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     let (output, _) = menu_frame(&studio, &ctx, vec![]);
     let file = text_position(&output, "File");
     let mut chosen = None;
@@ -115,7 +135,7 @@ fn file_menu_uses_shared_availability() {
 #[test]
 fn status_shows_progress_and_cancels_with_details_closed() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     let Some(Effect::PickProject { request }) = studio.core.execute(Command::ValidateProject)
     else {
         panic!("expected picker");
@@ -154,7 +174,7 @@ fn shortcut(
 #[test]
 fn shortcut_and_modal_respect_availability() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     assert_eq!(
         shortcut(&studio, &ctx, Key::O, Modifiers::COMMAND),
         Some(Command::ValidateProject)
@@ -169,7 +189,7 @@ fn shortcut_and_modal_respect_availability() {
 #[test]
 fn keyboard_palette_selects_only_available_commands() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     assert_eq!(
         shortcut(
             &studio,
@@ -198,7 +218,7 @@ fn keyboard_palette_selects_only_available_commands() {
     palette_frame(&mut studio, vec![key(Key::ArrowUp, Modifiers::NONE)]);
     assert_eq!(
         palette_frame(&mut studio, vec![key(Key::Enter, Modifiers::NONE)]),
-        Some(Command::ValidateProject)
+        Some(Command::NewProject)
     );
 
     studio.palette = Some(palette::Palette::default());
@@ -233,7 +253,7 @@ fn keyboard_palette_selects_only_available_commands() {
 #[test]
 fn clicking_outside_palette_dismisses_without_a_command() {
     let ctx = egui::Context::default();
-    let mut studio = Studio::new(&ctx, image::RgbaImage::new(1, 1)).unwrap();
+    let (mut studio, _dir) = test_studio(&ctx);
     studio.palette = Some(palette::Palette::default());
     let mut command = None;
     let mut draw = |ctx: &egui::Context| command = studio.palette(ctx);
@@ -242,4 +262,185 @@ fn clicking_outside_palette_dismisses_without_a_command() {
     click(&ctx, egui::pos2(5.0, 650.0), &mut draw);
     assert_eq!(command, None);
     assert!(studio.palette.is_none());
+}
+
+#[test]
+fn project_workspace_restores_tabs_expansion_and_layout_controls() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+
+    for label in [
+        "Project Settings",
+        "Bundles",
+        "hello-world Manifest",
+        "Details",
+    ] {
+        let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+        let position = text_position(&output, label);
+        click(&ctx, position, |ctx| studio.workspace(ctx));
+    }
+    let drag_start = Pos2::new(220.0, 250.0);
+    let drag_end = Pos2::new(265.0, 250.0);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let _ = frame(&ctx, vec![Event::PointerMoved(drag_start)], &mut draw);
+    let _ = frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: drag_start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+        &mut draw,
+    );
+    let _ = frame(&ctx, vec![Event::PointerMoved(drag_end)], &mut draw);
+    let _ = frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: drag_end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+        &mut draw,
+    );
+    let before = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .workspace
+        .clone();
+    assert_eq!(before.tabs.len(), 2);
+    assert!(
+        before.explorer_width > 240.0,
+        "Explorer should resize after dragging"
+    );
+    assert_eq!(
+        before.active_tab.as_deref(),
+        Some(std::path::Path::new("apps/hello-world/mosaic-app.json"))
+    );
+    assert_eq!(before.expanded, [std::path::PathBuf::from("apps")]);
+    assert!(!before.details_visible);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let development = text_position(&output, "Development");
+    click(&ctx, development, |ctx| studio.workspace(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let production = text_position(&output, "Production");
+    click(&ctx, production, |ctx| studio.workspace(ctx));
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    assert!(studio.core.state().project.is_none());
+
+    studio.core.open_recent(project.join("mosaic-project.json"));
+    finish_work(&mut studio);
+    let restored = &studio.core.state().project.as_ref().unwrap().workspace;
+    assert_eq!(restored.active_tab, before.active_tab);
+    assert_eq!(restored.tabs, before.tabs);
+    assert_eq!(restored.expanded, before.expanded);
+    assert_eq!(restored.explorer_width, before.explorer_width);
+    assert!(!restored.details_visible);
+    assert_eq!(restored.profile, Profile::Prod);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Production");
+    text_position(&output, "hello-world Manifest");
+}
+
+#[test]
+fn settings_search_shows_matching_controls() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    studio.settings = Some(settings::Settings::default());
+    let _ = frame(&ctx, vec![], |ctx| studio.settings(ctx));
+    let output = frame(&ctx, vec![Event::Text("keyboard".into())], |ctx| {
+        studio.settings(ctx)
+    });
+    text_position(&output, "Keyboard Shortcuts");
+    text_position(&output, "Edit Shortcuts");
+}
+
+#[test]
+fn welcome_offers_to_locate_a_recent_project_after_it_moves() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+
+    // Studio still has the most recent SQLite snapshot when the project moves.
+    let original = project.canonicalize().unwrap().join("mosaic-project.json");
+    std::fs::rename(&project, dir.path().join("moved")).unwrap();
+    let mut action = None;
+    let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    let locate = text_position(&output, "Locate…");
+    let _ = click(&ctx, locate, &mut draw);
+    assert!(matches!(
+        action,
+        Some(onboarding::WelcomeAction::Locate(path))
+        if path == original
+    ));
+}
+
+#[test]
+fn save_failure_gives_user_an_explicit_way_to_quit() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    std::fs::create_dir(project.join(".mosaic/workspace.json")).unwrap();
+
+    let mut input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(940.0, 660.0))),
+        ..Default::default()
+    };
+    input
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .events
+        .push(egui::ViewportEvent::Close);
+    let output = ctx.run(input, |ctx| studio.handle_close_request(ctx));
+    assert!(matches!(studio.quit, shutdown::Quit::Saving));
+    assert!(
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::CancelClose))
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while studio.core.state().busy {
+        studio.core.drain();
+        assert!(Instant::now() < deadline, "Studio worker timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = frame(&ctx, vec![], |ctx| studio.handle_close_request(ctx));
+    assert!(matches!(studio.quit, shutdown::Quit::Failed));
+    assert!(studio.core.state().project.is_some());
+
+    let _ = frame(&ctx, vec![], |ctx| studio.quit_recovery(ctx));
+    let output = frame(&ctx, vec![], |ctx| studio.quit_recovery(ctx));
+    let quit = text_position(&output, "Quit Without Saving");
+    let output = click(&ctx, quit, |ctx| studio.quit_recovery(ctx));
+    assert!(matches!(studio.quit, shutdown::Quit::Closing));
+    assert!(
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::Close))
+    );
 }

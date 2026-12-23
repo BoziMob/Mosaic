@@ -71,6 +71,7 @@ fn workspace_round_trips_and_filters_unsafe_paths_and_stale_targets() {
         details_height: 215.0,
         explorer_visible: false,
         details_visible: false,
+        ..Workspace::default()
     };
     saved.save(root).unwrap();
     let mut restored = Workspace::load(root).unwrap();

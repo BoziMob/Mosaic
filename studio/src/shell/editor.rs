@@ -1,0 +1,629 @@
+use super::{
+    Studio,
+    workspace::{close_tab, open_tab},
+};
+use eframe::egui::{self, Color32, RichText};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use studio_core::{Availability, Command, Core};
+use studio_editor::{
+    DiskVersion, Document, Language, Replacement, SaveOutcome, SearchResults, Token,
+};
+
+mod search;
+
+type FileResult<T> = Result<T, String>;
+
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+pub(super) struct Editor {
+    root: Option<PathBuf>,
+    sources: BTreeMap<PathBuf, Source>,
+    job: Option<std::sync::mpsc::Receiver<FileResult<JobResult>>>,
+    loading: Option<PathBuf>,
+    writing: bool,
+    load_error: Option<(PathBuf, String)>,
+    error: Option<String>,
+    next_check: Option<Instant>,
+    focus: bool,
+    jump: Option<(PathBuf, usize, usize)>,
+    search: Option<search::Search>,
+    close: Option<CloseTarget>,
+}
+
+struct Source {
+    document: Document,
+    writable: bool,
+    conflict: Option<DiskVersion>,
+    check_error: Option<String>,
+}
+
+impl Source {
+    fn new(saved: DiskVersion, writable: bool) -> Self {
+        Self {
+            document: Document::new(saved),
+            writable,
+            conflict: None,
+            check_error: None,
+        }
+    }
+}
+
+enum JobResult {
+    Loaded(PathBuf, FileResult<(DiskVersion, bool)>),
+    Checked(PathBuf, FileResult<DiskVersion>),
+    Saved(PathBuf, Arc<str>, FileResult<SaveOutcome>),
+    Searched(FileResult<SearchResults>),
+    Replaced(FileResult<Vec<Replacement>>),
+}
+
+pub(super) enum CloseTarget {
+    Tab(PathBuf),
+    Project,
+    Window,
+}
+
+impl Editor {
+    pub(super) fn update(&mut self, core: &mut Core) {
+        let root = core.state().project.as_ref().map(|project| &project.root);
+        if root != self.root.as_ref() {
+            *self = Self {
+                root: root.cloned(),
+                ..Self::default()
+            };
+        }
+        let Some(job) = &self.job else { return };
+        let result = match job.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("Editor worker stopped".into()),
+        };
+        self.job = None;
+        self.loading = None;
+        self.writing = false;
+        match result {
+            Ok(JobResult::Loaded(path, result)) => match result {
+                Ok((disk, writable)) => {
+                    if core
+                        .state()
+                        .project
+                        .as_ref()
+                        .is_some_and(|project| project.workspace.tabs.contains(&path))
+                    {
+                        self.sources.insert(path, Source::new(disk, writable));
+                        self.next_check = None;
+                    }
+                }
+                Err(error) => {
+                    if self.sources.contains_key(&path) {
+                        self.error = Some(format!("Reloading {} failed. {error}", path.display()));
+                    } else {
+                        self.load_error = Some((path, error));
+                    }
+                }
+            },
+            Ok(JobResult::Checked(path, result)) => {
+                if let Some(source) = self.sources.get_mut(&path) {
+                    match result {
+                        Ok(disk) => {
+                            source.conflict = (disk != *source.document.saved()).then_some(disk);
+                            source.check_error = None;
+                        }
+                        Err(error) => {
+                            source.conflict = None;
+                            source.check_error = Some(error);
+                        }
+                    }
+                }
+            }
+            Ok(JobResult::Saved(path, text, result)) => {
+                if let Some(source) = self.sources.get_mut(&path) {
+                    match result {
+                        Ok(SaveOutcome::Saved) => {
+                            source.document.mark_saved(DiskVersion::Text(text));
+                            source.conflict = None;
+                            source.check_error = None;
+                        }
+                        Ok(SaveOutcome::Changed(disk)) => source.conflict = Some(disk),
+                        Err(error) => {
+                            self.error = Some(format!("Saving {} failed. {error}", path.display()))
+                        }
+                    }
+                }
+            }
+            Ok(JobResult::Searched(result)) => {
+                if let Some(search) = &mut self.search {
+                    search.complete(result);
+                }
+            }
+            Ok(JobResult::Replaced(result)) => match result {
+                Ok(replacements) => self.stage_replacements(core, replacements),
+                Err(error) => {
+                    if let Some(search) = &mut self.search {
+                        search.error = Some(error);
+                    }
+                }
+            },
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub(super) fn is_dirty(&self, path: &Path) -> bool {
+        self.sources
+            .get(path)
+            .is_some_and(|source| source.document.is_dirty())
+    }
+
+    fn dirty_count(&self) -> usize {
+        self.sources
+            .values()
+            .filter(|source| source.document.is_dirty())
+            .count()
+    }
+
+    pub(super) fn close_pending(&self) -> bool {
+        self.close.is_some()
+    }
+
+    pub(super) fn request_close(&mut self, target: CloseTarget) -> bool {
+        if self.writing || self.close_pending() {
+            return false;
+        }
+        let dirty = match &target {
+            CloseTarget::Tab(path) => self.is_dirty(path),
+            CloseTarget::Project | CloseTarget::Window => self.dirty_count() > 0,
+        };
+        if dirty {
+            self.close = Some(target);
+        }
+        !dirty
+    }
+
+    pub(super) fn forget(&mut self, path: &Path) {
+        self.sources.remove(path);
+        if self
+            .load_error
+            .as_ref()
+            .is_some_and(|(failed, _)| failed == path)
+        {
+            self.load_error = None;
+        }
+    }
+
+    pub(super) fn text_focused(&self, ctx: &egui::Context, core: &Core) -> bool {
+        let state = core.state();
+        state
+            .project
+            .as_ref()
+            .and_then(|project| project.workspace.active_tab.as_deref())
+            .is_some_and(|path| {
+                ctx.memory(|memory| memory.has_focus(source_id(state.session, path)))
+            })
+    }
+
+    pub(super) fn search_open(&self) -> bool {
+        self.search.is_some()
+    }
+
+    pub(super) fn focus_source(&mut self) {
+        self.focus = true;
+    }
+
+    pub(super) fn availability(&self, command: Command, core: &Core) -> Availability {
+        let availability = core.availability(command);
+        if !availability.is_enabled() {
+            return availability;
+        }
+        let active = core
+            .state()
+            .project
+            .as_ref()
+            .and_then(|project| project.workspace.active_tab.as_deref());
+        let source = active.and_then(|path| self.sources.get(path));
+        match command {
+            Command::SaveFile
+            | Command::Undo
+            | Command::Redo
+            | Command::CloseTab
+            | Command::FindInProject
+                if core.state().busy =>
+            {
+                Availability::Disabled("Workspace operation in progress")
+            }
+            Command::Undo | Command::Redo
+                if active == self.loading.as_deref() && active.is_some() =>
+            {
+                Availability::Disabled("File is reloading")
+            }
+            Command::SaveFile if self.job.is_some() => {
+                Availability::Disabled("Editor operation in progress")
+            }
+            Command::SaveFile
+                if !source.is_some_and(|source| {
+                    source.writable && source.document.is_dirty() && source.conflict.is_none()
+                }) =>
+            {
+                Availability::Disabled(
+                    "No unsaved changes to save, or an external change needs review",
+                )
+            }
+            Command::Undo if !source.is_some_and(|source| source.document.can_undo()) => {
+                Availability::Disabled("Nothing to undo in the active source tab")
+            }
+            Command::Redo if !source.is_some_and(|source| source.document.can_redo()) => {
+                Availability::Disabled("Nothing to redo in the active source tab")
+            }
+            Command::CloseTab if active.is_none() => Availability::Disabled("No open tab"),
+            Command::CloseTab | Command::CloseProject if self.writing => {
+                Availability::Disabled("Editor operation in progress")
+            }
+            _ => availability,
+        }
+    }
+
+    pub(super) fn load(&mut self, core: &Core, path: PathBuf) {
+        self.load_error = None;
+        self.loading = Some(path.clone());
+        self.job = Some(core.run_file_task(move |files| {
+            let result = files
+                .read_path(&path)
+                .and_then(|absolute| DiskVersion::read(&absolute))
+                .map(|disk| (disk, files.edit_path(&path).is_ok()))
+                .map_err(|error| format!("{error:#}"))
+                .and_then(|(disk, writable)| {
+                    if matches!(disk, DiskVersion::Missing) {
+                        Err("File no longer exists".into())
+                    } else {
+                        Ok((disk, writable))
+                    }
+                });
+            Ok(JobResult::Loaded(path, result))
+        }));
+    }
+
+    pub(super) fn save(&mut self, core: &Core, path: PathBuf, overwrite: bool) {
+        let Some(source) = self.sources.get(&path) else {
+            return;
+        };
+        if !source.writable || self.job.is_some() {
+            return;
+        }
+        let expected = if overwrite {
+            let Some(conflict) = &source.conflict else {
+                return;
+            };
+            conflict.clone()
+        } else {
+            source.document.saved().clone()
+        };
+        let text: Arc<str> = source.document.text().into();
+        self.error = None;
+        self.writing = true;
+        self.job = Some(core.run_file_task(move |files| {
+            let result = studio_editor::save(|| files.edit_path(&path), &expected, &text)
+                .map_err(|error| format!("{error:#}"));
+            Ok(JobResult::Saved(path, text, result))
+        }));
+    }
+
+    pub(super) fn show_source(&mut self, ui: &mut egui::Ui, core: &Core, path: &Path) {
+        if !self.sources.contains_key(path)
+            && let Some((failed, error)) = &self.load_error
+            && failed == path
+        {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Opening {} failed. {error}", path.display()),
+            );
+            if ui
+                .add_enabled(self.job.is_none(), egui::Button::new("Retry"))
+                .clicked()
+            {
+                self.load(core, path.to_owned());
+            }
+            return;
+        }
+        let Some(source) = self.sources.get_mut(path) else {
+            if self.job.is_none() {
+                self.load(core, path.to_owned());
+            }
+            ui.spinner();
+            return;
+        };
+        let session = core.state().session;
+        let id = source_id(session, path);
+        let mut reload = false;
+        let mut overwrite = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(path.display().to_string());
+            if !source.writable {
+                ui.label("Read only");
+            } else if self.writing && self.search.is_none() {
+                ui.spinner();
+                ui.label("Saving…");
+            } else if source.document.is_dirty() {
+                ui.label("Unsaved");
+            }
+        });
+        if let Some(conflict) = &source.conflict {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                match conflict {
+                    DiskVersion::Missing => "This file was removed outside Studio.",
+                    DiskVersion::Text(_) => "This file changed outside Studio.",
+                },
+            );
+            ui.horizontal_wrapped(|ui| {
+                if matches!(conflict, DiskVersion::Text(_)) {
+                    let label = if source.document.is_dirty() {
+                        "Reload and Discard Draft"
+                    } else {
+                        "Reload from Disk"
+                    };
+                    reload = ui
+                        .add_enabled(self.job.is_none(), egui::Button::new(label))
+                        .clicked();
+                }
+                if source.document.is_dirty() {
+                    let label = if matches!(conflict, DiskVersion::Missing) {
+                        "Recreate File with Draft"
+                    } else {
+                        "Overwrite Disk with Draft"
+                    };
+                    overwrite = ui
+                        .add_enabled(self.job.is_none(), egui::Button::new(label))
+                        .clicked();
+                }
+            });
+        }
+        if let Some(error) = &source.check_error {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                format!("Could not check the disk version. {error}"),
+            );
+        }
+        let jump = self.jump.take_if(|(file, _, _)| file == path);
+        let read_only = !source.writable
+            || core.state().busy
+            || core.state().shutting_down()
+            || self.search.is_some()
+            || self.close.is_some()
+            || self.loading.as_deref() == Some(path);
+        let text_color = ui.visuals().text_color();
+        let dark = ui.visuals().dark_mode;
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let line_height = ui.text_style_height(&egui::TextStyle::Monospace);
+        let desired_rows = (ui.available_height() / line_height).max(4.0) as usize;
+        let language = Language::from_path(path);
+        let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
+            let mut layout = egui::text::LayoutJob::default();
+            if let Some(language) = language {
+                for (range, token) in studio_editor::highlight(text.as_str(), language) {
+                    layout.append(
+                        &text.as_str()[range],
+                        0.0,
+                        egui::TextFormat::simple(
+                            font.clone(),
+                            token_color(token, text_color, dark),
+                        ),
+                    );
+                }
+            } else {
+                layout.append(
+                    text.as_str(),
+                    0.0,
+                    egui::TextFormat::simple(font.clone(), text_color),
+                );
+            }
+            ui.fonts_mut(|fonts| fonts.layout_job(layout))
+        };
+        egui::ScrollArea::both()
+            .id_salt(id.with("scroll"))
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                source.document.edit(|text| {
+                    // Keep the widget's built-in history empty. Editor commands
+                    // also need to undo replacements made outside the widget.
+                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                        state.clear_undoer();
+                        state.store(ui.ctx(), id);
+                    }
+                    let mut read_only_text;
+                    let buffer: &mut dyn egui::TextBuffer = if read_only {
+                        read_only_text = text.as_str();
+                        &mut read_only_text
+                    } else {
+                        text
+                    };
+                    let mut output = egui::TextEdit::multiline(buffer)
+                        .id(id)
+                        .font(egui::TextStyle::Monospace)
+                        .code_editor()
+                        .layouter(&mut layouter)
+                        .desired_rows(desired_rows)
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    if let Some((_, line, column)) = jump {
+                        let preceding_chars = text
+                            .split_inclusive('\n')
+                            .take(line - 1)
+                            .map(|line| line.chars().count())
+                            .sum::<usize>();
+                        let cursor = egui::text::CCursor::new(preceding_chars + column);
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+                        output.state.store(ui.ctx(), id);
+                        let cursor_rect = output
+                            .galley
+                            .pos_from_cursor(cursor)
+                            .translate(output.galley_pos.to_vec2());
+                        ui.scroll_to_rect(cursor_rect, Some(egui::Align::Center));
+                        output.response.request_focus();
+                    }
+                    if std::mem::take(&mut self.focus) {
+                        output.response.request_focus();
+                    }
+                });
+            });
+        if reload {
+            self.load(core, path.to_owned());
+        } else if overwrite {
+            self.save(core, path.to_owned(), true);
+        } else if source.writable && !core.state().shutting_down() && self.search.is_none() {
+            self.check_disk(ui.ctx(), core, path);
+        }
+    }
+
+    fn check_disk(&mut self, ctx: &egui::Context, core: &Core, path: &Path) {
+        let now = Instant::now();
+        let next = self.next_check.get_or_insert(now + CHECK_INTERVAL);
+        if *next <= now && self.job.is_none() {
+            *next = now + CHECK_INTERVAL;
+            let path = path.to_owned();
+            self.job = Some(core.run_file_task(move |files| {
+                let result = files
+                    .edit_path(&path)
+                    .and_then(|absolute| DiskVersion::read(&absolute))
+                    .map_err(|error| format!("{error:#}"));
+                Ok(JobResult::Checked(path, result))
+            }));
+        }
+        ctx.request_repaint_after(
+            next.saturating_duration_since(now)
+                .max(Duration::from_millis(40)),
+        );
+    }
+}
+
+impl Studio {
+    pub(super) fn editor_command(&mut self, command: Command) -> bool {
+        if command == Command::FindInProject {
+            self.editor
+                .search
+                .get_or_insert_with(search::Search::default);
+            return true;
+        }
+        let active = self
+            .core
+            .state()
+            .project
+            .as_ref()
+            .and_then(|project| project.workspace.active_tab.clone());
+        match command {
+            Command::SaveFile | Command::Undo | Command::Redo | Command::CloseTab => {
+                if let Some(path) = active {
+                    match command {
+                        Command::SaveFile => self.editor.save(&self.core, path, false),
+                        Command::Undo | Command::Redo => {
+                            if let Some(source) = self.editor.sources.get_mut(&path) {
+                                if command == Command::Undo {
+                                    source.document.undo();
+                                } else {
+                                    source.document.redo();
+                                }
+                                self.editor.focus = true;
+                            }
+                        }
+                        Command::CloseTab => {
+                            if self.editor.request_close(CloseTarget::Tab(path.clone())) {
+                                self.discard_tab(&path);
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                true
+            }
+            Command::CloseProject => !self.editor.request_close(CloseTarget::Project),
+            _ => false,
+        }
+    }
+
+    fn discard_tab(&mut self, path: &Path) {
+        if let Some(workspace) = self.core.workspace_mut() {
+            self.editor.forget(path);
+            close_tab(workspace, path);
+        }
+    }
+
+    pub(super) fn editor_dialogs(&mut self, ctx: &egui::Context) {
+        self.editor.search_dialog(ctx, &mut self.core);
+        let Some(target) = &self.editor.close else {
+            return;
+        };
+        let mut discard = false;
+        let mut cancel = false;
+        let response = egui::Modal::new(egui::Id::new("unsaved-changes")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 420.0));
+            ui.heading("Unsaved Changes");
+            match target {
+                CloseTarget::Tab(path) => {
+                    ui.label(format!("Closing {} discards its draft.", path.display()))
+                }
+                CloseTarget::Project | CloseTarget::Window => {
+                    let count = self.editor.dirty_count();
+                    ui.label(format!(
+                        "Closing discards unsaved changes in {count} open file(s)."
+                    ))
+                }
+            };
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                cancel = ui.button("Keep Editing").clicked();
+                discard = ui.button("Discard Changes").clicked();
+            });
+        });
+        if discard {
+            match self.editor.close.take().expect("close target") {
+                CloseTarget::Tab(path) => self.discard_tab(&path),
+                CloseTarget::Project => {
+                    self.core.execute(Command::CloseProject);
+                }
+                CloseTarget::Window => self.start_shutdown(ctx),
+            }
+        } else if cancel || response.should_close() {
+            self.editor.close = None;
+            self.editor.focus_source();
+        }
+    }
+}
+
+pub(super) fn editor_notice(ui: &mut egui::Ui, editor: &mut Editor) {
+    if let Some(error) = &editor.error {
+        let dismiss = ui
+            .horizontal_wrapped(|ui| {
+                ui.colored_label(ui.visuals().error_fg_color, RichText::new(error));
+                ui.button("Dismiss").clicked()
+            })
+            .inner;
+        if dismiss {
+            editor.error = None;
+        }
+    }
+}
+
+pub(super) fn source_id(session: u64, path: &Path) -> egui::Id {
+    egui::Id::new(("source", session, path))
+}
+
+fn token_color(token: Token, default: Color32, dark: bool) -> Color32 {
+    let rgb = match (token, dark) {
+        (Token::Plain, _) => return default,
+        (Token::Comment, true) => (152, 162, 172),
+        (Token::Comment, false) => (91, 99, 107),
+        (Token::String, true) => (175, 208, 144),
+        (Token::String, false) => (51, 111, 45),
+        (Token::Number, true) => (238, 190, 133),
+        (Token::Number, false) => (144, 75, 24),
+        (Token::Keyword, true) => (153, 190, 250),
+        (Token::Keyword, false) => (29, 81, 153),
+    };
+    Color32::from_rgb(rgb.0, rgb.1, rgb.2)
+}

@@ -1,9 +1,10 @@
 //! Project-local workspace state and exclusive Studio access.
 
+use crate::{EntryKind, ExplorerView, explorer::inspect};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufReader, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use mosaic_project::Profile;
@@ -44,6 +45,8 @@ pub struct Workspace {
     pub tabs: Vec<PathBuf>,
     pub active_tab: Option<PathBuf>,
     pub expanded: Vec<PathBuf>,
+    pub framework_expanded: Vec<PathBuf>,
+    pub explorer_view: ExplorerView,
     pub explorer_width: f32,
     pub details_height: f32,
     pub explorer_visible: bool,
@@ -58,6 +61,8 @@ impl Default for Workspace {
             tabs: Vec::new(),
             active_tab: None,
             expanded: Vec::new(),
+            framework_expanded: Vec::new(),
+            explorer_view: ExplorerView::Project,
             explorer_width: 220.0,
             details_height: 170.0,
             explorer_visible: true,
@@ -100,28 +105,17 @@ impl Workspace {
     /// Drop stale references and accept only relative paths within the project.
     pub fn sanitize(&mut self, root: &Path, targets: &[String]) {
         let canonical_root = root.canonicalize().ok();
-        let valid = |path: &Path, directory| {
-            !path.as_os_str().is_empty()
-                && path
-                    .components()
-                    .all(|part| matches!(part, Component::Normal(_)))
-                && canonical_root.as_ref().is_some_and(|root| {
-                    root.join(path).canonicalize().is_ok_and(|path| {
-                        path.starts_with(root)
-                            && if directory {
-                                path.is_dir()
-                            } else {
-                                path.is_file()
-                            }
-                    })
-                })
+        let valid = |path: &Path, kind| {
+            canonical_root.as_ref().is_some_and(|root| {
+                inspect(root, path, false).is_ok_and(|(_, actual)| actual == Some(kind))
+            })
         };
         let mut seen = HashSet::new();
         self.tabs
-            .retain(|path| valid(path, false) && seen.insert(path.clone()));
+            .retain(|path| valid(path, EntryKind::File) && seen.insert(path.clone()));
         seen.clear();
         self.expanded
-            .retain(|path| valid(path, true) && seen.insert(path.clone()));
+            .retain(|path| valid(path, EntryKind::Directory) && seen.insert(path.clone()));
         if self
             .active_tab
             .as_ref()
@@ -136,6 +130,18 @@ impl Workspace {
             panel_size(self.explorer_width, Self::default().explorer_width, 600.0);
         self.details_height =
             panel_size(self.details_height, Self::default().details_height, 500.0);
+    }
+
+    pub(crate) fn sanitize_framework(&mut self, root: Option<&Path>) {
+        let mut seen = HashSet::new();
+        self.framework_expanded.retain(|path| {
+            root.is_some_and(|root| {
+                (path.as_os_str().is_empty()
+                    || inspect(root, path, false)
+                        .is_ok_and(|(_, kind)| kind == Some(EntryKind::Directory)))
+                    && seen.insert(path.clone())
+            })
+        });
     }
 }
 

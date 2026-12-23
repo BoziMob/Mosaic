@@ -1,0 +1,9 @@
+[package]
+name = "studio-editor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+studio-core = { path = "../studio-core" }
+tempfile = "3"

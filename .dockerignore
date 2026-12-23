@@ -13,6 +13,8 @@
 !studio/src/**
 !studio/crates/studio-core/Cargo.toml
 !studio/crates/studio-core/src/**
+!studio/crates/studio-editor/Cargo.toml
+!studio/crates/studio-editor/src/**
 !tools/mosaic-cli/Cargo.toml
 !tools/mosaic-cli/src/**
 

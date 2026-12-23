@@ -4,7 +4,9 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use studio_core::{Command, Core, Effect, Profile, Template, Theme, storage::UserStore};
+use studio_core::{
+    Command, Core, Effect, EntryKind, FileChange, Profile, Template, Theme, storage::UserStore,
+};
 
 fn core(store: &Path) -> (Core, mpsc::Receiver<()>) {
     let (send, wake) = mpsc::channel();
@@ -47,7 +49,7 @@ fn create_close_and_shutdown_restore_workspace_and_release_lock() {
     let project = first.state().project.as_ref().unwrap();
     assert_eq!(project.name, "Example");
     let manifest: PathBuf = "apps/hello-world/mosaic-app.json".into();
-    assert_eq!(project.manifests, vec![manifest.clone()]);
+    assert_eq!(project.bundles[0].manifest, manifest);
     assert!(project.manifest_text[&manifest].contains("hello-application"));
     assert_eq!(project.mosaic_version, mosaic_project::RELEASE);
     assert!(!first.availability(Command::OpenProject).is_enabled());
@@ -159,6 +161,101 @@ fn rejects_incompatible_projects_without_writes_and_keeps_recent_on_failed_reloc
     assert!(!core.state().advanced);
     assert_eq!(core.state().theme, Theme::System);
     assert_eq!(core.state().recents.len(), 1);
+}
+
+#[test]
+fn explorer_groups_excluded_sources_and_protects_bundle_references() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    mosaic_project::create(&root, None, Template::HelloWorld).unwrap();
+    let bundle = root.join("apps/hello-world");
+    fs::create_dir(bundle.join("daemon")).unwrap();
+    fs::write(bundle.join("daemon/CMakeLists.txt"), "").unwrap();
+    fs::write(
+        bundle.join("daemon.service"),
+        "[Service]\nExecStart=/usr/bin/daemon\n",
+    )
+    .unwrap();
+    let manifest = bundle.join("mosaic-app.json");
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    data["enabled"] = false.into();
+    data["services"] = serde_json::json!([{
+        "id": "daemon", "source_dir": "daemon", "unit": "daemon.service",
+        "start": "boot", "build_dependencies": [], "runtime_dependencies": []
+    }]);
+    fs::write(&manifest, serde_json::to_vec(&data).unwrap()).unwrap();
+
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    core.open_recent(root.join("mosaic-project.json"));
+    settle(&mut core, &wake);
+    let project = core.state().project.as_ref().expect("opened project");
+    let [bundle] = project.bundles.as_slice() else {
+        panic!("expected one bundle")
+    };
+    assert!(!bundle.selected);
+    assert_eq!(
+        bundle.manifest,
+        Path::new("apps/hello-world/mosaic-app.json")
+    );
+    assert_eq!(
+        bundle.application.directory,
+        Path::new("apps/hello-world/app")
+    );
+    let [service] = bundle.services.as_slice() else {
+        panic!("expected one service")
+    };
+    assert_eq!(service.directory, Path::new("apps/hello-world/daemon"));
+    assert_eq!(
+        service.units,
+        [PathBuf::from("apps/hello-world/daemon.service")]
+    );
+    let entries = core
+        .read_directory(bundle.application.directory.clone(), false)
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.name == "src" && entry.kind == EntryKind::Directory)
+    );
+
+    let source = PathBuf::from("apps/hello-world/app/src/main.cpp");
+    let files = project.file_policy();
+    assert!(files.edit_path(&source).is_ok());
+    assert!(
+        files
+            .edit_path(Path::new("apps/hello-world/MOSAIC-APP.JSON"))
+            .is_err()
+    );
+    assert!(files.is_internal(Path::new(".MOSAIC/workspace.json")));
+    assert!(!files.can_move(Path::new("apps/new-bundle"), &[]));
+    assert!(!files.can_move(&service.units[0], &[]));
+    assert!(!files.can_move(source.parent().unwrap(), std::slice::from_ref(&source)));
+
+    let notes = PathBuf::from("apps/hello-world/app/notes.txt");
+    core.change_file(FileChange::NewFile(notes.clone()));
+    settle(&mut core, &wake);
+    assert!(root.join(&notes).is_file());
+    core.change_file(FileChange::Rename {
+        path: notes.clone(),
+        to: notes.with_file_name("CMakeLists.txt"),
+    });
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_some());
+    assert!(root.join(&notes).is_file());
+    let renamed = notes.with_file_name("renamed.txt");
+    core.change_file(FileChange::Rename {
+        path: notes.clone(),
+        to: renamed.clone(),
+    });
+    settle(&mut core, &wake);
+    assert!(!root.join(notes).exists());
+    assert!(root.join(&renamed).is_file());
+    core.change_file(FileChange::Delete(renamed.clone()));
+    settle(&mut core, &wake);
+    assert!(!root.join(renamed).exists());
 }
 
 #[test]

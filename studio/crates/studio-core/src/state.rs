@@ -7,6 +7,11 @@ pub enum Command {
     NewExample,
     OpenProject,
     CloseProject,
+    CloseTab,
+    SaveFile,
+    Undo,
+    Redo,
+    FindInProject,
     Settings,
     Documentation,
     ResetPreferences,
@@ -21,11 +26,16 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 20] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
         Self::CloseProject,
+        Self::CloseTab,
+        Self::SaveFile,
+        Self::Undo,
+        Self::Redo,
+        Self::FindInProject,
         Self::Settings,
         Self::Documentation,
         Self::ResetPreferences,
@@ -42,9 +52,14 @@ impl Command {
     pub fn title(self) -> &'static str {
         match self {
             Self::NewProject => "New Project",
-            Self::NewExample => "Minimal Example",
+            Self::NewExample => "New From Template",
             Self::OpenProject => "Open Project",
             Self::CloseProject => "Close Project",
+            Self::CloseTab => "Close Tab",
+            Self::SaveFile => "Save File",
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+            Self::FindInProject => "Find in Project",
             Self::Settings => "Settings",
             Self::Documentation => "Documentation",
             Self::ResetPreferences => "Reset Preferences",
@@ -54,7 +69,7 @@ impl Command {
             Self::ToggleTheme => "Toggle Theme",
             Self::About => "About Mosaic Studio",
             Self::CommandPalette => "Command Palette",
-            Self::ToggleDetails => "Toggle Validation Panel",
+            Self::ToggleDetails => "Toggle Details Panel",
             Self::ToggleProjectExplorer => "Toggle Project Explorer",
         }
     }
@@ -149,7 +164,15 @@ impl State {
             {
                 Availability::Disabled("Close the current project first")
             }
-            Command::CloseProject | Command::ToggleProjectExplorer if self.project.is_none() => {
+            Command::CloseProject
+            | Command::ToggleProjectExplorer
+            | Command::CloseTab
+            | Command::SaveFile
+            | Command::Undo
+            | Command::Redo
+            | Command::FindInProject
+                if self.project.is_none() =>
+            {
                 Availability::Disabled("No project is open")
             }
             Command::NewProject
@@ -203,6 +226,11 @@ impl State {
             | Command::ClearRecents
             | Command::ResetPreferences
             | Command::ToggleTheme => None,
+            Command::CloseTab
+            | Command::SaveFile
+            | Command::Undo
+            | Command::Redo
+            | Command::FindInProject => None,
             Command::ValidateProject => {
                 let request = self.allocate();
                 self.task = Some(TaskStatus::Picking { request });

@@ -2,6 +2,7 @@
 mod config;
 mod export;
 mod process;
+mod terminal;
 
 use anyhow::{Context, Result, ensure};
 use mosaic_project::{Profile, Selection};
@@ -13,6 +14,7 @@ use std::{
 
 pub const DEFAULT_IMAGE: &str = "ghcr.io/bozimob/mosaic-builder:0.1.0";
 use config::{Lock, Storage, check_disk, host_ids};
+pub use terminal::BuilderTerminal;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -58,6 +60,10 @@ impl Backend {
                 .to_path_buf()
         };
         Ok(Self::new(framework, "docker".into()))
+    }
+
+    pub fn framework(&self) -> &Path {
+        &self.framework
     }
 
     fn docker(&self) -> Command {
@@ -141,17 +147,7 @@ impl Backend {
         });
         self.ready()?;
         let storage = Storage::new(&self.framework, &root, &options.selection, &resolved)?;
-        ensure!(
-            storage
-                .framework
-                .join("yocto/sources/openembedded-core/oe-init-build-env")
-                .is_file()
-                && storage
-                    .framework
-                    .join("yocto/sources/bitbake/bin/bitbake")
-                    .is_file(),
-            "framework sources are not prepared; initialize the pinned Yocto submodules in the framework installation"
-        );
+        storage.require_sources()?;
         check_disk(&root)?;
         let stage = export::Stage::new(&root)?;
         let (uid, gid) = host_ids()?;
@@ -165,7 +161,7 @@ impl Backend {
         } else {
             options.image.clone()
         };
-        let compose = storage.compose_file(&root, stage.path(), &image, uid, gid)?;
+        let compose = storage.compose_file(&root, Some(stage.path()), &image, uid, gid)?;
         let mut base = self.compose_command(&storage.framework, &compose, &root);
         if options.source {
             emit(BuildEvent::Progress {
@@ -187,15 +183,7 @@ impl Backend {
             process::stream(base.arg("pull").arg("builder"), emit)
                 .context("pulling builder image; use --source to build it from the framework")?;
         }
-        for volume in [&storage.workspace, &storage.downloads, &storage.sstate] {
-            self.checked(self.docker().args([
-                "volume",
-                "create",
-                "--label",
-                "org.bozimob.mosaic.managed=true",
-                volume,
-            ]))?;
-        }
+        self.create_volumes(&storage)?;
         // Named volumes are initially root-owned. Set ownership using the builder image.
         let mut init = self.compose_command(&storage.framework, &compose, &root);
         init.args([
@@ -290,6 +278,19 @@ impl Backend {
             cmd.arg("-f").arg(override_file);
         }
         cmd
+    }
+
+    fn create_volumes(&self, storage: &Storage) -> Result<()> {
+        for volume in [&storage.workspace, &storage.downloads, &storage.sstate] {
+            self.checked(self.docker().args([
+                "volume",
+                "create",
+                "--label",
+                "org.bozimob.mosaic.managed=true",
+                volume,
+            ]))?;
+        }
+        Ok(())
     }
 
     /// Remove this project's selected workspace. Shared caches require explicit opt-in.

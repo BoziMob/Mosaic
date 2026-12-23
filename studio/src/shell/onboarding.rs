@@ -86,7 +86,7 @@ impl Studio {
                                 }
                                 for (command, label) in [
                                     (Command::OpenProject, "Open Project…"),
-                                    (Command::NewExample, "Minimal Example…"),
+                                    (Command::NewExample, "New From Template…"),
                                 ] {
                                     if self.command_button(ui, command, label) {
                                         action = Some(WelcomeAction::Command(command));

@@ -1,6 +1,6 @@
-use super::{Studio, icons::paint_icon, onboarding::validation_result};
+use super::{Studio, icons::paint_icon};
 use eframe::egui::{self, RichText};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use studio_core::{Command, Profile, ProjectSession, Workspace};
 
 const PROJECT_FILE: &str = "mosaic-project.json";
@@ -52,10 +52,8 @@ impl Studio {
                 .max_height(max_height)
                 .default_height(workspace.details_height.min(max_height))
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.heading("Project Validation");
-                        validation_result(ui, state.result.as_ref());
-                    });
+                    self.terminals
+                        .show(ui, project, &workspace, state.result.as_ref());
                 });
             if workspace.details_height <= max_height
                 || panel.response.rect.height() < max_height - 1.0
@@ -78,6 +76,7 @@ impl Studio {
             })
             .inner;
 
+        let mut file_change = None;
         if workspace.explorer_visible {
             let max_width = (ctx.content_rect().width() * 0.46).clamp(120.0, 600.0);
             let panel = egui::SidePanel::left(session.with("explorer"))
@@ -86,8 +85,9 @@ impl Studio {
                 .max_width(max_width)
                 .default_width(workspace.explorer_width.min(max_width))
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .show(ui, |ui| explorer(ui, project, session, &mut workspace));
+                    file_change =
+                        self.explorer
+                            .show(ui, &self.core, project, session, &mut workspace);
                 });
             if workspace.explorer_width <= max_width
                 || panel.response.rect.width() < max_width - 1.0
@@ -97,12 +97,22 @@ impl Studio {
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            editor(ui, project, session, &mut workspace);
+            editor(
+                ui,
+                &self.core,
+                &mut self.editor,
+                project,
+                session,
+                &mut workspace,
+            );
         });
         if workspace != project.workspace
             && let Some(current) = self.core.workspace_mut()
         {
             *current = workspace;
+        }
+        if let Some(change) = file_change {
+            self.core.change_file(change);
         }
         if toggle_explorer {
             self.core.execute(explorer_command);
@@ -218,58 +228,10 @@ fn profile_name(profile: Profile) -> &'static str {
     }
 }
 
-fn explorer(
-    ui: &mut egui::Ui,
-    project: &ProjectSession,
-    session: egui::Id,
-    workspace: &mut Workspace,
-) {
-    ui.heading("Project");
-    ui.separator();
-    if ui
-        .selectable_label(
-            workspace.active_tab.as_deref() == Some(Path::new(PROJECT_FILE)),
-            "Project Settings",
-        )
-        .clicked()
-    {
-        open_tab(workspace, Path::new(PROJECT_FILE));
-    }
-    ui.add_space(4.0);
-    if project.manifests.is_empty() {
-        ui.weak("No bundles");
-        return;
-    }
-    let directory = PathBuf::from("apps");
-    let open = workspace.expanded.contains(&directory);
-    let header = egui::CollapsingHeader::new("Bundles")
-        .id_salt(session.with("bundles"))
-        .default_open(open)
-        .show(ui, |ui| {
-            for manifest in &project.manifests {
-                let label = document_title(manifest);
-                if ui
-                    .selectable_label(workspace.active_tab.as_ref() == Some(manifest), label)
-                    .clicked()
-                {
-                    open_tab(workspace, manifest);
-                }
-            }
-        });
-    if let Some(state) =
-        egui::collapsing_header::CollapsingState::load(ui.ctx(), header.header_response.id)
-        && state.is_open() != open
-    {
-        if state.is_open() {
-            workspace.expanded.push(directory);
-        } else {
-            workspace.expanded.retain(|path| path != &directory);
-        }
-    }
-}
-
 fn editor(
     ui: &mut egui::Ui,
+    core: &studio_core::Core,
+    editor: &mut super::editor::Editor,
     project: &ProjectSession,
     session: egui::Id,
     workspace: &mut Workspace,
@@ -282,29 +244,49 @@ fn editor(
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
-                    for (index, path) in workspace.tabs.iter().enumerate() {
+                    for path in &workspace.tabs {
+                        let mut title = document_title(path);
+                        if editor.is_dirty(path) {
+                            title.push_str(" *");
+                        }
                         let (tab, cross) = editor_tab(
                             ui,
                             session.with(("tab", path)),
-                            &document_title(path),
+                            &title,
                             workspace.active_tab.as_ref() == Some(path),
                         );
                         if tab.clicked() {
-                            activate = Some(index);
+                            activate = Some(path.clone());
                         }
                         if cross.clicked() {
-                            close = Some(index);
+                            close = Some(path.clone());
                         }
                     }
                 });
             });
         ui.separator();
     }
-    if let Some(index) = activate {
-        workspace.active_tab = Some(workspace.tabs[index].clone());
+    let activated = activate.is_some() || workspace.active_tab != project.workspace.active_tab;
+    if let Some(path) = activate {
+        workspace.active_tab = Some(path);
     }
-    if let Some(index) = close {
-        close_tab(workspace, index);
+    if let Some(path) = close
+        && editor.availability(Command::CloseTab, core).is_enabled()
+        && editor.request_close(super::editor::CloseTarget::Tab(path.clone()))
+    {
+        editor.forget(&path);
+        close_tab(workspace, &path);
+    }
+    super::editor::editor_notice(ui, editor);
+    if let Some(path) = workspace.active_tab.as_deref()
+        && path != Path::new(PROJECT_FILE)
+        && !project.manifest_text.contains_key(path)
+    {
+        if activated {
+            editor.focus_source();
+        }
+        editor.show_source(ui, core, path);
+        return;
     }
     egui::ScrollArea::vertical()
         .id_salt(session.with("summary"))
@@ -425,16 +407,19 @@ fn document_title(path: &Path) -> String {
     }
 }
 
-fn open_tab(workspace: &mut Workspace, path: &Path) {
+pub(super) fn open_tab(workspace: &mut Workspace, path: &Path) {
     if !workspace.tabs.iter().any(|tab| tab == path) {
         workspace.tabs.push(path.to_path_buf());
     }
     workspace.active_tab = Some(path.to_path_buf());
 }
 
-fn close_tab(workspace: &mut Workspace, index: usize) {
-    let removed = workspace.tabs.remove(index);
-    if workspace.active_tab.as_ref() == Some(&removed) {
+pub(super) fn close_tab(workspace: &mut Workspace, path: &Path) {
+    let Some(index) = workspace.tabs.iter().position(|tab| tab == path) else {
+        return;
+    };
+    workspace.tabs.remove(index);
+    if workspace.active_tab.as_deref() == Some(path) {
         workspace.active_tab = workspace
             .tabs
             .get(index)

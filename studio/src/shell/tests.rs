@@ -97,6 +97,57 @@ fn key(key: Key, modifiers: Modifiers) -> Event {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn details_host_terminal_sends_input_and_stops_the_shell() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let host = text_position(&output, "Host Terminal");
+    click(&ctx, host, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let start = text_position(&output, "Start Shell");
+    click(&ctx, start, &mut draw);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let output = frame(&ctx, vec![], &mut draw);
+        if find_text_position(&output, "Send").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "terminal input did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let path = project.join("terminal-test.txt");
+    frame(
+        &ctx,
+        vec![Event::Text("printf ready > terminal-test.txt".into())],
+        &mut draw,
+    );
+    frame(&ctx, vec![key(Key::Enter, Modifiers::NONE)], &mut draw);
+    while !std::fs::read_to_string(&path).is_ok_and(|content| content == "ready") {
+        assert!(Instant::now() < deadline, "terminal did not run its input");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Stop Shell"), &mut draw);
+    loop {
+        let output = frame(&ctx, vec![], &mut draw);
+        if find_text_position(&output, "Shell stopped").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "terminal did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn menu_frame(
     studio: &Studio,
     ctx: &egui::Context,
@@ -292,7 +343,12 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     studio.core.open_recent(project_file.clone());
     finish_work(&mut studio);
 
-    for label in ["Project Settings", "Bundles", "hello-world Manifest"] {
+    for label in [
+        "Project Settings",
+        "Bundles",
+        "Hello Application",
+        "Manifest",
+    ] {
         let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
         let position = text_position(&output, label);
         click(&ctx, position, |ctx| studio.workspace(ctx));
@@ -304,8 +360,8 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
         studio.workspace(ctx);
     };
     let output = frame(&ctx, vec![], &mut draw);
-    let validation = text_position(&output, "Validation");
-    click(&ctx, validation, &mut draw);
+    let details = text_position(&output, "Details");
+    click(&ctx, details, &mut draw);
 
     let drag_start = Pos2::new(254.0, 250.0);
     let drag_end = Pos2::new(299.0, 250.0);
@@ -349,7 +405,10 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
         before.active_tab.as_deref(),
         Some(std::path::Path::new("apps/hello-world/mosaic-app.json"))
     );
-    assert_eq!(before.expanded, [std::path::PathBuf::from("apps")]);
+    assert_eq!(
+        before.expanded,
+        ["apps", "apps/hello-world"].map(std::path::PathBuf::from)
+    );
     assert!(!before.details_visible);
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     let configuration = text_position(&output, "Development (2 targets)");
@@ -378,7 +437,7 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     assert_eq!(restored.targets, ["qemu"]);
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     text_position(&output, "Production (QEMU)");
-    text_position(&output, "hello-world Manifest");
+    text_position(&output, "Manifest");
 
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let explorer = Pos2::new(17.0, 63.0);
@@ -427,6 +486,250 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     narrow_frame();
     let output = narrow_frame();
     assert!(narrow_rect.contains(text_position(&output, "Production (QEMU)")));
+}
+
+#[test]
+fn explorer_switches_views_and_opens_a_source_tab() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+
+    let wait_for = |studio: &mut Studio, label: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+            if let Some(position) = find_text_position(&output, label) {
+                break position;
+            }
+            assert!(Instant::now() < deadline, "text not found: {label}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    for label in [
+        "Bundles",
+        "Hello Application",
+        "Application (hello-application)",
+        "src",
+        "main.cpp",
+    ] {
+        let position = wait_for(&mut studio, label);
+        click(&ctx, position, |ctx| studio.workspace(ctx));
+    }
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert_eq!(
+        workspace.active_tab.as_deref(),
+        Some(std::path::Path::new("apps/hello-world/app/src/main.cpp"))
+    );
+
+    for (current, next, expected) in [
+        (
+            "Project",
+            "User files",
+            studio_core::ExplorerView::UserFiles,
+        ),
+        (
+            "User files",
+            "Full filesystem",
+            studio_core::ExplorerView::FullFilesystem,
+        ),
+        (
+            "Full filesystem",
+            "Project",
+            studio_core::ExplorerView::Project,
+        ),
+    ] {
+        let selector = wait_for(&mut studio, current);
+        click(&ctx, selector, |ctx| studio.workspace(ctx));
+        let option = wait_for(&mut studio, next);
+        click(&ctx, option, |ctx| studio.workspace(ctx));
+        assert_eq!(studio.core.workspace_mut().unwrap().explorer_view, expected);
+        match expected {
+            studio_core::ExplorerView::UserFiles => {
+                wait_for(&mut studio, "mosaic-project.json");
+                let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+                assert!(find_text_position(&output, ".mosaic").is_none());
+            }
+            studio_core::ExplorerView::FullFilesystem => {
+                wait_for(&mut studio, ".mosaic");
+            }
+            studio_core::ExplorerView::Project => {
+                wait_for(&mut studio, "Manifest");
+            }
+        }
+    }
+}
+
+fn draw_editor(studio: &mut Studio, ctx: &egui::Context) {
+    studio.editor.update(&mut studio.core);
+    if let Some(command) = studio.keyboard(ctx) {
+        assert!(studio.editor_command(command), "unexpected {command:?}");
+    }
+    studio.workspace(ctx);
+    studio.editor_dialogs(ctx);
+}
+
+fn editor_frame_until(
+    studio: &mut Studio,
+    ctx: &egui::Context,
+    condition: impl Fn(&Studio, &egui::FullOutput) -> bool,
+) -> egui::FullOutput {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let output = frame(ctx, vec![], |ctx| draw_editor(studio, ctx));
+        if condition(studio, &output) {
+            return output;
+        }
+        if Instant::now() >= deadline {
+            let texts: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(shape) => Some(shape.galley.job.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            panic!("editor did not reach expected state. Visible text: {texts:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn source_edits_guard_close_and_check_disk_before_saving() {
+    use std::{fs, path::Path};
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = Path::new("source.rs");
+    fs::write(root.join(path), "old").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "old").is_some()
+    });
+    let id = editor::source_id(studio.core.state().session, path);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![key(Key::A, Modifiers::COMMAND), Event::Text("draft".into())],
+        |ctx| {
+            draw_editor(&mut studio, ctx);
+        },
+    );
+    assert!(studio.editor.is_dirty(path));
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "old");
+
+    assert!(studio.editor_command(Command::CloseTab));
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Unsaved Changes").is_some()
+    });
+    let keep = text_position(&output, "Keep Editing");
+    click(&ctx, keep, |ctx| draw_editor(&mut studio, ctx));
+    assert!(studio.editor.is_dirty(path));
+    assert!(!studio.editor.close_pending());
+
+    fs::write(root.join(path), "external").unwrap();
+    frame(&ctx, vec![key(Key::S, Modifiers::COMMAND)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "This file changed outside Studio.").is_some()
+    });
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "external");
+    let overwrite = text_position(&output, "Overwrite Disk with Draft");
+    click(&ctx, overwrite, |ctx| draw_editor(&mut studio, ctx));
+    editor_frame_until(&mut studio, &ctx, |studio, _| !studio.editor.is_dirty(path));
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "draft");
+
+    assert!(studio.editor_command(Command::Undo));
+    assert!(studio.editor.is_dirty(path));
+    assert!(studio.editor_command(Command::Redo));
+    assert!(!studio.editor.is_dirty(path));
+    assert!(studio.editor_command(Command::CloseTab));
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+}
+
+#[test]
+fn project_replace_stages_unopened_files_and_keeps_unsaved_text() {
+    use std::{fs, path::Path};
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let active = Path::new("open.rs");
+    let unopened = Path::new("unopened.txt");
+    fs::write(root.join(active), "old").unwrap();
+    fs::write(root.join(unopened), "needle on disk").unwrap();
+    fs::write(root.join("mosaic-app.json"), "protected needle").unwrap();
+    fs::write(root.join(".mosaic/search-skip"), "internal needle").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), active);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "old").is_some()
+    });
+    let id = editor::source_id(studio.core.state().session, active);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![
+            key(Key::A, Modifiers::COMMAND),
+            Event::Text("needle in draft".into()),
+        ],
+        |ctx| {
+            draw_editor(&mut studio, ctx);
+        },
+    );
+    assert!(studio.editor_command(Command::FindInProject));
+    frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    let output = frame(&ctx, vec![Event::Text("needle".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let replacement = text_position(&output, "Replace with text");
+    click(&ctx, replacement, |ctx| draw_editor(&mut studio, ctx));
+    let output = frame(&ctx, vec![Event::Text("changed".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let find = text_position(&output, "Find");
+    click(&ctx, find, |ctx| draw_editor(&mut studio, ctx));
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "3 case-sensitive matches").is_some()
+    });
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    let stage = text_position(&output, "Stage Replacements in 2 Files");
+    click(&ctx, stage, |ctx| draw_editor(&mut studio, ctx));
+    editor_frame_until(&mut studio, &ctx, |studio, output| {
+        studio.editor.is_dirty(unopened) && find_text_position(output, "changed in draft").is_some()
+    });
+    assert_eq!(fs::read_to_string(root.join(active)).unwrap(), "old");
+    assert_eq!(
+        fs::read_to_string(root.join(unopened)).unwrap(),
+        "needle on disk"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("mosaic-app.json")).unwrap(),
+        "protected needle"
+    );
+    assert!(
+        studio
+            .core
+            .workspace_mut()
+            .unwrap()
+            .tabs
+            .iter()
+            .any(|tab| tab == unopened)
+    );
+    assert!(studio.editor_command(Command::CloseProject));
+    assert!(studio.editor.close_pending());
+    assert!(studio.core.state().project.is_some());
 }
 
 #[test]

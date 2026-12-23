@@ -1,4 +1,4 @@
-use super::Studio;
+use super::{Studio, editor::CloseTarget};
 use eframe::egui::{self, ViewportCommand};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,10 +14,9 @@ impl Studio {
         let requested = ctx.input(|input| input.viewport().close_requested());
         match self.quit {
             Quit::Idle if requested => {
-                if self.core.request_shutdown() {
-                    self.quit = Quit::Closing;
+                if self.editor.request_close(CloseTarget::Window) {
+                    self.start_shutdown(ctx);
                 } else {
-                    self.quit = Quit::Saving;
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 }
             }
@@ -39,6 +38,15 @@ impl Studio {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn start_shutdown(&mut self, ctx: &egui::Context) {
+        if self.core.request_shutdown() {
+            self.close_viewport(ctx);
+        } else {
+            self.quit = Quit::Saving;
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
     }
 

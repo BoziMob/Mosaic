@@ -1,6 +1,6 @@
 use super::{command_row, shortcut_label};
 use eframe::egui::{self, Vec2};
-use studio_core::{Command, Core};
+use studio_core::{Availability, Command};
 
 #[derive(Default)]
 pub(super) struct Palette {
@@ -10,7 +10,11 @@ pub(super) struct Palette {
 }
 
 impl Palette {
-    pub(super) fn show(&mut self, ctx: &egui::Context, core: &Core) -> (bool, Option<Command>) {
+    pub(super) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        availability: impl Fn(Command) -> Availability,
+    ) -> (bool, Option<Command>) {
         let mut close = false;
         let mut command = None;
         let modal = egui::Modal::new(egui::Id::new("command-palette"))
@@ -64,7 +68,7 @@ impl Palette {
                     }
                     if enter {
                         let candidate = commands[self.selected];
-                        if core.availability(candidate).is_enabled() {
+                        if availability(candidate).is_enabled() {
                             command = Some(candidate);
                             close = true;
                         }
@@ -78,7 +82,7 @@ impl Palette {
                             ui.weak("No matching commands");
                         }
                         for (index, candidate) in commands.iter().copied().enumerate() {
-                            let availability = core.availability(candidate);
+                            let availability = availability(candidate);
                             let label = egui::RichText::new(candidate.title()).size(12.0);
                             let selected = index == self.selected;
                             let fill = if ui.visuals().dark_mode {

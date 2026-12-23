@@ -1,7 +1,7 @@
 Mosaic Studio
 =============
 
-Mosaic Studio is a desktop tool for creating, browsing and validating
+Mosaic Studio is a desktop tool for creating, browsing, editing and validating
 independent Mosaic projects. You can use these workflows on macOS and Linux
 without Docker. See :doc:`projects` for the project format and command-line
 build workflow.
@@ -41,10 +41,24 @@ of a row to remove the entry and keep the project files.
 Use the workspace
 -----------------
 
-Select **Project Settings** or a bundle manifest in the **Project** tree to
-open a read-only tab. Show or hide the tree with the Explorer icon at the
-left edge or **View > Toggle Project Explorer**. Use **Validation** in the
-status bar to show or hide the validation panel.
+The Explorer opens in **Project** view. Expand **Bundles**, then a bundle,
+to see its manifest, application, and services. Select source files to open
+editor tabs. Excluded bundles remain available for editing.
+**Project Settings** and each **Manifest** open in read-only tabs.
+
+Switch to **User files** to browse project-owned files or **Full filesystem**
+to include workspace and build paths and browse the framework installation.
+Framework text files open in a read-only preview. Use **Refresh** to reload
+directory listings after changes outside Studio.
+
+Use the context menu on a file or folder to rename it, delete a file or
+empty folder, or create a file or folder. Close any open tabs under a path
+before renaming or deleting it. Studio protects bundle manifests, bundle
+directories, and paths referenced by bundle manifests from these operations.
+
+Show or hide the tree with the Explorer icon at the left edge or
+**View > Toggle Project Explorer**. Use **Details** in the status bar to
+show or hide the validation and terminal tabs.
 
 The build configuration picker on the right of the project toolbar shows
 the active profile and target selection. Open it to choose **Development**
@@ -53,8 +67,8 @@ or **Production** and to check individual targets or select **All targets**.
 Choose **File > Close Project** or press **Cmd+W** on macOS or **Ctrl+W** on
 Linux to save the local workspace and return to Welcome. Quitting Studio
 also saves the workspace. After an unexpected exit, Studio uses the last
-successfully saved layout. When you reopen the
-project, Studio restores open tabs, the active tab, expanded tree entries,
+successfully saved layout. When you reopen the project, Studio restores
+open tabs, the active tab, the explorer view and expanded tree entries,
 panel sizes and visibility, selected targets, and the profile. Missing
 entries are dropped. If the saved workspace cannot be read, Studio opens
 with defaults and reports the problem.
@@ -66,6 +80,28 @@ workspace layout.
 The project keeps this data in ``.mosaic/workspace.json`` and uses
 ``.mosaic/studio.lock`` to coordinate access between instances. Keep the
 ``.mosaic/`` directory out of version control.
+
+Edit source files
+-----------------
+
+Select a project file in the Explorer to open it in a tab. Source tabs
+support plain-text UTF-8 files up to 1 MiB. Project Settings, bundle manifests
+and framework previews are read-only. Use **File > Save File** or
+**Cmd+S** on macOS and **Ctrl+S** on Linux to save the active draft. The
+**Edit** menu provides undo and redo. Studio asks before closing a tab,
+project or window that contains unsaved changes.
+
+If a file changes on disk, Studio shows the conflict in its tab. Reload the
+disk version to discard the draft, or explicitly overwrite with the draft.
+Studio rechecks the disk version on every save. Git can help you reconcile
+the two versions before choosing how to proceed.
+
+Use **Edit > Find in Project** for case-sensitive literal search across
+project text files and open drafts. Select a result to jump to its location.
+**Stage Replacements** applies changes to drafts in editable files, opening
+tabs for any affected files. Review and save those drafts from their tabs.
+The workspace restores the tab layout after restarting. Drafts live in
+memory until you save them.
 
 Validate a project
 ------------------
@@ -95,3 +131,25 @@ Studio stores preferences and recent locations in ``studio.sqlite3`` beneath
 ``~/Library/Application Support/mosaic-studio/`` on macOS and
 ``$XDG_DATA_HOME/mosaic-studio/`` on Linux. If ``XDG_DATA_HOME`` is unset or
 relative, Linux uses ``~/.local/share/mosaic-studio/``.
+
+Use the terminals
+-----------------
+
+In **Details**, select **Host Terminal** or **Builder Terminal**, then
+choose **Start Shell**. Enter a line with **Enter** or **Send**. **Interrupt**
+sends Ctrl+C and **EOF** sends Ctrl+D. Select text in the output to copy it.
+These terminal tabs show a plain-text transcript and accept line input.
+
+The host shell opens in the project directory and uses ``$SHELL`` or
+``/bin/sh``. It works without Docker. The builder shell requires a local Docker
+engine with Compose, prepared Mosaic sources and a compatible builder image
+already in the local image store. It uses ``ghcr.io/bozimob/mosaic-builder:0.1.0``
+by default. Set ``MOSAIC_BUILDER_IMAGE`` before starting Studio or set the
+image in the project's local Compose override to use another compatible image.
+
+The builder mounts the project read-only at ``/project`` and sources
+``setup-build-env`` in the build volume for the selected profile. The shell
+can use project-specific configuration and generated layers from earlier CLI
+builds in that volume. Use **Stop Shell** to release the build lock before
+starting a CLI build or clean. Switching tabs keeps both shells running.
+Closing the project or quitting Studio stops them.

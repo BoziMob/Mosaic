@@ -68,9 +68,36 @@ pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, colo
                 (0.12, 0.78),
             ]);
         }
-        Command::CloseProject | Command::Cancel => {
+        Command::CloseProject | Command::CloseTab | Command::Cancel => {
             line(&[(0.25, 0.25), (0.75, 0.75)]);
             line(&[(0.75, 0.25), (0.25, 0.75)]);
+        }
+        Command::SaveFile => {
+            line(&[
+                (0.18, 0.15),
+                (0.65, 0.15),
+                (0.84, 0.34),
+                (0.84, 0.86),
+                (0.18, 0.86),
+                (0.18, 0.15),
+            ]);
+            line(&[(0.34, 0.15), (0.34, 0.42), (0.62, 0.42), (0.62, 0.15)]);
+            line(&[(0.34, 0.86), (0.34, 0.62), (0.68, 0.62), (0.68, 0.86)]);
+        }
+        Command::Undo | Command::Redo => {
+            let x = |x: f32| if command == Command::Undo { x } else { 1.0 - x };
+            line(&[(x(0.36), 0.18), (x(0.13), 0.4), (x(0.36), 0.62)]);
+            line(&[
+                (x(0.16), 0.4),
+                (x(0.64), 0.4),
+                (x(0.84), 0.53),
+                (x(0.84), 0.78),
+            ]);
+        }
+        Command::FindInProject => {
+            ui.painter()
+                .circle_stroke(point(0.43, 0.43), rect.width() * 0.27, stroke);
+            line(&[(0.63, 0.63), (0.84, 0.84)]);
         }
         Command::ToggleTheme => {
             ui.painter()

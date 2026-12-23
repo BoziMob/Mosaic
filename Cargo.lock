@@ -1974,6 +1974,7 @@ dependencies = [
  "image",
  "rfd",
  "studio-core",
+ "studio-editor",
  "tempfile",
 ]
 
@@ -3109,12 +3110,24 @@ name = "studio-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
+ "mosaic-build",
  "mosaic-project",
  "rusqlite",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "studio-editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "studio-core",
+ "tempfile",
 ]
 
 [[package]]

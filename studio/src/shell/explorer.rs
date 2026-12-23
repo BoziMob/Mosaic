@@ -1,0 +1,510 @@
+use super::workspace::open_tab;
+use eframe::egui::{self, RichText};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::mpsc::{Receiver, TryRecvError},
+};
+use studio_core::{
+    BundleSource, Core, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectSession,
+    Workspace,
+};
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Directory {
+    path: PathBuf,
+    framework: bool,
+}
+
+type Entries = Result<Vec<ExplorerEntry>, String>;
+
+#[derive(Default)]
+pub(super) struct Explorer {
+    session: Option<egui::Id>,
+    directories: HashMap<Directory, Entries>,
+    pending: Option<(Directory, Receiver<Entries>)>,
+    prompt: Option<Prompt>,
+    preview: Option<Preview>,
+}
+
+impl Explorer {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        core: &Core,
+        project: &ProjectSession,
+        session: egui::Id,
+        workspace: &mut Workspace,
+    ) -> Option<FileChange> {
+        if self.session != Some(session) {
+            *self = Self {
+                session: Some(session),
+                ..Self::default()
+            };
+        }
+        if let Some((directory, pending)) = &self.pending
+            && let Some(entries) = receive(pending)
+        {
+            self.directories.insert(directory.clone(), entries);
+            self.pending = None;
+        }
+
+        let busy = core.state().busy;
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt(session.with("explorer-view"))
+                .selected_text(view_name(workspace.explorer_view))
+                .width(100.0_f32)
+                .show_ui(ui, |ui| {
+                    for view in [
+                        ExplorerView::Project,
+                        ExplorerView::UserFiles,
+                        ExplorerView::FullFilesystem,
+                    ] {
+                        ui.selectable_value(&mut workspace.explorer_view, view, view_name(view));
+                    }
+                });
+            if ui
+                .add_enabled(
+                    self.pending.is_none() && !busy,
+                    egui::Button::new("Refresh"),
+                )
+                .clicked()
+            {
+                self.directories.clear();
+            }
+            if workspace.explorer_view != ExplorerView::Project
+                && project.file_policy().can_create_in(Path::new(""))
+            {
+                ui.add_enabled_ui(!busy, |ui| {
+                    ui.menu_button("New", |ui| {
+                        creation_menu(ui, Path::new(""), &mut self.prompt)
+                    });
+                });
+            }
+        });
+        ui.separator();
+        let mut tree = Tree {
+            project,
+            workspace,
+            directories: &self.directories,
+            prompt: &mut self.prompt,
+            directory_request: None,
+            preview_request: None,
+            busy,
+        };
+        egui::ScrollArea::vertical()
+            .id_salt(session.with("file-tree"))
+            .show(ui, |ui| {
+                ui.push_id(tree.workspace.explorer_view, |ui| tree.show(ui));
+            });
+        if let Some(directory) = tree.directory_request
+            && self.pending.is_none()
+            && !busy
+        {
+            let pending = core.read_directory(directory.path.clone(), directory.framework);
+            self.pending = Some((directory, pending));
+        }
+        if let Some(path) = tree.preview_request {
+            let pending = core.read_framework_preview(path.clone());
+            self.preview = Some(Preview {
+                path,
+                pending,
+                text: None,
+            });
+        }
+        if let Some(preview) = &mut self.preview
+            && preview.show(ui.ctx())
+        {
+            self.preview = None;
+        }
+        let prompt = self.prompt.as_mut()?;
+        let (close, change) = prompt.show(ui.ctx(), busy);
+        if close {
+            self.prompt = None;
+        }
+        if change.is_some() {
+            self.directories.clear();
+            self.pending = None;
+        }
+        change
+    }
+}
+
+struct Tree<'a> {
+    project: &'a ProjectSession,
+    workspace: &'a mut Workspace,
+    directories: &'a HashMap<Directory, Entries>,
+    prompt: &'a mut Option<Prompt>,
+    directory_request: Option<Directory>,
+    preview_request: Option<PathBuf>,
+    busy: bool,
+}
+
+impl Tree<'_> {
+    fn show(&mut self, ui: &mut egui::Ui) {
+        if self.workspace.explorer_view == ExplorerView::Project {
+            self.file(
+                ui,
+                Path::new("mosaic-project.json"),
+                "Project Settings",
+                false,
+            );
+            if self.project.bundles.is_empty() {
+                ui.weak("No bundles");
+                return;
+            }
+            self.branch(
+                ui,
+                "Bundles",
+                Path::new("apps"),
+                false,
+                false,
+                |tree, ui| {
+                    for bundle in &tree.project.bundles {
+                        let excluded = !bundle.selected
+                            || (tree.workspace.profile == studio_core::Profile::Prod
+                                && !bundle.include_in_prod);
+                        let label = if excluded {
+                            format!("{} (excluded)", bundle.name)
+                        } else {
+                            bundle.name.clone()
+                        };
+                        let directory = bundle.manifest.parent().expect("bundle has a directory");
+                        tree.branch(ui, &label, directory, false, false, |tree, ui| {
+                            tree.file(ui, &bundle.manifest, "Manifest", false);
+                            tree.source(ui, "Application", &bundle.application);
+                            for service in &bundle.services {
+                                tree.source(ui, "Service", service);
+                            }
+                        });
+                    }
+                },
+            );
+        } else {
+            self.children(ui, Path::new(""), false);
+            if self.workspace.explorer_view == ExplorerView::FullFilesystem {
+                ui.separator();
+                if let Some(framework) = self.project.file_policy().framework_root() {
+                    self.branch(
+                        ui,
+                        "Framework (read-only)",
+                        Path::new(""),
+                        true,
+                        false,
+                        |tree, ui| {
+                            tree.children(ui, Path::new(""), true);
+                        },
+                    )
+                    .on_hover_text(framework.display().to_string());
+                } else {
+                    ui.weak("Framework installation unavailable");
+                }
+            }
+        }
+    }
+
+    fn source(&mut self, ui: &mut egui::Ui, kind: &str, source: &BundleSource) {
+        let label = format!("{kind} ({})", source.name);
+        self.branch(ui, &label, &source.directory, false, true, |tree, ui| {
+            for unit in &source.units {
+                if !unit.starts_with(&source.directory) {
+                    tree.file(ui, unit, &file_name(unit), false);
+                }
+            }
+            tree.children(ui, &source.directory, false);
+        });
+    }
+
+    fn branch(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        path: &Path,
+        framework: bool,
+        ordinary: bool,
+        body: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) -> egui::Response {
+        let expanded = if framework {
+            &self.workspace.framework_expanded
+        } else {
+            &self.workspace.expanded
+        };
+        let open = expanded.iter().any(|expanded| expanded == path);
+        let header = egui::CollapsingHeader::new(label)
+            .id_salt((path, framework, label))
+            .default_open(open)
+            .show(ui, |ui| body(self, ui));
+        let response = header.header_response;
+        if response.changed()
+            && let Some(state) =
+                egui::collapsing_header::CollapsingState::load(ui.ctx(), response.id)
+        {
+            let expanded = if framework {
+                &mut self.workspace.framework_expanded
+            } else {
+                &mut self.workspace.expanded
+            };
+            if state.is_open() && !open {
+                expanded.push(path.to_owned());
+            } else if !state.is_open() {
+                expanded.retain(|expanded| expanded != path);
+            }
+        }
+        if ordinary && !framework {
+            self.context_menu(&response, path, true);
+        }
+        response
+    }
+
+    fn children(&mut self, ui: &mut egui::Ui, path: &Path, framework: bool) {
+        let directory = Directory {
+            path: path.to_owned(),
+            framework,
+        };
+        match self.directories.get(&directory) {
+            Some(Ok(entries)) => {
+                let mut empty = true;
+                for entry in entries {
+                    let child = path.join(&entry.name);
+                    let internal = !framework && self.project.file_policy().is_internal(&child);
+                    let view = self.workspace.explorer_view;
+                    if (internal && view != ExplorerView::FullFilesystem)
+                        || (view == ExplorerView::Project
+                            && self.project.manifest_text.contains_key(&child))
+                    {
+                        continue;
+                    }
+                    empty = false;
+                    let name = entry.name.to_string_lossy();
+                    match entry.kind {
+                        EntryKind::Directory => {
+                            self.branch(ui, &name, &child, framework, !internal, |tree, ui| {
+                                tree.children(ui, &child, framework);
+                            });
+                        }
+                        EntryKind::File if !internal => self.file(ui, &child, &name, framework),
+                        _ => {
+                            ui.add(egui::Label::new(RichText::new(name).weak()).truncate())
+                                .on_hover_text("Read-only path");
+                        }
+                    }
+                }
+                if empty {
+                    ui.weak("Empty folder");
+                }
+            }
+            Some(Err(error)) => {
+                ui.weak(error);
+            }
+            None => {
+                self.directory_request.get_or_insert(directory);
+                ui.spinner();
+            }
+        }
+    }
+
+    fn file(&mut self, ui: &mut egui::Ui, path: &Path, label: &str, framework: bool) {
+        let selected = !framework && self.workspace.active_tab.as_deref() == Some(path);
+        let response = ui.add_enabled(
+            !self.busy,
+            egui::Button::selectable(selected, label).truncate(),
+        );
+        if response.clicked() {
+            if framework {
+                self.preview_request = Some(path.to_path_buf());
+            } else {
+                open_tab(self.workspace, path);
+            }
+        }
+        if !framework {
+            self.context_menu(&response, path, false);
+        }
+    }
+
+    fn context_menu(&mut self, response: &egui::Response, path: &Path, directory: bool) {
+        let files = self.project.file_policy();
+        let create = directory && files.can_create_in(path);
+        let change = files.can_move(path, &self.workspace.tabs);
+        if create || change {
+            response.context_menu(|ui| {
+                ui.add_enabled_ui(!self.busy, |ui| {
+                    if create {
+                        creation_menu(ui, path, self.prompt);
+                    }
+                    if ui
+                        .add_enabled(change, egui::Button::new("Rename…"))
+                        .clicked()
+                    {
+                        *self.prompt = Some(Prompt::Rename {
+                            path: path.to_owned(),
+                            name: file_name(path),
+                        });
+                        ui.close();
+                    }
+                    let delete = if directory {
+                        "Delete Empty Folder…"
+                    } else {
+                        "Delete File…"
+                    };
+                    if ui.add_enabled(change, egui::Button::new(delete)).clicked() {
+                        *self.prompt = Some(Prompt::Delete {
+                            path: path.to_owned(),
+                            directory,
+                        });
+                        ui.close();
+                    }
+                });
+            });
+        }
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn view_name(view: ExplorerView) -> &'static str {
+    match view {
+        ExplorerView::Project => "Project",
+        ExplorerView::UserFiles => "User files",
+        ExplorerView::FullFilesystem => "Full filesystem",
+    }
+}
+
+fn creation_menu(ui: &mut egui::Ui, path: &Path, prompt: &mut Option<Prompt>) {
+    for (directory, label) in [(false, "New File…"), (true, "New Folder…")] {
+        if ui.button(label).clicked() {
+            *prompt = Some(Prompt::Create {
+                parent: path.to_owned(),
+                name: String::new(),
+                directory,
+            });
+            ui.close();
+        }
+    }
+}
+
+fn receive<T>(pending: &Receiver<Result<T, String>>) -> Option<Result<T, String>> {
+    match pending.try_recv() {
+        Ok(result) => Some(result),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(Err("The file worker stopped".into())),
+    }
+}
+
+struct Preview {
+    path: PathBuf,
+    pending: Receiver<Result<String, String>>,
+    text: Option<Result<String, String>>,
+}
+
+impl Preview {
+    fn show(&mut self, ctx: &egui::Context) -> bool {
+        if self.text.is_none() {
+            self.text = receive(&self.pending);
+        }
+        let modal = egui::Modal::new(egui::Id::new("framework-preview")).show(ctx, |ui| {
+            ui.set_width(500.0_f32.min(ctx.content_rect().width() * 0.8));
+            ui.heading(file_name(&self.path));
+            ui.weak(format!("Framework (read-only) · {}", self.path.display()));
+            egui::ScrollArea::both()
+                .max_height(ctx.content_rect().height() * 0.6)
+                .show(ui, |ui| match &self.text {
+                    Some(Ok(text)) => {
+                        ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
+                    }
+                    Some(Err(error)) => {
+                        ui.label(error);
+                    }
+                    None => {
+                        ui.spinner();
+                    }
+                });
+            ui.button("Close").clicked()
+        });
+        modal.inner || modal.should_close()
+    }
+}
+
+enum Prompt {
+    Create {
+        parent: PathBuf,
+        name: String,
+        directory: bool,
+    },
+    Rename {
+        path: PathBuf,
+        name: String,
+    },
+    Delete {
+        path: PathBuf,
+        directory: bool,
+    },
+}
+
+impl Prompt {
+    fn show(&mut self, ctx: &egui::Context, busy: bool) -> (bool, Option<FileChange>) {
+        let modal = egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
+            ui.set_min_width(260.0_f32);
+            let (action, change) = match self {
+                Self::Create {
+                    parent,
+                    name,
+                    directory,
+                } => {
+                    ui.heading(if *directory { "New Folder" } else { "New File" });
+                    ui.text_edit_singleline(name);
+                    let change = valid_name(name).then(|| {
+                        if *directory {
+                            FileChange::NewDirectory(parent.join(name))
+                        } else {
+                            FileChange::NewFile(parent.join(name))
+                        }
+                    });
+                    ("Create", change)
+                }
+                Self::Rename { path, name } => {
+                    ui.heading("Rename");
+                    ui.label(path.display().to_string());
+                    ui.text_edit_singleline(name);
+                    let change = (valid_name(name)
+                        && path.file_name().is_none_or(|file| file != name.as_str()))
+                    .then(|| FileChange::Rename {
+                        path: path.clone(),
+                        to: path.with_file_name(name),
+                    });
+                    ("Rename", change)
+                }
+                Self::Delete { path, directory } => {
+                    ui.heading(if *directory {
+                        "Delete Empty Folder?"
+                    } else {
+                        "Delete File?"
+                    });
+                    ui.label(path.display().to_string());
+                    ("Delete", Some(FileChange::Delete(path.clone())))
+                }
+            };
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Cancel").clicked();
+                let ok = ui
+                    .add_enabled(change.is_some() && !busy, egui::Button::new(action))
+                    .clicked();
+                (ok || cancel, if ok { change } else { None })
+            })
+            .inner
+        });
+        (modal.inner.0 || modal.should_close(), modal.inner.1)
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+}

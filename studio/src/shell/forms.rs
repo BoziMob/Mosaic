@@ -23,7 +23,7 @@ struct Draft {
     undo: Vec<String>,
     redo: Vec<String>,
     raw: bool,
-    key: String,
+    profiles: ProfileInputs,
     saving: Option<String>,
     error: Option<String>,
 }
@@ -36,7 +36,7 @@ impl Draft {
             undo: Vec::new(),
             redo: Vec::new(),
             raw: false,
-            key: String::new(),
+            profiles: ProfileInputs::default(),
             saving: None,
             error: None,
         }
@@ -262,7 +262,7 @@ impl Forms {
                         manifest_fields(
                             ui,
                             &mut value,
-                            &mut draft.key,
+                            &mut draft.profiles,
                             project,
                             &mut self.navigation,
                         );
@@ -367,7 +367,7 @@ fn project_fields(ui: &mut egui::Ui, value: &mut Value) {
 fn manifest_fields(
     ui: &mut egui::Ui,
     value: &mut Value,
-    key: &mut String,
+    profiles: &mut ProfileInputs,
     project: &ProjectSession,
     navigation: &mut Option<PathBuf>,
 ) {
@@ -451,52 +451,123 @@ fn manifest_fields(
             }
         });
     }
-    if let Some(profiles) = value.get_mut("profiles").and_then(Value::as_object_mut) {
-        ui.collapsing("Profiles", |ui| {
-            for (profile, data) in profiles {
+    profile_fields(ui, value, profiles);
+}
+
+#[derive(Default)]
+pub(super) struct ProfileInputs {
+    keys: BTreeMap<String, String>,
+    editing: Option<(String, String, String)>,
+}
+
+// Profiles are optional in the manifest. Only create them when a setting is added.
+pub(super) fn profile_fields(ui: &mut egui::Ui, value: &mut Value, inputs: &mut ProfileInputs) {
+    ui.collapsing("Profiles", |ui| {
+        for profile in ["dev", "prod"] {
+            ui.push_id(profile, |ui| {
                 ui.collapsing(profile, |ui| {
-                    if let Some(settings) = data.get_mut("settings").and_then(Value::as_object_mut)
-                    {
-                        let mut remove = None;
-                        for (name, setting) in settings.iter_mut() {
+                    let mut settings = value
+                        .get("profiles")
+                        .and_then(|profiles| profiles.get(profile))
+                        .and_then(|profile| profile.get("settings"))
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    let before = settings.clone();
+                    let mut remove = None;
+                    let mut begin_edit = None;
+                    for (name, setting) in &settings {
+                        ui.push_id(name, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(name);
-                                match setting {
-                                    Value::String(text) => {
-                                        ui.text_edit_singleline(text);
-                                    }
-                                    Value::Bool(b) => {
-                                        ui.checkbox(b, "Enabled");
-                                    }
-                                    _ => {
-                                        ui.label(setting.to_string());
-                                    }
+                                ui.label(setting.to_string());
+                                if ui.small_button("Edit").clicked() {
+                                    begin_edit = Some((
+                                        profile.to_owned(),
+                                        name.clone(),
+                                        setting.to_string(),
+                                    ));
                                 }
                                 if ui.small_button("Remove").clicked() {
                                     remove = Some(name.clone());
                                 }
                             });
-                        }
-                        if let Some(name) = remove {
-                            settings.remove(&name);
-                        }
-                        ui.horizontal(|ui| {
-                            ui.text_edit_singleline(key);
-                            if ui
-                                .add_enabled(
-                                    !key.trim().is_empty() && !settings.contains_key(key.as_str()),
-                                    egui::Button::new("Add setting"),
-                                )
-                                .clicked()
-                            {
-                                settings.insert(std::mem::take(key), json!(""));
-                            }
                         });
                     }
+                    if let Some(edit) = begin_edit {
+                        inputs.editing = Some(edit);
+                    }
+                    if let Some(name) = remove {
+                        settings.remove(&name);
+                        if inputs
+                            .editing
+                            .as_ref()
+                            .is_some_and(|(p, k, _)| p == profile && k == &name)
+                        {
+                            inputs.editing = None;
+                        }
+                    }
+                    if let Some((editing_profile, name, text)) = &mut inputs.editing
+                        && editing_profile == profile
+                    {
+                        ui.label(format!("JSON value for {name}"));
+                        ui.add(
+                            egui::TextEdit::multiline(text)
+                                .code_editor()
+                                .desired_rows(3),
+                        );
+                        let parsed = serde_json::from_str::<Value>(text);
+                        if let Err(error) = &parsed {
+                            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+                        }
+                        let mut close = false;
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(parsed.is_ok(), egui::Button::new("Apply value"))
+                                .clicked()
+                            {
+                                if let Ok(value) = parsed {
+                                    settings.insert(name.clone(), value);
+                                }
+                                close = true;
+                            }
+                            if ui.button("Cancel value edit").clicked() {
+                                close = true;
+                            }
+                        });
+                        if close {
+                            inputs.editing = None;
+                        }
+                    }
+                    let key = inputs.keys.entry(profile.into()).or_default();
+                    ui.horizontal(|ui| {
+                        ui.label("Setting name");
+                        ui.text_edit_singleline(key);
+                        if ui
+                            .add_enabled(
+                                !key.trim().is_empty() && !settings.contains_key(key.as_str()),
+                                egui::Button::new("Add setting"),
+                            )
+                            .clicked()
+                        {
+                            settings.insert(std::mem::take(key), json!(""));
+                        }
+                    });
+                    if settings != before {
+                        if value.get("profiles").is_none() {
+                            value["profiles"] = json!({});
+                        }
+                        if let Some(profiles) = value["profiles"].as_object_mut() {
+                            let entry = profiles.entry(profile).or_insert_with(|| json!({}));
+                            if let Some(entry) = entry.as_object_mut() {
+                                entry.insert("settings".into(), Value::Object(settings));
+                            }
+                        }
+                    }
                 });
-            }
-        });
-    }
+            });
+        }
+    });
 }
 
 fn object_fields(ui: &mut egui::Ui, object: &mut Value, service: bool) {

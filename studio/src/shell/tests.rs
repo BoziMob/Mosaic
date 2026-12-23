@@ -977,3 +977,37 @@ fn configuration_form_shares_draft_and_preserves_invalid_save() {
     assert!(studio.editor_command(Command::Redo));
     assert!(studio.forms.is_dirty(path));
 }
+
+#[test]
+fn fresh_manifest_profiles_can_be_added_without_changing_on_open() {
+    use super::forms::{ProfileInputs, profile_fields};
+    use serde_json::json;
+
+    let ctx = egui::Context::default();
+    let mut value = json!({"schema_version": 2, "id": "fresh"});
+    let original = value.clone();
+    let mut inputs = ProfileInputs::default();
+    {
+        let mut draw = |ctx: &egui::Context| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| profile_fields(ui, &mut value, &mut inputs));
+        };
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, "Profiles"), &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, "dev"), &mut draw);
+    }
+    assert_eq!(value, original);
+    let mut draw = |ctx: &egui::Context| {
+        egui::CentralPanel::default().show(ctx, |ui| profile_fields(ui, &mut value, &mut inputs));
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    let label = text_position(&output, "Setting name");
+    click(&ctx, label + egui::vec2(120.0, 0.0), &mut draw);
+    frame(&ctx, vec![Event::Text("log_level".into())], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Add setting"), &mut draw);
+    assert_ne!(value, original);
+    assert_eq!(value["profiles"]["dev"]["settings"]["log_level"], "");
+    assert!(value["profiles"].get("prod").is_none());
+}

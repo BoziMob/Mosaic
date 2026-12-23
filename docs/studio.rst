@@ -60,7 +60,10 @@ managed changes.
 
 Project and bundle forms share their drafts with **Raw JSON** when global
 advanced mode is enabled. A shared service reference can open its owning
-manifest. Save validates changes and preserves the previous file on failure.
+manifest. Under **Profiles**, add settings for development or production.
+Edit each setting as a JSON value and apply it to the draft, or remove it.
+Existing values retain their JSON types. Save validates changes and preserves
+the previous file on failure.
 An incomplete bundle can be kept as a draft, but a build selecting it is
 rejected.
 

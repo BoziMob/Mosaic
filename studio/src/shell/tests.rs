@@ -487,3 +487,42 @@ fn file_menu_icons_have_space_before_the_command_labels() {
         );
     }
 }
+
+#[test]
+fn welcome_removes_one_recent_project_and_keeps_its_files() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    let name = "Controller Configuration for the Assembly Line ".repeat(5);
+    studio
+        .core
+        .create_project(project.clone(), name.trim().into(), Template::Empty);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+
+    let mut action = None;
+    let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    let remove = text_position(&output, "×");
+    let name_bounds = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == name.trim() => {
+                Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()))
+            }
+            _ => None,
+        })
+        .expect("recent project name");
+    assert!(name_bounds.right() < remove.x);
+    let _ = click(&ctx, remove, &mut draw);
+    let Some(onboarding::WelcomeAction::Remove(path)) = action else {
+        panic!("Recent entry remove button did not produce a remove action");
+    };
+    assert_eq!(path, studio.core.state().recents[0].path);
+    studio.core.remove_recent(path);
+    finish_work(&mut studio);
+    assert!(studio.core.state().recents.is_empty());
+    assert!(project.join("mosaic-project.json").is_file());
+}

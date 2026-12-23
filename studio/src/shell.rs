@@ -403,6 +403,7 @@ impl eframe::App for Studio {
             match action {
                 onboarding::WelcomeAction::Command(command) => self.dispatch(command, ctx, frame),
                 onboarding::WelcomeAction::Open(path) => self.core.open_recent(path),
+                onboarding::WelcomeAction::Remove(path) => self.core.remove_recent(path),
                 onboarding::WelcomeAction::Locate(path) => {
                     if let Some(Effect::PickProject { request }) = self.core.locate_recent(path) {
                         self.pick_project(ctx, frame, request, "Locate Project");

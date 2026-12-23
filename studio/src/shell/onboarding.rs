@@ -5,12 +5,13 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Waker},
 };
-use studio_core::{Command, Template, ValidationResult};
+use studio_core::{Command, RecentProject, Template, ValidationResult};
 
 pub(super) enum WelcomeAction {
     Command(Command),
     Open(PathBuf),
     Locate(PathBuf),
+    Remove(PathBuf),
 }
 
 pub(super) struct Creation {
@@ -99,33 +100,11 @@ impl Studio {
                             if recents.is_empty() {
                                 ui.weak("Your recently opened projects will appear here.");
                             }
+                            let enabled = self.core.availability(Command::OpenProject).is_enabled();
                             for recent in recents {
-                                egui::Frame::group(ui.style()).show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(RichText::new(&recent.name).strong());
-                                    ui.weak(recent.path.display().to_string());
-                                    let enabled =
-                                        self.core.availability(Command::OpenProject).is_enabled();
-                                    if recent.available {
-                                        if ui
-                                            .add_enabled(enabled, egui::Button::new("Open"))
-                                            .clicked()
-                                        {
-                                            action = Some(WelcomeAction::Open(recent.path.clone()));
-                                        }
-                                    } else {
-                                        ui.colored_label(
-                                            ui.visuals().error_fg_color,
-                                            "Project path unavailable",
-                                        );
-                                    }
-                                    if ui
-                                        .add_enabled(enabled, egui::Button::new("Locate…"))
-                                        .clicked()
-                                    {
-                                        action = Some(WelcomeAction::Locate(recent.path.clone()));
-                                    }
-                                });
+                                if let Some(chosen) = recent_card(ui, recent, enabled) {
+                                    action = Some(chosen);
+                                }
                             }
                             ui.add_space(14.0);
                             if self.command_button(ui, Command::Documentation, "Read Documentation")
@@ -265,6 +244,51 @@ impl Studio {
             self.creation = None;
         }
     }
+}
+
+fn recent_card(ui: &mut egui::Ui, recent: &RecentProject, enabled: bool) -> Option<WelcomeAction> {
+    let mut action = None;
+    ui.push_id(&recent.path, |ui| {
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let remove = ui.add_enabled(enabled, egui::Button::new("×"));
+                remove.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        remove.enabled(),
+                        format!("Remove {} from Recent Projects", recent.name),
+                    )
+                });
+                let tooltip = "Remove from Recent Projects. Project files are kept.";
+                if remove
+                    .on_hover_text(tooltip)
+                    .on_disabled_hover_text(tooltip)
+                    .clicked()
+                {
+                    action = Some(WelcomeAction::Remove(recent.path.clone()));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&recent.name).strong()).wrap());
+                });
+            });
+            ui.weak(recent.path.display().to_string());
+            if recent.available {
+                if ui.add_enabled(enabled, egui::Button::new("Open")).clicked() {
+                    action = Some(WelcomeAction::Open(recent.path.clone()));
+                }
+            } else {
+                ui.colored_label(ui.visuals().error_fg_color, "Project path unavailable");
+            }
+            if ui
+                .add_enabled(enabled, egui::Button::new("Locate…"))
+                .clicked()
+            {
+                action = Some(WelcomeAction::Locate(recent.path.clone()));
+            }
+        });
+    });
+    action
 }
 
 fn primary(ui: &mut egui::Ui, enabled: bool, label: &str) -> bool {

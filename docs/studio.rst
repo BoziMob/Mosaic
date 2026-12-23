@@ -35,6 +35,8 @@ if the same project is already open.
 Successfully opened projects appear under **Recent Projects**. If a location
 is unavailable, choose **Locate…** and select ``mosaic-project.json`` at its
 new location. Studio updates the recent entry after the project opens.
+Select **×** in the corner of a card to remove that entry. Studio keeps the
+project files.
 
 Use the workspace
 -----------------

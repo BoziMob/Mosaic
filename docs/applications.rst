@@ -376,3 +376,22 @@ can reopen the path for each update and read the complete snapshot. The service
 continues collecting data while the application is closed.
 
 Use :doc:`notifications` for operator alerts.
+
+Bundle manifest version 2
+-------------------------
+
+Version 2 also supports service-only bundles and incomplete drafts. Omit
+``app`` for a service-only bundle and supply at least one entry in
+``services``. An empty bundle must set ``draft: true``. Selected drafts
+cannot be built. Existing version 1 manifests remain supported.
+
+A bundle can reference an independently owned service with
+``"service_refs": [{"bundle": "telemetry", "service": "collector"}]``.
+The owning bundle must be enabled and, for production builds, included in
+production. Referenced services are packaged once even when several bundles
+use them. Removing a referenced service requires updating its consumers.
+
+Version 2 services may specify ``build_system`` as ``cmake``, ``cargo``
+or ``python``. The declaration must match the source files. Python services
+require a setuptools-compatible ``pyproject.toml``. Supply systemd unit
+files for every service.

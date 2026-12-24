@@ -136,7 +136,30 @@ impl Backend {
         phase: &mut &str,
     ) -> Result<()> {
         let root = options.project.canonicalize().context("locating project")?;
-        let resolved = mosaic_project::open(&root, &options.selection)?;
+        let (resolved, manifests) = mosaic_project::open_with_manifests(&root, &options.selection)?;
+        for manifest in manifests
+            .iter()
+            .filter(|m| resolved.bundles.iter().any(|id| id == m.id()))
+        {
+            ensure!(
+                !manifest.is_draft(),
+                "bundle {} is an incomplete draft",
+                manifest.id()
+            );
+            for reference in manifest.service_refs() {
+                let owner = manifests
+                    .iter()
+                    .find(|m| m.id() == reference.bundle())
+                    .context("referenced service owner does not exist")?;
+                ensure!(
+                    owner.enabled()
+                        && (resolved.profile != Profile::Prod || owner.include_in_prod()),
+                    "bundle {} references ineligible bundle {}",
+                    manifest.id(),
+                    owner.id()
+                );
+            }
+        }
         let _lock = Lock::acquire(&root)?;
         ensure!(
             options.jobs.is_none_or(|n| n > 0),

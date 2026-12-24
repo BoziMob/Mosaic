@@ -1,12 +1,21 @@
 use super::{Studio, icons::paint_icon};
 use eframe::egui::{self, RichText};
 use std::path::Path;
-use studio_core::{Command, Profile, ProjectSession, Workspace};
+use studio_core::{Command, Profile, Workspace};
 
 const PROJECT_FILE: &str = "mosaic-project.json";
 
 impl Studio {
     pub(super) fn workspace(&mut self, ctx: &egui::Context) {
+        self.forms.poll_picker(ctx);
+        if let Some(project) = self.core.state().project.as_ref() {
+            self.forms.sync(
+                project,
+                self.core.state().session,
+                self.core.state().busy,
+                self.core.state().error.as_deref(),
+            );
+        }
         let state = self.core.state();
         let project = state.project.as_ref().expect("open project");
         let session = egui::Id::new(("workspace", state.session));
@@ -85,9 +94,14 @@ impl Studio {
                 .max_width(max_width)
                 .default_width(workspace.explorer_width.min(max_width))
                 .show(ctx, |ui| {
-                    file_change =
-                        self.explorer
-                            .show(ui, &self.core, project, session, &mut workspace);
+                    file_change = self.explorer.show(
+                        ui,
+                        &self.core,
+                        project,
+                        session,
+                        &mut workspace,
+                        self.forms.dirty_count() > 0 || self.editor.dirty_count() > 0,
+                    );
                 });
             if workspace.explorer_width <= max_width
                 || panel.response.rect.width() < max_width - 1.0
@@ -101,7 +115,7 @@ impl Studio {
                 ui,
                 &self.core,
                 &mut self.editor,
-                project,
+                &mut self.forms,
                 session,
                 &mut workspace,
             );
@@ -110,6 +124,15 @@ impl Studio {
             && let Some(current) = self.core.workspace_mut()
         {
             *current = workspace;
+        }
+        if let Some(path) = self.forms.take_navigation()
+            && let Some(workspace) = self.core.workspace_mut()
+        {
+            open_tab(workspace, &path);
+        }
+        if let Some(request) = self.explorer.take_request() {
+            self.managed.open(request, &mut self.core);
+            ctx.request_repaint();
         }
         if let Some(change) = file_change {
             self.core.change_file(change);
@@ -232,10 +255,12 @@ fn editor(
     ui: &mut egui::Ui,
     core: &studio_core::Core,
     editor: &mut super::editor::Editor,
-    project: &ProjectSession,
+    forms: &mut super::forms::Forms,
     session: egui::Id,
     workspace: &mut Workspace,
 ) {
+    let project = core.state().project.as_ref().expect("open project");
+    let advanced = core.state().advanced;
     let mut activate = None;
     let mut close = None;
     if !workspace.tabs.is_empty() {
@@ -246,7 +271,7 @@ fn editor(
                     ui.spacing_mut().item_spacing.x = 3.0;
                     for path in &workspace.tabs {
                         let mut title = document_title(path);
-                        if editor.is_dirty(path) {
+                        if editor.is_dirty(path) || forms.is_dirty(path) {
                             title.push_str(" *");
                         }
                         let (tab, cross) = editor_tab(
@@ -272,10 +297,14 @@ fn editor(
     }
     if let Some(path) = close
         && editor.availability(Command::CloseTab, core).is_enabled()
-        && editor.request_close(super::editor::CloseTarget::Tab(path.clone()))
     {
-        editor.forget(&path);
-        close_tab(workspace, &path);
+        if forms.is_dirty(&path) {
+            editor.request_close_dirty(super::editor::CloseTarget::Tab(path.clone()));
+        } else if editor.request_close(super::editor::CloseTarget::Tab(path.clone())) {
+            editor.forget(&path);
+            forms.forget(&path);
+            close_tab(workspace, &path);
+        }
     }
     super::editor::editor_notice(ui, editor);
     if let Some(path) = workspace.active_tab.as_deref()
@@ -288,39 +317,25 @@ fn editor(
         editor.show_source(ui, core, path);
         return;
     }
+    if let Some(path) = workspace.active_tab.as_deref()
+        && (path == Path::new(PROJECT_FILE) || project.manifest_text.contains_key(path))
+    {
+        egui::ScrollArea::vertical()
+            .id_salt(session.with(("form", path)))
+            .show(ui, |ui| {
+                forms.show(ui, project, path, advanced);
+            });
+        return;
+    }
     egui::ScrollArea::vertical()
         .id_salt(session.with("summary"))
         .show(ui, |ui| {
             ui.add_space(8.0);
-            match workspace.active_tab.as_deref() {
-                Some(path) if path == Path::new(PROJECT_FILE) => {
-                    ui.heading("Project Settings");
-                    ui.label(&project.name);
-                    ui.label(format!("Project version {}", project.version));
-                    ui.label(format!("Mosaic release {}", project.mosaic_version));
-                    ui.weak(project.root.join(path).display().to_string());
-                    ui.add_space(8.0);
-                    ui.label("Configured targets");
-                    for target in &project.targets {
-                        ui.label(target);
-                    }
-                }
-                Some(path) => {
-                    ui.heading(document_title(path));
-                    ui.weak(path.display().to_string());
-                    if let Some(text) = project.manifest_text.get(path) {
-                        ui.add_space(8.0);
-                        ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
-                    }
-                }
-                None => {
-                    ui.heading(&project.name);
-                    ui.weak(project.root.display().to_string());
-                    ui.add_space(8.0);
-                    if ui.button("Open Project Settings").clicked() {
-                        open_tab(workspace, Path::new(PROJECT_FILE));
-                    }
-                }
+            ui.heading(&project.name);
+            ui.weak(project.root.display().to_string());
+            ui.add_space(8.0);
+            if ui.button("Open Project Settings").clicked() {
+                open_tab(workspace, Path::new(PROJECT_FILE));
             }
         });
 }

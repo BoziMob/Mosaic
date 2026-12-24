@@ -462,3 +462,36 @@ fn pulls_missing_image_or_builds_from_source_and_preserves_mounts() {
             .starts_with("mosaic-builder-local:")
     );
 }
+
+#[test]
+fn selected_draft_is_rejected_before_docker_but_can_be_opened() {
+    let fixture = Fixture::new();
+    let project = fixture.project("draft");
+    let bundle = project.join("apps/draft");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::write(bundle.join("LICENSE"), "MIT").unwrap();
+    fs::write(
+        bundle.join("mosaic-app.json"),
+        r#"{
+        "schema_version":2,"id":"draft","name":"Draft","version":"1.0.0",
+        "enabled":true,"include_in_prod":true,"license":"MIT","license_file":"LICENSE","draft":true
+    }"#,
+    )
+    .unwrap();
+    let validate = fixture
+        .command()
+        .args(["project", "validate"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert_success(&validate);
+    let build = fixture
+        .command()
+        .args(["project", "build"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(!build.status.success());
+    assert!(String::from_utf8_lossy(&build.stdout).contains("incomplete draft"));
+    assert!(!fixture.root.join("calls").exists());
+}

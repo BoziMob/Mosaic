@@ -942,3 +942,147 @@ fn welcome_removes_one_recent_project_and_keeps_its_files() {
     assert!(studio.core.state().recents.is_empty());
     assert!(project.join("mosaic-project.json").is_file());
 }
+
+#[test]
+fn configuration_form_shares_draft_and_preserves_invalid_save() {
+    use std::{fs, path::Path};
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("example");
+    studio
+        .core
+        .create_project(root.clone(), "Example".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+    let path = Path::new("apps/hello-world/mosaic-app.json");
+    let original = fs::read_to_string(root.join(path)).unwrap();
+    super::workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    assert!(
+        find_text_position(&output, "Hello World Bundle Manifest").is_some()
+            || find_text_position(&output, "Hello Application Bundle Manifest").is_some()
+    );
+    assert!(!studio.forms.is_dirty(path));
+    let mut json: serde_json::Value = serde_json::from_str(&original).unwrap();
+    json["app"]["source_dir"] = "missing-directory".into();
+    studio
+        .forms
+        .edit_for_test(path, serde_json::to_string_pretty(&json).unwrap());
+    assert!(studio.editor_command(Command::SaveFile));
+    drain_work(&mut studio);
+    assert!(studio.core.state().error.is_some());
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), original);
+    assert!(studio.forms.is_dirty(path));
+    for _ in 0..3 {
+        frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    }
+    assert!(
+        ctx.memory(|memory| memory.focused()).is_some(),
+        "invalid source directory should receive focus"
+    );
+    assert!(studio.editor_command(Command::Undo));
+    assert!(!studio.forms.is_dirty(path));
+    assert!(studio.editor_command(Command::Redo));
+    assert!(studio.forms.is_dirty(path));
+}
+
+#[test]
+fn fresh_manifest_profiles_can_be_added_without_changing_on_open() {
+    use super::forms::{ProfileInputs, profile_fields};
+    use serde_json::json;
+
+    let ctx = egui::Context::default();
+    let mut value = json!({"schema_version": 2, "id": "fresh"});
+    let original = value.clone();
+    let mut inputs = ProfileInputs::default();
+    {
+        let mut draw = |ctx: &egui::Context| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| profile_fields(ui, &mut value, &mut inputs));
+        };
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, "Profiles"), &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, "dev"), &mut draw);
+    }
+    assert_eq!(value, original);
+    let mut draw = |ctx: &egui::Context| {
+        egui::CentralPanel::default().show(ctx, |ui| profile_fields(ui, &mut value, &mut inputs));
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    let label = text_position(&output, "Setting name");
+    click(&ctx, label + egui::vec2(120.0, 0.0), &mut draw);
+    frame(&ctx, vec![Event::Text("log_level".into())], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Add setting"), &mut draw);
+    assert_ne!(value, original);
+    assert_eq!(value["profiles"]["dev"]["settings"]["log_level"], "");
+    assert!(value["profiles"].get("prod").is_none());
+}
+
+#[test]
+fn external_layer_import_is_visible_and_inert() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio.core.create_project(
+        dir.path().join("example"),
+        "Example".into(),
+        Template::Empty,
+    );
+    finish_work(&mut studio);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Project actions"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(
+        &ctx,
+        text_position(&output, "Import External Layer…"),
+        &mut draw,
+    );
+    assert!(!studio.managed.pending());
+    assert!(!studio.core.state().busy);
+}
+
+#[test]
+fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
+    fn rows(output: &egui::FullOutput, label: &str) -> Option<usize> {
+        fn find(shape: &egui::Shape, label: &str) -> Option<usize> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.galley.rows.len())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, label)),
+                _ => None,
+            }
+        }
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| find(&shape.shape, label))
+    }
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio.core.create_project(
+        dir.path().join("example"),
+        "Example".into(),
+        Template::Empty,
+    );
+    finish_work(&mut studio);
+    studio.core.workspace_mut().unwrap().explorer_width = 120.0;
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Project actions"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    for label in [
+        "New Bundle…",
+        "Generate Existing Manifest…",
+        "Create Custom Layer…",
+        "Add Custom Target…",
+        "Import External Layer…",
+        "Undo Managed Change",
+        "Redo Managed Change",
+        "Discard Managed History…",
+    ] {
+        assert_eq!(rows(&output, label), Some(1), "{label}");
+    }
+}

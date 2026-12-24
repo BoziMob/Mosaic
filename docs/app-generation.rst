@@ -109,3 +109,27 @@ installed, run the native recipe installation checks separately:
 
 Yocto builds and target checks verify
 cross-compilation, packaging, crate fetching and service startup.
+
+Bundle manifest generation
+--------------------------
+
+Use the CLI to infer a version 2 manifest from conventional bundle sources.
+Supply metadata that cannot be detected from source files, including the
+license when no SPDX identifier is present.
+
+.. code-block:: bash
+
+   mosaic manifest generate --bundle apps/example --metadata metadata.json
+   mosaic manifest generate --bundle apps/example --regenerate
+   mosaic schema manifest-v2
+
+The metadata file is a JSON object containing explicit manifest fields.
+Regeneration retains existing settings and refreshes detected source fields.
+The command validates the result before replacing the manifest. Generation
+never creates systemd units. Studio uses the same inference and validation
+libraries.
+
+For project builds, only eligible selected bundles and their referenced
+services are included. The generator rejects selected drafts and references
+to disabled or production-ineligible owners. Python service recipes inherit
+``python_setuptools_build_meta``.

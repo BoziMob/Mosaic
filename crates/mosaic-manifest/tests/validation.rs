@@ -85,12 +85,21 @@ fn loads_existing_example_without_writes() {
     let service = &manifest.services()[0];
     assert_eq!(manifest.manifest_path(), path);
     assert_eq!(manifest.id(), "example-application");
-    assert_eq!(manifest.app().ui_toolkit(), UiToolkit::Widgets);
     assert_eq!(
-        manifest.app().source_dir(),
+        manifest.application().unwrap().ui_toolkit(),
+        UiToolkit::Widgets
+    );
+    assert_eq!(
+        manifest.application().unwrap().source_dir(),
         path.parent().unwrap().join("app")
     );
-    assert!(manifest.app().build_dependencies().is_empty());
+    assert!(
+        manifest
+            .application()
+            .unwrap()
+            .build_dependencies()
+            .is_empty()
+    );
     assert_eq!(service.id(), "telemetry");
     assert_eq!(service.build_system(), BuildSystem::Cmake);
     assert!(service.qt());
@@ -132,16 +141,22 @@ fn normalizes_units_and_preserves_order_and_arguments() {
     )
     .unwrap();
     let manifest = bundle.load();
-    assert_eq!(manifest.app().ui_toolkit(), UiToolkit::Quick);
     assert_eq!(
-        manifest.app().arguments(),
+        manifest.application().unwrap().ui_toolkit(),
+        UiToolkit::Quick
+    );
+    assert_eq!(
+        manifest.application().unwrap().arguments(),
         ["--label", "two words", "", "newline\n"]
     );
     assert_eq!(
-        manifest.app().build_dependencies(),
+        manifest.application().unwrap().build_dependencies(),
         ["qtdeclarative-native", "qtbase", "qtbase"]
     );
-    assert_eq!(manifest.app().runtime_dependencies(), ["qtbase-plugins"]);
+    assert_eq!(
+        manifest.application().unwrap().runtime_dependencies(),
+        ["qtbase-plugins"]
+    );
     let service = &manifest.services()[0];
     assert_eq!(service.runtime_dependencies(), ["bash"]);
     assert!(!service.qt());
@@ -170,7 +185,7 @@ fn rejects_invalid_fields_with_field_context() {
         ("/schema_version", json!(true), "schema_version"),
         ("/schema_version", json!(1.0), "schema_version"),
         ("/schema_version", json!("1"), "schema_version"),
-        ("/schema_version", json!(2), "schema_version"),
+        ("/schema_version", json!(3), "schema_version"),
         ("/enabled", json!(1), "enabled"),
         ("/enabled", json!("true"), "enabled"),
         ("/id", json!("../app"), "id"),
@@ -347,7 +362,7 @@ fn validates_disabled_bundles_and_loads_directory_order() {
     assert!(!manifests[0].enabled());
     assert!(manifests[0].services().is_empty());
     assert!(manifests[0].profiles().is_empty());
-    assert!(manifests[0].app().arguments().is_empty());
+    assert!(manifests[0].application().unwrap().arguments().is_empty());
     disabled.data["app"]["source_dir"] = json!("missing");
     disabled.write();
     assert!(
@@ -575,5 +590,109 @@ fn discovered_bundles_and_manifests_must_stay_inside_apps() {
             .unwrap_err()
             .to_string()
             .contains("regular file")
+    );
+}
+
+#[test]
+fn v2_supports_drafts_service_only_and_shared_references() {
+    let temp = TempDir::new().unwrap();
+    let apps = temp.path();
+    let mut owner = Bundle::new(apps, "owner");
+    owner.data["schema_version"] = json!(2);
+    owner.data["id"] = json!("owner");
+    owner.data.as_object_mut().unwrap().remove("app");
+    owner.write();
+    let mut consumer = Bundle::new(apps, "consumer");
+    consumer.data["schema_version"] = json!(2);
+    consumer.data["id"] = json!("consumer");
+    consumer.data.as_object_mut().unwrap().remove("services");
+    consumer.data["service_refs"] = json!([{"bundle":"owner","service":"worker"}]);
+    consumer.write();
+    let manifests = load_manifests(apps).unwrap();
+    assert!(
+        manifests
+            .iter()
+            .find(|m| m.id() == "owner")
+            .unwrap()
+            .application()
+            .is_none()
+    );
+    consumer.data["service_refs"][0]["service"] = json!("missing");
+    consumer.write();
+    assert!(
+        load_manifests(apps)
+            .unwrap_err()
+            .to_string()
+            .contains("unknown service")
+    );
+    let mut draft = Bundle::new(apps, "draft");
+    draft.data["schema_version"] = json!(2);
+    draft.data["draft"] = json!(true);
+    draft.data.as_object_mut().unwrap().remove("app");
+    draft.data.as_object_mut().unwrap().remove("services");
+    assert!(draft.load().is_draft());
+}
+
+#[test]
+fn inference_refreshes_source_evidence_and_preserves_metadata() {
+    let temp = TempDir::new().unwrap();
+    let bundle = temp.path().join("sample");
+    fs::create_dir_all(bundle.join("app")).unwrap();
+    fs::write(bundle.join("app/CMakeLists.txt"), "cmake_minimum_required(VERSION 3.20)\nproject(Sample VERSION 1.2.3)\nqt_add_executable(first main.cpp)\nfind_package(Qt6 COMPONENTS Widgets)\n").unwrap();
+    let mut data = mosaic_manifest::infer_manifest(&bundle, None).unwrap();
+    assert_eq!(data["version"], "1.2.3");
+    assert_eq!(data["app"]["executable"], "first");
+    data["license"] = json!("MIT");
+    fs::write(
+        bundle.join("app/CMakeLists.txt"),
+        "add_executable(second main.cpp)\nQt6::Widgets\n",
+    )
+    .unwrap();
+    let updated = mosaic_manifest::infer_manifest(&bundle, Some(&data)).unwrap();
+    assert_eq!(updated["app"]["executable"], "second");
+    assert_eq!(updated["license"], "MIT");
+}
+
+#[test]
+fn inference_uses_installed_cmake_name() {
+    let temp = TempDir::new().unwrap();
+    let app = temp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let template = include_str!("../../mosaic-project/templates/hello-world/app/CMakeLists.txt");
+    fs::write(app.join("CMakeLists.txt"), template).unwrap();
+    let data = mosaic_manifest::infer_manifest(temp.path(), None).unwrap();
+    assert_eq!(data["app"]["executable"], "hello-application");
+    fs::write(app.join("CMakeLists.txt"), "add_executable(internal main.cpp)\nset_target_properties(internal PROPERTIES OUTPUT_NAME \"installed\")").unwrap();
+    let updated = mosaic_manifest::infer_manifest(temp.path(), Some(&data)).unwrap();
+    assert_eq!(updated["app"]["executable"], "installed");
+}
+
+#[test]
+fn inference_preserves_renamed_service_ids() {
+    let temp = TempDir::new().unwrap();
+    let bundle = temp.path();
+    let source = bundle.join("services/sensor");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(bundle.join("LICENSE"), "MIT").unwrap();
+    fs::write(source.join("CMakeLists.txt"), "project(sensor)").unwrap();
+    fs::write(
+        source.join("sensor.service"),
+        "[Service]\nExecStart=/usr/bin/sensor\n",
+    )
+    .unwrap();
+    let original = json!({
+        "schema_version": 2, "id": "backend", "name": "Backend", "version": "1.0",
+        "enabled": true, "include_in_prod": true, "license": "MIT", "license_file": "LICENSE",
+        "services": [{"id": "telemetry", "source_dir": "services/sensor",
+            "unit": "services/sensor/sensor.service", "start": "boot"}]
+    });
+    let generated = mosaic_manifest::infer_manifest(bundle, Some(&original)).unwrap();
+    assert_eq!(generated["services"].as_array().unwrap().len(), 1);
+    assert_eq!(generated["services"][0]["id"], "telemetry");
+    let path = bundle.join("mosaic-app.json");
+    fs::write(&path, serde_json::to_vec(&generated).unwrap()).unwrap();
+    assert_eq!(
+        load_manifest(&path).unwrap().services()[0].id(),
+        "telemetry"
     );
 }

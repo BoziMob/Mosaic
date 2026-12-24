@@ -99,7 +99,11 @@ pub(super) fn application(manifest: &Manifest) -> Result<(PathBuf, String)> {
     let source = recipe_path(
         manifest,
         "app.source_dir",
-        manifest.app().source_dir().strip_prefix(bundle)?,
+        manifest
+            .application()
+            .context("bundle has no application")?
+            .source_dir()
+            .strip_prefix(bundle)?,
         false,
     )?;
     let license_file = recipe_path(
@@ -112,7 +116,9 @@ pub(super) fn application(manifest: &Manifest) -> Result<(PathBuf, String)> {
     let id = manifest.id();
     let license = manifest.license();
     let version = manifest.version();
-    let app = manifest.app();
+    let app = manifest
+        .application()
+        .context("bundle has no application")?;
     let executable = app.executable();
     let bundle_name = bundle_path.rsplit('/').next().unwrap();
     let unpacked_bundle = format!("${{UNPACKDIR}}/{bundle_name}");
@@ -131,6 +137,12 @@ pub(super) fn application(manifest: &Manifest) -> Result<(PathBuf, String)> {
             .services()
             .iter()
             .map(|service| service_package(manifest, service)),
+    );
+    runtime.extend(
+        manifest
+            .service_refs()
+            .iter()
+            .map(|r| format!("mosaic-service-{}-{}", r.bundle(), r.service())),
     );
     let build_dependencies = build.into_iter().collect::<Vec<_>>().join(" ");
     let runtime_dependencies = runtime.into_iter().collect::<Vec<_>>().join(" ");
@@ -224,6 +236,8 @@ pub(super) fn service(
     }
     let build_class = if service.qt() {
         "qt6-cmake"
+    } else if service.build_system() == mosaic_manifest::BuildSystem::Python {
+        "python_setuptools_build_meta"
     } else {
         service.build_system().as_str()
     };
@@ -266,7 +280,7 @@ pub(super) fn service(
         }
     }
 
-    let build = service
+    let mut build = service
         .build_dependencies()
         .iter()
         .map(String::as_str)
@@ -276,6 +290,12 @@ pub(super) fn service(
         .iter()
         .map(String::as_str)
         .collect::<BTreeSet<_>>();
+    if service.qt() {
+        build.insert("qtbase");
+    }
+    if service.build_system() == mosaic_manifest::BuildSystem::Python {
+        runtime.insert("python3-core");
+    }
     let username = service.notifications().then(|| {
         runtime.insert("shell");
         let account_id = format!("{:x}", Sha256::digest(package.as_bytes()));
@@ -356,23 +376,35 @@ pub(super) fn service_package(manifest: &Manifest, service: &Service) -> String 
     format!("mosaic-service-{}-{}", manifest.id(), service.id())
 }
 
-pub(super) fn config(enabled_manifests: &[&Manifest]) -> String {
+pub(super) fn config(enabled_manifests: &[&Manifest], needs_notifications: bool) -> String {
     let packages = |prod| {
         enabled_manifests
             .iter()
             .filter(|manifest| manifest.include_in_prod() == prod)
-            .map(|manifest| app_package(manifest))
+            .flat_map(|manifest| {
+                let mut packages = Vec::new();
+                if manifest.application().is_some() {
+                    packages.push(app_package(manifest));
+                } else {
+                    packages.extend(
+                        manifest
+                            .services()
+                            .iter()
+                            .map(|s| service_package(manifest, s)),
+                    );
+                    packages.extend(
+                        manifest
+                            .service_refs()
+                            .iter()
+                            .map(|r| format!("mosaic-service-{}-{}", r.bundle(), r.service())),
+                    );
+                }
+                packages
+            })
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let shell_layer = if enabled_manifests
-        .iter()
-        .any(|manifest| manifest.services().iter().any(Service::notifications))
-    {
-        " mosaic"
-    } else {
-        ""
-    };
+    let shell_layer = if needs_notifications { " mosaic" } else { "" };
     format!(
         include_str!("layer.conf.in"),
         shell_layer = shell_layer,

@@ -20,11 +20,13 @@ pub enum ExplorerView {
 }
 
 pub struct Bundle {
+    pub id: String,
     pub name: String,
     pub manifest: PathBuf,
-    pub application: BundleSource,
+    pub application: Option<BundleSource>,
     pub services: Vec<BundleSource>,
     pub include_in_prod: bool,
+    pub enabled: bool,
     pub selected: bool,
 }
 

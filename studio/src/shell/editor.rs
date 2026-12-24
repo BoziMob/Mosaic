@@ -159,7 +159,7 @@ impl Editor {
             .is_some_and(|source| source.document.is_dirty())
     }
 
-    fn dirty_count(&self) -> usize {
+    pub(super) fn dirty_count(&self) -> usize {
         self.sources
             .values()
             .filter(|source| source.document.is_dirty())
@@ -168,6 +168,12 @@ impl Editor {
 
     pub(super) fn close_pending(&self) -> bool {
         self.close.is_some()
+    }
+
+    pub(super) fn request_close_dirty(&mut self, target: CloseTarget) {
+        if !self.writing && self.close.is_none() {
+            self.close = Some(target);
+        }
     }
 
     pub(super) fn request_close(&mut self, target: CloseTarget) -> bool {
@@ -516,6 +522,32 @@ impl Studio {
             .project
             .as_ref()
             .and_then(|project| project.workspace.active_tab.clone());
+        if let Some(path) = active.as_ref().filter(|path| self.is_form(path)) {
+            match command {
+                Command::SaveFile => {
+                    if let Some(project) = self.core.state().project.as_ref()
+                        && let Some(change) = self.forms.change(project, path)
+                    {
+                        self.core.change_configuration(change);
+                    }
+                    return true;
+                }
+                Command::Undo | Command::Redo => {
+                    self.forms.history(path, command == Command::Undo);
+                    return true;
+                }
+                Command::CloseTab if self.forms.is_dirty(path) => {
+                    self.editor
+                        .request_close_dirty(CloseTarget::Tab(path.clone()));
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if command == Command::CloseProject && self.forms.dirty_count() > 0 {
+            self.editor.request_close_dirty(CloseTarget::Project);
+            return true;
+        }
         match command {
             Command::SaveFile | Command::Undo | Command::Redo | Command::CloseTab => {
                 if let Some(path) = active {
@@ -549,6 +581,7 @@ impl Studio {
     fn discard_tab(&mut self, path: &Path) {
         if let Some(workspace) = self.core.workspace_mut() {
             self.editor.forget(path);
+            self.forms.forget(path);
             close_tab(workspace, path);
         }
     }
@@ -568,7 +601,7 @@ impl Studio {
                     ui.label(format!("Closing {} discards its draft.", path.display()))
                 }
                 CloseTarget::Project | CloseTarget::Window => {
-                    let count = self.editor.dirty_count();
+                    let count = self.editor.dirty_count() + self.forms.dirty_count();
                     ui.label(format!(
                         "Closing discards unsaved changes in {count} open file(s)."
                     ))

@@ -49,12 +49,16 @@ pub(super) fn validate(output: &Path, manifests: &[Manifest]) -> Result<()> {
         if !manifest.enabled() {
             continue;
         }
-        let packages = std::iter::once(app_package(manifest)).chain(
-            manifest
-                .services()
-                .iter()
-                .map(|service| service_package(manifest, service)),
-        );
+        let packages = manifest
+            .application()
+            .map(|_| app_package(manifest))
+            .into_iter()
+            .chain(
+                manifest
+                    .services()
+                    .iter()
+                    .map(|service| service_package(manifest, service)),
+            );
         for package in packages {
             if !seen.insert(package.clone()) {
                 bail!(

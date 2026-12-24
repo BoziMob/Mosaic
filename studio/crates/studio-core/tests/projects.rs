@@ -199,7 +199,7 @@ fn explorer_groups_excluded_sources_and_protects_bundle_references() {
         Path::new("apps/hello-world/mosaic-app.json")
     );
     assert_eq!(
-        bundle.application.directory,
+        bundle.application.as_ref().unwrap().directory,
         Path::new("apps/hello-world/app")
     );
     let [service] = bundle.services.as_slice() else {
@@ -211,7 +211,10 @@ fn explorer_groups_excluded_sources_and_protects_bundle_references() {
         [PathBuf::from("apps/hello-world/daemon.service")]
     );
     let entries = core
-        .read_directory(bundle.application.directory.clone(), false)
+        .read_directory(
+            bundle.application.as_ref().unwrap().directory.clone(),
+            false,
+        )
         .recv_timeout(Duration::from_secs(10))
         .unwrap()
         .unwrap();
@@ -330,4 +333,54 @@ fn remove_recent_persists_without_changing_project_files_or_other_entries() {
 
     let (reopened, _) = core(&store);
     assert_eq!(reopened.state().recents, [remaining]);
+}
+
+#[test]
+fn managed_changes_support_multiple_undo_redo_and_preserve_failed_history() {
+    use studio_core::{BundleTemplate, ConfigurationChange};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    core.create_project(root.clone(), "Example".into(), Template::Empty);
+    settle(&mut core, &wake);
+    for id in ["first", "second"] {
+        core.change_configuration(ConfigurationChange::CreateBundle {
+            id: id.into(),
+            template: BundleTemplate::Draft,
+        });
+        settle(&mut core, &wake);
+        assert!(core.state().error.is_none(), "{:?}", core.state().error);
+    }
+    for _ in 0..2 {
+        core.change_configuration(ConfigurationChange::Undo);
+        settle(&mut core, &wake);
+        assert!(core.state().error.is_none(), "{:?}", core.state().error);
+    }
+    assert!(core.state().project.as_ref().unwrap().bundles.is_empty());
+    for _ in 0..2 {
+        core.change_configuration(ConfigurationChange::Redo);
+        settle(&mut core, &wake);
+        assert!(core.state().error.is_none(), "{:?}", core.state().error);
+    }
+    assert_eq!(core.state().project.as_ref().unwrap().bundles.len(), 2);
+
+    core.change_configuration(ConfigurationChange::RenameBundle {
+        old: "second".into(),
+        new: "third".into(),
+    });
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_none(), "{:?}", core.state().error);
+    let manifest = root.join("apps/third/mosaic-app.json");
+    let original = fs::read(&manifest).unwrap();
+    fs::write(&manifest, b"external change").unwrap();
+    core.change_configuration(ConfigurationChange::Undo);
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_some());
+    assert!(core.can_undo_configuration());
+    assert_eq!(fs::read(&manifest).unwrap(), b"external change");
+    fs::write(&manifest, original).unwrap();
+    core.change_configuration(ConfigurationChange::Undo);
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_none(), "{:?}", core.state().error);
 }

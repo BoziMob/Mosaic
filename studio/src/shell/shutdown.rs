@@ -14,7 +14,10 @@ impl Studio {
         let requested = ctx.input(|input| input.viewport().close_requested());
         match self.quit {
             Quit::Idle if requested => {
-                if self.editor.request_close(CloseTarget::Window) {
+                if self.forms.dirty_count() > 0 {
+                    self.editor.request_close_dirty(CloseTarget::Window);
+                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                } else if self.editor.request_close(CloseTarget::Window) {
                     self.start_shutdown(ctx);
                 } else {
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);

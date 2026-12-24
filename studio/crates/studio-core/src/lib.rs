@@ -1,4 +1,5 @@
 //! UI-independent Studio commands, projects, and background tasks.
+mod configuration;
 mod explorer;
 mod state;
 pub mod storage;
@@ -7,6 +8,8 @@ pub mod terminal;
 mod workflows;
 pub mod workspace;
 
+pub use configuration::ConfigurationChange;
+pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate};
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 
 pub use explorer::{
@@ -37,6 +40,10 @@ pub struct Core {
     shutdown_ready: bool,
     closing_project: bool,
     system_dark: bool,
+    configuration_undo: Vec<mosaic_project::operations::Undo>,
+    configuration_redo: Vec<mosaic_project::operations::Undo>,
+    configuration_archive: Vec<mosaic_project::operations::Undo>,
+    configuration_direction: Option<bool>,
 }
 
 impl Core {
@@ -71,6 +78,10 @@ impl Core {
             shutdown_ready: false,
             closing_project: false,
             system_dark: false,
+            configuration_undo: Vec::new(),
+            configuration_redo: Vec::new(),
+            configuration_archive: Vec::new(),
+            configuration_direction: None,
         };
         core.run_workflow(|path| {
             let store = path.open()?;
@@ -437,6 +448,9 @@ impl Core {
                 self.state.recents = recents;
             }
             Ok(Outcome::Opened(project, warning, recents)) => {
+                self.configuration_undo.clear();
+                self.configuration_redo.clear();
+                self.configuration_archive.clear();
                 self.replace_session();
                 self.state.project = Some(*project);
                 self.state.error = warning;
@@ -457,7 +471,36 @@ impl Core {
             Ok(Outcome::Preferences(preferences)) => self.apply_preferences(preferences),
             Ok(Outcome::Recents(recents)) => self.state.recents = recents,
             Ok(Outcome::FilesChanged) => {}
+            Ok(Outcome::ConfigurationHistoryDiscarded) => {
+                self.configuration_undo.clear();
+                self.configuration_redo.clear();
+                self.configuration_archive.clear();
+            }
+            Ok(Outcome::ConfigurationChanged(mut project, undo)) => {
+                if let Some(previous) = self.state.project.as_mut() {
+                    project._lock = previous._lock.take();
+                    configuration::reconcile_workspace(previous, &mut project);
+                }
+                self.state.project = Some(*project);
+                match (self.configuration_direction.take(), undo) {
+                    (Some(false), Some(redo)) => {
+                        self.configuration_undo.pop();
+                        self.configuration_redo.push(redo);
+                    }
+                    (Some(true), Some(undo)) => {
+                        self.configuration_redo.pop();
+                        self.configuration_undo.push(undo);
+                    }
+                    (None, Some(undo)) => {
+                        self.configuration_undo.push(undo);
+                        self.configuration_archive
+                            .append(&mut self.configuration_redo);
+                    }
+                    _ => {}
+                }
+            }
             Err(error) => {
+                self.configuration_direction = None;
                 self.state.error = Some(format!("{error:#}"));
                 if closing {
                     self.state.stopping = false;

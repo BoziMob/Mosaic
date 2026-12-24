@@ -1,4 +1,4 @@
-use super::workspace::open_tab;
+use super::{managed::Request, workspace::open_tab};
 use eframe::egui::{self, RichText};
 use std::{
     collections::HashMap,
@@ -25,9 +25,14 @@ pub(super) struct Explorer {
     pending: Option<(Directory, Receiver<Entries>)>,
     prompt: Option<Prompt>,
     preview: Option<Preview>,
+    request: Option<Request>,
 }
 
 impl Explorer {
+    pub(super) fn take_request(&mut self) -> Option<Request> {
+        self.request.take()
+    }
+
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -35,6 +40,7 @@ impl Explorer {
         project: &ProjectSession,
         session: egui::Id,
         workspace: &mut Workspace,
+        configuration_blocked: bool,
     ) -> Option<FileChange> {
         if self.session != Some(session) {
             *self = Self {
@@ -72,6 +78,56 @@ impl Explorer {
             {
                 self.directories.clear();
             }
+            if workspace.explorer_view == ExplorerView::Project {
+                ui.add_enabled_ui(!busy && !configuration_blocked, |ui| {
+                    ui.menu_button("Project actions", |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        for (label, request) in [
+                            ("New Bundle…", Request::CreateBundle),
+                            ("Generate Existing Manifest…", Request::Adopt),
+                            ("Create Custom Layer…", Request::CreateLayer),
+                            ("Add Custom Target…", Request::AddTarget),
+                        ] {
+                            if ui.button(label).clicked() {
+                                self.request = Some(request);
+                                ui.close();
+                            }
+                        }
+                        ui.add_enabled(false, egui::Button::new("Import External Layer…"))
+                            .on_disabled_hover_text("External layer import is unavailable. Create a local layer instead.");
+                        if ui
+                            .add_enabled(
+                                core.can_undo_configuration(),
+                                egui::Button::new("Undo Managed Change"),
+                            )
+                            .clicked()
+                        {
+                            self.request = Some(Request::Undo);
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(
+                                core.can_redo_configuration(),
+                                egui::Button::new("Redo Managed Change"),
+                            )
+                            .clicked()
+                        {
+                            self.request = Some(Request::Redo);
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(
+                                core.can_discard_configuration_history(),
+                                egui::Button::new("Discard Managed History…"),
+                            )
+                            .clicked()
+                        {
+                            self.request = Some(Request::DiscardHistory);
+                            ui.close();
+                        }
+                    });
+                });
+            }
             if workspace.explorer_view != ExplorerView::Project
                 && project.file_policy().can_create_in(Path::new(""))
             {
@@ -91,12 +147,12 @@ impl Explorer {
             directory_request: None,
             preview_request: None,
             busy,
+            configuration_blocked,
+            request: &mut self.request,
         };
-        egui::ScrollArea::vertical()
-            .id_salt(session.with("file-tree"))
-            .show(ui, |ui| {
-                ui.push_id(tree.workspace.explorer_view, |ui| tree.show(ui));
-            });
+        tree_scroll(session).show(ui, |ui| {
+            ui.push_id(tree.workspace.explorer_view, |ui| tree.show(ui));
+        });
         if let Some(directory) = tree.directory_request
             && self.pending.is_none()
             && !busy
@@ -130,6 +186,12 @@ impl Explorer {
     }
 }
 
+fn tree_scroll(session: egui::Id) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .id_salt(session.with("file-tree"))
+}
+
 struct Tree<'a> {
     project: &'a ProjectSession,
     workspace: &'a mut Workspace,
@@ -138,6 +200,8 @@ struct Tree<'a> {
     directory_request: Option<Directory>,
     preview_request: Option<PathBuf>,
     busy: bool,
+    configuration_blocked: bool,
+    request: &'a mut Option<Request>,
 }
 
 impl Tree<'_> {
@@ -170,13 +234,44 @@ impl Tree<'_> {
                             bundle.name.clone()
                         };
                         let directory = bundle.manifest.parent().expect("bundle has a directory");
-                        tree.branch(ui, &label, directory, false, false, |tree, ui| {
-                            tree.file(ui, &bundle.manifest, "Manifest", false);
-                            tree.source(ui, "Application", &bundle.application);
-                            for service in &bundle.services {
-                                tree.source(ui, "Service", service);
-                            }
-                        });
+                        let response =
+                            tree.branch(ui, &label, directory, false, false, |tree, ui| {
+                                tree.file(ui, &bundle.manifest, "Manifest", false);
+                                if let Some(application) = &bundle.application {
+                                    tree.source(ui, "Application", application);
+                                }
+                                for service in &bundle.services {
+                                    let response = tree.source(ui, "Service", service);
+                                    tree.managed_menu(
+                                        &response,
+                                        &[
+                                            (
+                                                "Rename Service…",
+                                                Request::RenameService(
+                                                    bundle.id.clone(),
+                                                    service.name.clone(),
+                                                ),
+                                            ),
+                                            (
+                                                "Remove Service…",
+                                                Request::RemoveService(
+                                                    bundle.id.clone(),
+                                                    service.name.clone(),
+                                                ),
+                                            ),
+                                        ],
+                                    );
+                                }
+                            });
+                        tree.managed_menu(
+                            &response,
+                            &[
+                                ("Add Service…", Request::AddService(bundle.id.clone())),
+                                ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
+                                ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
+                                ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
+                            ],
+                        );
                     }
                 },
             );
@@ -203,7 +298,7 @@ impl Tree<'_> {
         }
     }
 
-    fn source(&mut self, ui: &mut egui::Ui, kind: &str, source: &BundleSource) {
+    fn source(&mut self, ui: &mut egui::Ui, kind: &str, source: &BundleSource) -> egui::Response {
         let label = format!("{kind} ({})", source.name);
         self.branch(ui, &label, &source.directory, false, true, |tree, ui| {
             for unit in &source.units {
@@ -212,6 +307,19 @@ impl Tree<'_> {
                 }
             }
             tree.children(ui, &source.directory, false);
+        })
+    }
+
+    fn managed_menu(&mut self, response: &egui::Response, actions: &[(&str, Request)]) {
+        response.context_menu(|ui| {
+            ui.add_enabled_ui(!self.busy && !self.configuration_blocked, |ui| {
+                for (label, request) in actions {
+                    if ui.button(*label).clicked() {
+                        *self.request = Some(request.clone());
+                        ui.close();
+                    }
+                }
+            });
         });
     }
 
@@ -409,7 +517,7 @@ impl Preview {
         let modal = egui::Modal::new(egui::Id::new("framework-preview")).show(ctx, |ui| {
             ui.set_width(500.0_f32.min(ctx.content_rect().width() * 0.8));
             ui.heading(file_name(&self.path));
-            ui.weak(format!("Framework (read-only) · {}", self.path.display()));
+            ui.weak(format!("Framework (read-only) ({})", self.path.display()));
             egui::ScrollArea::both()
                 .max_height(ctx.content_rect().height() * 0.6)
                 .show(ui, |ui| match &self.text {
@@ -507,4 +615,47 @@ fn valid_name(name: &str) -> bool {
         && name != ".."
         && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_file_names_keep_the_scrollbar_at_the_panel_edge() {
+        let ctx = egui::Context::default();
+        for pass in 0..4 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(250.0, 160.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::SidePanel::left("explorer")
+                        .exact_width(200.0)
+                        .show(ctx, |ui| {
+                            let right = ui.available_rect_before_wrap().right();
+                            let scroll = tree_scroll(egui::Id::new("test")).show(ui, |ui| {
+                                for _ in 0..40 {
+                                    ui.label("a");
+                                }
+                            });
+                            if pass == 3 {
+                                let bar = ctx
+                                    .read_response(scroll.id.with(1_usize))
+                                    .expect("vertical scrollbar");
+                                assert!(
+                                    (right - bar.rect.right()).abs() < 5.0,
+                                    "panel {right}, scrollbar {:?}",
+                                    bar.rect
+                                );
+                            }
+                        });
+                },
+            );
+        }
+    }
 }

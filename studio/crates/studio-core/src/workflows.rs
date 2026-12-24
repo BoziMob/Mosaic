@@ -16,11 +16,12 @@ pub struct ProjectSession {
     pub version: String,
     pub mosaic_version: String,
     pub targets: Vec<String>,
+    pub project_text: String,
     pub manifest_text: BTreeMap<PathBuf, String>,
     pub bundles: Vec<Bundle>,
     pub workspace: Workspace,
     files: ProjectFiles,
-    pub(crate) _lock: ProjectLock,
+    pub(crate) _lock: Option<ProjectLock>,
 }
 
 impl ProjectSession {
@@ -30,6 +31,15 @@ impl ProjectSession {
 }
 
 pub(crate) fn open_project(path: &Path) -> Result<(ProjectSession, Option<String>)> {
+    load_project(path, true)
+}
+
+// The caller retains the existing project lock while reloading.
+pub(crate) fn reload_project(root: &Path) -> Result<ProjectSession> {
+    load_project(&root.join("mosaic-project.json"), false).map(|(project, _)| project)
+}
+
+fn load_project(path: &Path, acquire_lock: bool) -> Result<(ProjectSession, Option<String>)> {
     ensure!(
         path.file_name()
             .is_some_and(|name| name == "mosaic-project.json"),
@@ -43,7 +53,11 @@ pub(crate) fn open_project(path: &Path) -> Result<(ProjectSession, Option<String
         .with_context(|| format!("Locating project at {}", path.display()))?;
     let (resolved, manifests) =
         mosaic_project::open_with_manifests(&root, &mosaic_project::Selection::default())?;
-    let lock = ProjectLock::acquire(&root)?;
+    let lock = if acquire_lock {
+        Some(ProjectLock::acquire(&root)?)
+    } else {
+        None
+    };
     let (mut workspace, warning) = match Workspace::load(&root) {
         Ok(workspace) => (workspace, None),
         Err(error) => (
@@ -74,13 +88,16 @@ pub(crate) fn open_project(path: &Path) -> Result<(ProjectSession, Option<String
     for manifest in manifests {
         let path = protect(manifest.manifest_path())?;
         protect(manifest.license_file())?;
-        let application = manifest.app();
-        let directory = protect(application.source_dir())?;
-        protect(&application.source_dir().join("CMakeLists.txt"))?;
-        let application = BundleSource {
-            name: application.executable().into(),
-            directory,
-            units: Vec::new(),
+        let application = if let Some(application) = manifest.application() {
+            let directory = protect(application.source_dir())?;
+            protect(&application.source_dir().join("CMakeLists.txt"))?;
+            Some(BundleSource {
+                name: application.executable().into(),
+                directory,
+                units: Vec::new(),
+            })
+        } else {
+            None
         };
         let mut services = Vec::new();
         for service in manifest.services() {
@@ -102,19 +119,16 @@ pub(crate) fn open_project(path: &Path) -> Result<(ProjectSession, Option<String
                 units,
             });
         }
-        let text = format!("{:#}", manifest.raw());
-        let preview = if text.len() > 64 * 1024 {
-            "This manifest exceeds the 64 KiB preview limit.".into()
-        } else {
-            text
-        };
-        manifest_text.insert(path.clone(), preview);
+        let text = std::fs::read_to_string(manifest.manifest_path())?;
+        manifest_text.insert(path.clone(), text);
         bundles.push(Bundle {
+            id: manifest.id().into(),
             name: manifest.name().into(),
             manifest: path,
             application,
             services,
             include_in_prod: manifest.include_in_prod(),
+            enabled: manifest.enabled(),
             selected: resolved.bundles.iter().any(|id| id == manifest.id()),
         });
     }
@@ -132,11 +146,12 @@ pub(crate) fn open_project(path: &Path) -> Result<(ProjectSession, Option<String
     workspace.sanitize_framework(files.framework_root());
     Ok((
         ProjectSession {
-            root,
+            root: root.clone(),
             name: resolved.project.name,
             version: resolved.project.version,
             mosaic_version: resolved.project.mosaic_version,
             targets: resolved.targets,
+            project_text: std::fs::read_to_string(root.join("mosaic-project.json"))?,
             manifest_text,
             bundles,
             workspace,
@@ -174,4 +189,9 @@ pub(crate) enum Outcome {
     Preferences(Preferences),
     Recents(Vec<RecentProject>),
     FilesChanged,
+    ConfigurationHistoryDiscarded,
+    ConfigurationChanged(
+        Box<ProjectSession>,
+        Option<mosaic_project::operations::Undo>,
+    ),
 }

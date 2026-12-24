@@ -1,6 +1,7 @@
 //! Portable Mosaic project configuration and resolution.
 
 mod lifecycle;
+pub mod operations;
 mod schema;
 
 pub use lifecycle::{Template, create, upgrade};

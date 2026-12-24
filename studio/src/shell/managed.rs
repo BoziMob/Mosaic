@@ -1,0 +1,276 @@
+//! Dialogs for reversible bundle and hardware operations.
+
+use eframe::egui;
+use std::path::PathBuf;
+use studio_core::{BundleTemplate, ConfigurationChange, Core, ServiceTemplate};
+
+#[derive(Clone)]
+pub(super) enum Request {
+    CreateBundle,
+    Adopt,
+    AddService(String),
+    RenameBundle(String),
+    RemoveBundle(String),
+    RenameService(String, String),
+    RemoveService(String, String),
+    Generate(String),
+    CreateLayer,
+    AddTarget,
+    Undo,
+    Redo,
+    DiscardHistory,
+}
+
+#[derive(Default)]
+pub(super) struct Managed {
+    dialog: Option<Dialog>,
+}
+
+struct Dialog {
+    request: Request,
+    name: String,
+    extra: String,
+    template: usize,
+}
+
+impl Managed {
+    pub(super) fn open(&mut self, request: Request, core: &mut Core) {
+        if matches!(request, Request::Undo | Request::Redo) {
+            core.change_configuration(if matches!(request, Request::Undo) {
+                ConfigurationChange::Undo
+            } else {
+                ConfigurationChange::Redo
+            });
+            return;
+        }
+        self.dialog = Some(Dialog {
+            request,
+            name: String::new(),
+            extra: String::new(),
+            template: 0,
+        });
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    pub(super) fn show(&mut self, ctx: &egui::Context, core: &mut Core) {
+        let Some(dialog) = &mut self.dialog else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::new("managed-operation")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 40.0).clamp(240.0, 420.0));
+            let (title, action) = match &dialog.request {
+                Request::Undo | Request::Redo => {
+                    unreachable!("history actions do not open dialogs")
+                }
+                Request::DiscardHistory => {
+                    ui.heading("Discard Managed History?");
+                    ui.label("Recovery copies in this history will be permanently deleted.");
+                    ("Discard History", "Discard Permanently")
+                }
+                Request::CreateBundle => {
+                    ui.heading("New Bundle");
+                    field(ui, "Bundle ID", &mut dialog.name);
+                    choices(
+                        ui,
+                        &mut dialog.template,
+                        &["Empty draft", "Qt Widgets", "Qt Quick"],
+                    );
+                    ("New Bundle", "Create")
+                }
+                Request::Adopt => {
+                    ui.heading("Generate Manifest");
+                    ui.label("Use an existing directory under apps.");
+                    field(ui, "Bundle folder", &mut dialog.name);
+                    ui.label("Optional metadata overrides (JSON object)");
+                    ui.text_edit_multiline(&mut dialog.extra);
+                    ("Generate Manifest", "Generate")
+                }
+                Request::AddService(bundle) => {
+                    ui.heading(format!("Add Service ({bundle})"));
+                    field(ui, "Service ID", &mut dialog.name);
+                    choices(
+                        ui,
+                        &mut dialog.template,
+                        &["Rust", "C++", "Qt Core", "Python"],
+                    );
+                    field(ui, "Existing systemd unit file", &mut dialog.extra);
+                    ("Add Service", "Add")
+                }
+                Request::RenameBundle(id) => {
+                    ui.heading(format!("Rename Bundle ({id})"));
+                    field(ui, "New bundle ID", &mut dialog.name);
+                    ("Rename", "Rename")
+                }
+                Request::RemoveBundle(id) => {
+                    ui.heading("Remove Bundle?");
+                    ui.label(format!(
+                        "Remove {id} and its owned files? This can be undone."
+                    ));
+                    ("Remove", "Remove")
+                }
+                Request::RenameService(bundle, id) => {
+                    ui.heading(format!("Rename Service ({bundle} / {id})"));
+                    field(ui, "New service ID", &mut dialog.name);
+                    ("Rename", "Rename")
+                }
+                Request::RemoveService(bundle, id) => {
+                    ui.heading("Remove Service?");
+                    ui.label(format!(
+                        "Remove {id} from {bundle}? Referenced services cannot be removed."
+                    ));
+                    ("Remove", "Remove")
+                }
+                Request::Generate(bundle) => {
+                    ui.heading("Regenerate Manifest");
+                    ui.label(format!("Update {bundle} from available source evidence?"));
+                    ("Regenerate", "Regenerate")
+                }
+                Request::CreateLayer => {
+                    ui.heading("Create Custom Layer");
+                    field(ui, "Layer name", &mut dialog.name);
+                    ("Create", "Create")
+                }
+                Request::AddTarget => {
+                    ui.heading("Add Custom Target");
+                    let layers = core
+                        .state()
+                        .project
+                        .as_ref()
+                        .and_then(|p| {
+                            serde_json::from_str::<serde_json::Value>(&p.project_text).ok()
+                        })
+                        .and_then(|v| v.get("layers").and_then(|v| v.as_array()).cloned())
+                        .unwrap_or_default();
+                    let selected = if dialog.template < layers.len() {
+                        layers[dialog.template].as_str().unwrap_or("")
+                    } else {
+                        ""
+                    };
+                    egui::ComboBox::from_id_salt("target-layer")
+                        .selected_text(if selected.is_empty() {
+                            "Choose layer"
+                        } else {
+                            selected
+                        })
+                        .show_ui(ui, |ui| {
+                            for (index, layer) in layers.iter().enumerate() {
+                                if let Some(layer) = layer.as_str() {
+                                    ui.selectable_value(&mut dialog.template, index, layer);
+                                }
+                            }
+                        });
+                    field(ui, "Target name", &mut dialog.name);
+                    field(ui, "Yocto machine", &mut dialog.extra);
+                    ("Add Target", "Add")
+                }
+            };
+            let needs_name = matches!(
+                dialog.request,
+                Request::CreateBundle
+                    | Request::Adopt
+                    | Request::AddService(_)
+                    | Request::RenameBundle(_)
+                    | Request::RenameService(..)
+                    | Request::CreateLayer
+                    | Request::AddTarget
+            );
+            let needs_extra = matches!(dialog.request, Request::AddService(_) | Request::AddTarget);
+            let valid = (!needs_name || !dialog.name.trim().is_empty())
+                && (!needs_extra || !dialog.extra.trim().is_empty())
+                && !core.state().busy;
+            let _ = title;
+            ui.separator();
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Cancel").clicked();
+                let apply = ui.add_enabled(valid, egui::Button::new(action)).clicked();
+                (cancel, apply)
+            })
+            .inner
+        });
+        if modal.inner.1 {
+            let dialog = self.dialog.take().expect("open dialog");
+            if let Some(change) = dialog.change(core) {
+                core.change_configuration(change);
+            }
+        } else if modal.inner.0 || modal.should_close() {
+            self.dialog = None;
+        }
+    }
+}
+
+impl Dialog {
+    fn change(self, core: &Core) -> Option<ConfigurationChange> {
+        let name = self.name.trim().to_owned();
+        let extra = self.extra.trim().to_owned();
+        Some(match self.request {
+            Request::DiscardHistory => ConfigurationChange::DiscardHistory,
+            Request::Undo => ConfigurationChange::Undo,
+            Request::Redo => ConfigurationChange::Redo,
+            Request::CreateBundle => ConfigurationChange::CreateBundle {
+                id: name,
+                template: match self.template {
+                    1 => BundleTemplate::Widgets,
+                    2 => BundleTemplate::Quick,
+                    _ => BundleTemplate::Draft,
+                },
+            },
+            Request::Adopt => ConfigurationChange::Adopt {
+                folder: name,
+                metadata: (!extra.is_empty()).then_some(extra),
+            },
+            Request::AddService(bundle) => ConfigurationChange::AddService {
+                bundle,
+                id: name,
+                unit: PathBuf::from(extra),
+                template: match self.template {
+                    1 => ServiceTemplate::Cpp,
+                    2 => ServiceTemplate::QtCore,
+                    3 => ServiceTemplate::Python,
+                    _ => ServiceTemplate::Rust,
+                },
+            },
+            Request::RenameBundle(old) => ConfigurationChange::RenameBundle { old, new: name },
+            Request::RemoveBundle(id) => ConfigurationChange::RemoveBundle { id },
+            Request::RenameService(bundle, old) => ConfigurationChange::RenameService {
+                bundle,
+                old,
+                new: name,
+            },
+            Request::RemoveService(bundle, id) => ConfigurationChange::RemoveService { bundle, id },
+            Request::Generate(bundle) => ConfigurationChange::Generate { bundle },
+            Request::CreateLayer => ConfigurationChange::CreateLayer { name },
+            Request::AddTarget => {
+                let project = core.state().project.as_ref()?;
+                let json: serde_json::Value = serde_json::from_str(&project.project_text).ok()?;
+                let layer = json["layers"]
+                    .as_array()?
+                    .get(self.template)?
+                    .as_str()?
+                    .to_owned();
+                ConfigurationChange::AddTarget {
+                    layer,
+                    name,
+                    machine: extra,
+                }
+            }
+        })
+    }
+}
+
+fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
+    ui.label(label);
+    ui.text_edit_singleline(value);
+}
+
+fn choices(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) {
+    egui::ComboBox::from_id_salt("template")
+        .selected_text(options[*selected])
+        .show_ui(ui, |ui| {
+            for (index, option) in options.iter().enumerate() {
+                ui.selectable_value(selected, index, *option);
+            }
+        });
+}

@@ -27,6 +27,11 @@ enum Action {
         #[command(subcommand)]
         command: ProjectAction,
     },
+    /// Generate or regenerate a bundle manifest from source evidence
+    Manifest {
+        #[command(subcommand)]
+        command: ManifestAction,
+    },
     /// Print a JSON schema
     Schema {
         #[arg(value_enum)]
@@ -51,6 +56,21 @@ enum Action {
             allow_hyphen_values = true
         )]
         _bitbake_args: Vec<OsString>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ManifestAction {
+    /// Infer a manifest in a bundle directory
+    Generate {
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Allow replacing an existing manifest
+        #[arg(long)]
+        regenerate: bool,
+        /// JSON object containing explicit metadata to retain
+        #[arg(long)]
+        metadata: Option<PathBuf>,
     },
 }
 
@@ -90,6 +110,7 @@ enum Schema {
     Project,
     Variant,
     Manifest,
+    ManifestV2,
 }
 
 #[derive(Subcommand)]
@@ -149,11 +170,54 @@ fn run(action: Action) -> Result<()> {
             }
             ProjectAction::Upgrade { dir } => mosaic_project::upgrade(&dir)?,
         },
+        Action::Manifest {
+            command:
+                ManifestAction::Generate {
+                    bundle,
+                    regenerate,
+                    metadata,
+                },
+        } => {
+            let path = bundle.join("mosaic-app.json");
+            let existing = if path.try_exists()? {
+                anyhow::ensure!(
+                    regenerate,
+                    "{} exists; pass --regenerate to replace it",
+                    path.display()
+                );
+                Some(mosaic_manifest::parse_json(&std::fs::read_to_string(
+                    &path,
+                )?)?)
+            } else {
+                None
+            };
+            let mut data = mosaic_manifest::infer_manifest(&bundle, existing.as_ref())?;
+            if let Some(metadata) = metadata {
+                let overrides = mosaic_manifest::parse_json(&std::fs::read_to_string(metadata)?)?;
+                let fields = overrides
+                    .as_object()
+                    .context("metadata must be an object")?;
+                data.as_object_mut()
+                    .context("manifest must be an object")?
+                    .extend(fields.clone());
+            }
+            mosaic_manifest::validate_manifest_data(&path, &data)?;
+            use std::io::Write;
+            let mut temporary = tempfile::NamedTempFile::new_in(&bundle)?;
+            writeln!(temporary, "{}", serde_json::to_string_pretty(&data)?)?;
+            temporary.as_file().sync_all()?;
+            if regenerate {
+                temporary.persist(&path)?;
+            } else {
+                temporary.persist_noclobber(&path)?;
+            }
+        }
         Action::Schema { schema } => {
             let value = match schema {
                 Schema::Project => mosaic_project::project_schema(),
                 Schema::Variant => mosaic_project::variant_schema(),
                 Schema::Manifest => mosaic_manifest::manifest_schema(),
+                Schema::ManifestV2 => mosaic_manifest::manifest_v2_schema(),
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
         }

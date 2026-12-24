@@ -166,3 +166,36 @@ pub fn stage_images(deploy: &Path, output: &Path, profile: &str) -> Result<()> {
     }
     Ok(())
 }
+
+/// Copy a generated SDK installer and its companion files into a staging directory.
+pub fn stage_sdk(deploy: &Path, output: &Path) -> Result<()> {
+    let root = deploy
+        .canonicalize()
+        .with_context(|| format!("locating SDK directory {}", deploy.display()))?;
+    let mut files = Vec::new();
+    let mut installer = false;
+    for entry in fs::read_dir(&root)? {
+        let entry = entry?;
+        let source = entry.path().canonicalize()?;
+        ensure!(
+            source.starts_with(&root),
+            "SDK artifact escapes deploy directory"
+        );
+        let metadata = fs::metadata(&source)?;
+        if metadata.is_file() {
+            installer |= entry.file_name().to_string_lossy().ends_with(".sh") && metadata.len() > 0;
+            files.push((source, entry.file_name()));
+        }
+    }
+    ensure!(
+        installer,
+        "no nonempty SDK installer found in {}",
+        deploy.display()
+    );
+    fs::create_dir_all(output)?;
+    for (source, name) in files {
+        fs::copy(&source, output.join(name))
+            .with_context(|| format!("copying {}", source.display()))?;
+    }
+    Ok(())
+}

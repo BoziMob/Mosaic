@@ -69,3 +69,23 @@ fn staging_requires_an_image_and_rejects_escaping_links() {
     fs::create_dir(deploy.join("other-machine")).unwrap();
     assert!(mosaic_yocto::stage_images(&deploy, &output, "dev").is_err());
 }
+
+#[test]
+fn sdk_staging_requires_an_installer_and_rejects_escaping_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let deploy = temp.path().join("sdk");
+    let output = temp.path().join("out");
+    fs::create_dir(&deploy).unwrap();
+    fs::write(deploy.join("toolchain.manifest"), "manifest").unwrap();
+    assert!(mosaic_yocto::stage_sdk(&deploy, &output).is_err());
+    fs::write(deploy.join("toolchain.sh"), "installer").unwrap();
+    fs::write(temp.path().join("outside"), "private").unwrap();
+    symlink(temp.path().join("outside"), deploy.join("escape")).unwrap();
+    assert!(mosaic_yocto::stage_sdk(&deploy, &output).is_err());
+    fs::remove_file(deploy.join("escape")).unwrap();
+    mosaic_yocto::stage_sdk(&deploy, &output).unwrap();
+    assert_eq!(
+        fs::read_to_string(output.join("toolchain.sh")).unwrap(),
+        "installer"
+    );
+}

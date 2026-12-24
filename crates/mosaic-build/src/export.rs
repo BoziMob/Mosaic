@@ -1,3 +1,4 @@
+use crate::BuildKind;
 use anyhow::{Context, Result, bail, ensure};
 use mosaic_project::Profile;
 use std::{
@@ -92,8 +93,11 @@ impl Stage {
         variant: Option<&str>,
         profile: Profile,
         targets: &[String],
+        kind: BuildKind,
     ) -> Result<()> {
-        self.publish_with(variant, profile, targets, |from, to| fs::rename(from, to))
+        self.publish_with(variant, profile, targets, kind, |from, to| {
+            fs::rename(from, to)
+        })
     }
 
     fn publish_with(
@@ -101,6 +105,7 @@ impl Stage {
         variant: Option<&str>,
         profile: Profile,
         targets: &[String],
+        kind: BuildKind,
         mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<()> {
         ensure!(!targets.is_empty(), "no targets to export");
@@ -120,10 +125,22 @@ impl Stage {
                 metadata.is_dir() && !metadata.file_type().is_symlink(),
                 "invalid staged target {target}"
             );
-            ensure!(
-                validate_payload(&path)? > 0,
-                "no staged artifacts for {target}"
-            );
+            if kind != BuildKind::Sdk {
+                let mut image_files = 0;
+                for entry in fs::read_dir(&path)? {
+                    let entry = entry?;
+                    if entry.file_name() != "sdk" {
+                        image_files += validate_payload(&entry.path())?;
+                    }
+                }
+                ensure!(image_files > 0, "no staged image for {target}");
+            }
+            if kind != BuildKind::Image {
+                ensure!(
+                    validate_payload(&path.join("sdk"))? > 0,
+                    "no staged SDK for {target}"
+                );
+            }
         }
         let profile = match profile {
             Profile::Dev => "dev",
@@ -133,11 +150,23 @@ impl Stage {
             None => ensure_directory(&self.artifacts, "base")?,
             Some(name) => ensure_directory(&ensure_directory(&self.artifacts, "variants")?, name)?,
         };
-        let mut destinations = Vec::new();
+        let mut entries = Vec::new();
+        let sdk_staging = self.temporary.path().join("sdk");
+        fs::create_dir(&sdk_staging)?;
         for target in targets {
             let parent = ensure_directory(&namespace, target)?;
-            let destination = parent.join(profile);
-            match fs::symlink_metadata(&destination) {
+            let source = self.payload.join(target);
+            if kind != BuildKind::Image {
+                let sdk = sdk_staging.join(target);
+                fs::rename(source.join("sdk"), &sdk)?;
+                entries.push((sdk, parent.join(format!("{profile}-sdk"))));
+            }
+            if kind != BuildKind::Sdk {
+                entries.push((source, parent.join(profile)));
+            }
+        }
+        for (_, destination) in &entries {
+            match fs::symlink_metadata(destination) {
                 Ok(metadata) => ensure!(
                     metadata.is_dir() && !metadata.file_type().is_symlink(),
                     "unsafe export destination {}",
@@ -146,14 +175,13 @@ impl Stage {
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
-            destinations.push(destination);
         }
 
         let backups = self.temporary.path().join("backups");
         fs::create_dir(&backups)?;
         let mut moved = Vec::new();
         let result = (|| -> Result<()> {
-            for (index, destination) in destinations.iter().enumerate() {
+            for (index, (source, destination)) in entries.iter().enumerate() {
                 let backup = backups.join(index.to_string());
                 let had_previous = destination.try_exists()?;
                 if had_previous {
@@ -161,7 +189,7 @@ impl Stage {
                         .with_context(|| format!("backing up {}", destination.display()))?;
                 }
                 moved.push((index, had_previous, false));
-                rename(&self.payload.join(&targets[index]), destination)
+                rename(source, destination)
                     .with_context(|| format!("publishing {}", destination.display()))?;
                 moved.last_mut().unwrap().2 = true;
             }
@@ -170,10 +198,8 @@ impl Stage {
         if let Err(error) = result {
             let mut failures = Vec::new();
             for (index, had_previous, published) in moved.into_iter().rev() {
-                let destination = &destinations[index];
-                if published
-                    && let Err(e) = rename(destination, &self.payload.join(&targets[index]))
-                {
+                let (source, destination) = &entries[index];
+                if published && let Err(e) = rename(destination, source) {
                     failures.push(format!("retracting {}: {e}", destination.display()));
                 }
                 if had_previous

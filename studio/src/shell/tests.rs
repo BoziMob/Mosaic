@@ -60,7 +60,16 @@ fn find_text_position(output: &egui::FullOutput, text: &str) -> Option<Pos2> {
         .find_map(|shape| find(&shape.shape, text))
 }
 
-fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
+fn click(ctx: &egui::Context, pos: Pos2, draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
+    pointer_click(ctx, pos, egui::PointerButton::Primary, draw)
+}
+
+fn pointer_click(
+    ctx: &egui::Context,
+    pos: Pos2,
+    button: egui::PointerButton,
+    mut draw: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
     frame(ctx, vec![Event::PointerMoved(pos)], &mut draw);
     let _ = frame(
         ctx,
@@ -68,7 +77,7 @@ fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -
             Event::PointerMoved(pos),
             Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed: true,
                 modifiers: Modifiers::NONE,
             },
@@ -79,7 +88,7 @@ fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -
         ctx,
         vec![Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button,
             pressed: false,
             modifiers: Modifiers::NONE,
         }],
@@ -822,6 +831,96 @@ fn framework_files_open_in_read_only_editor_tabs() {
     });
     assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
     assert!(!studio.editor.close_pending());
+}
+
+#[test]
+fn source_context_menu_uses_editor_history_and_clipboard() {
+    use egui::{OutputCommand, PointerButton, ViewportCommand, ViewportId};
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = Path::new("source.rs");
+    fs::write(root.join(path), "éclair").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "éclair").is_some()
+    });
+    let position = text_position(&output, "éclair");
+    let menu = |studio: &mut Studio, label| {
+        let mut draw = |ctx: &egui::Context| draw_editor(studio, ctx);
+        pointer_click(&ctx, position, PointerButton::Secondary, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, label), draw)
+    };
+
+    menu(&mut studio, "Select All");
+    let copy = menu(&mut studio, "Copy");
+    assert!(
+        copy.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestCopy)
+    );
+    let output = frame(&ctx, vec![Event::Copy], |ctx| draw_editor(&mut studio, ctx));
+    assert!(
+        output
+            .platform_output
+            .commands
+            .contains(&OutputCommand::CopyText("éclair".into()))
+    );
+
+    let cut = menu(&mut studio, "Cut");
+    assert!(
+        cut.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestCut)
+    );
+    frame(&ctx, vec![Event::Cut], |ctx| draw_editor(&mut studio, ctx));
+    assert!(studio.editor.is_dirty(path));
+    menu(&mut studio, "Undo");
+    assert!(!studio.editor.is_dirty(path));
+    menu(&mut studio, "Redo");
+    assert!(studio.editor.is_dirty(path));
+
+    let paste = menu(&mut studio, "Paste");
+    assert!(
+        paste.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestPaste)
+    );
+    let output = frame(&ctx, vec![Event::Paste("replacement".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    text_position(&output, "replacement");
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "éclair");
+
+    let read_only = Path::new("variants/locked.json");
+    fs::create_dir_all(root.join("variants")).unwrap();
+    fs::write(root.join(read_only), "\"éclair\"").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), read_only);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Read only").is_some()
+    });
+    menu(&mut studio, "Select All");
+    let copy = menu(&mut studio, "Copy");
+    assert!(
+        copy.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestCopy)
+    );
+    let paste = menu(&mut studio, "Paste");
+    assert!(
+        !paste.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestPaste)
+    );
+    assert!(!studio.editor.is_dirty(read_only));
 }
 
 #[test]

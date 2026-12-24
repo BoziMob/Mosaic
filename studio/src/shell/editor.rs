@@ -461,6 +461,9 @@ impl Editor {
             }
             ui.fonts_mut(|fonts| fonts.layout_job(layout))
         };
+        let mut history_action = None;
+        let can_undo = source.document.can_undo();
+        let can_redo = source.document.can_redo();
         egui::ScrollArea::both()
             .id_salt(id.with("scroll"))
             .auto_shrink([false; 2])
@@ -468,10 +471,13 @@ impl Editor {
                 source.document.edit(|text| {
                     // Keep the widget's built-in history empty. Editor commands
                     // also need to undo replacements made outside the widget.
-                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
-                        state.clear_undoer();
-                        state.store(ui.ctx(), id);
-                    }
+                    let previous_selection =
+                        egui::TextEdit::load_state(ui.ctx(), id).and_then(|mut state| {
+                            let selection = state.cursor.char_range();
+                            state.clear_undoer();
+                            state.store(ui.ctx(), id);
+                            selection
+                        });
                     let mut read_only_text;
                     let buffer: &mut dyn egui::TextBuffer = if read_only {
                         read_only_text = text.as_str();
@@ -487,6 +493,16 @@ impl Editor {
                         .desired_rows(desired_rows)
                         .desired_width(f32::INFINITY)
                         .show(ui);
+                    if output.response.hovered()
+                        && ui.input(|input| {
+                            input.pointer.button_pressed(egui::PointerButton::Secondary)
+                        })
+                    {
+                        // TextEdit handles any pointer press as a caret move.
+                        // Keep the selection until the context click can inspect it.
+                        output.state.cursor.set_char_range(previous_selection);
+                        output.state.clone().store(ui.ctx(), id);
+                    }
                     if let Some((_, line, column)) = jump {
                         let preceding_chars = text
                             .split_inclusive('\n')
@@ -498,7 +514,7 @@ impl Editor {
                             .state
                             .cursor
                             .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
-                        output.state.store(ui.ctx(), id);
+                        output.state.clone().store(ui.ctx(), id);
                         let cursor_rect = output
                             .galley
                             .pos_from_cursor(cursor)
@@ -509,8 +525,14 @@ impl Editor {
                     if std::mem::take(&mut self.focus) {
                         output.response.request_focus();
                     }
+                    history_action = source_context_menu(output, read_only, can_undo, can_redo);
                 });
             });
+        match history_action {
+            Some(Command::Undo) => source.document.undo(),
+            Some(Command::Redo) => source.document.redo(),
+            _ => {}
+        }
         if reload {
             self.load(core, path.to_owned());
         } else if overwrite {
@@ -539,6 +561,74 @@ impl Editor {
                 .max(Duration::from_millis(40)),
         );
     }
+}
+
+fn source_context_menu(
+    mut output: egui::text_edit::TextEditOutput,
+    read_only: bool,
+    can_undo: bool,
+    can_redo: bool,
+) -> Option<Command> {
+    use egui::{ViewportCommand, text::CCursorRange};
+
+    let response = &output.response;
+    let mut selection = output.state.cursor.range(&output.galley);
+    let mut selection_changed = false;
+    if response.secondary_clicked()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let clicked = CCursorRange::one(output.galley.cursor_from_pos(pointer - output.galley_pos));
+        if !selection.is_some_and(|range| range.contains(clicked)) {
+            selection = Some(clicked);
+            output.state.cursor.set_char_range(selection);
+            selection_changed = true;
+        }
+        response.request_focus();
+    }
+    let has_selection = selection.is_some_and(|range| !range.is_empty());
+    let mut history = None;
+    response.context_menu(|ui| {
+        for (command, available) in [(Command::Undo, can_undo), (Command::Redo, can_redo)] {
+            if ui
+                .add_enabled(!read_only && available, egui::Button::new(command.title()))
+                .clicked()
+            {
+                history = Some(command);
+                response.request_focus();
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (label, command, enabled) in [
+            (
+                "Cut",
+                ViewportCommand::RequestCut,
+                !read_only && has_selection,
+            ),
+            ("Copy", ViewportCommand::RequestCopy, has_selection),
+            ("Paste", ViewportCommand::RequestPaste, !read_only),
+        ] {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                response.request_focus();
+                ui.ctx().send_viewport_cmd(command);
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Select All").clicked() {
+            output
+                .state
+                .cursor
+                .set_char_range(Some(CCursorRange::select_all(&output.galley)));
+            selection_changed = true;
+            response.request_focus();
+            ui.close();
+        }
+    });
+    if selection_changed {
+        output.state.store(&response.ctx, response.id);
+    }
+    history
 }
 
 impl Studio {

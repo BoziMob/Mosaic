@@ -3,6 +3,7 @@ mod build;
 mod configuration;
 pub mod discovery;
 mod explorer;
+mod git_status;
 mod qemu;
 mod state;
 pub mod storage;
@@ -23,6 +24,7 @@ pub use explorer::{
     Bundle, BundleSource, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectFiles,
     is_finder_metadata,
 };
+pub use git_status::GitStatus;
 pub use mosaic_project::{Profile, Selection, Template};
 pub use qemu::QemuState;
 pub use storage::{RecentProject, Theme};
@@ -30,6 +32,7 @@ pub use workflows::ProjectSession;
 pub use workspace::Workspace;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, mpsc as blocking_channel},
 };
@@ -379,6 +382,13 @@ impl Core {
         framework: bool,
     ) -> blocking_channel::Receiver<Result<Vec<ExplorerEntry>, String>> {
         self.run_file_task(move |files| files.directory(&path, framework))
+    }
+
+    /// Request project-relative Git statuses, including containing directories, on the worker.
+    pub fn git_status(
+        &self,
+    ) -> blocking_channel::Receiver<Result<HashMap<PathBuf, GitStatus>, String>> {
+        self.run_file_task(|files| Ok(git_status::snapshot(files.root())))
     }
 
     /// Run project file I/O on Studio's bounded worker and repaint on completion.

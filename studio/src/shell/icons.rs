@@ -5,7 +5,7 @@ use studio_core::{Availability, Command};
 // consistently for each widget state and theme.
 macro_rules! icons {
     ($($variant:ident => $name:literal),+ $(,)?) => {
-        #[derive(Clone, Copy)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(super) enum Icon { $($variant),+ }
 
         impl Icon {
@@ -28,6 +28,12 @@ icons! {
     Monitor => "monitor",
     Play => "play",
     FileCheck => "file-check",
+    File => "file",
+    FileCode => "file-code",
+    FileJson => "file-braces",
+    FileText => "file-text",
+    FileImage => "file-image",
+    Folder => "folder",
     Plus => "plus",
     FolderOpen => "folder-open",
     X => "x",
@@ -96,13 +102,25 @@ impl From<Command> for Icon {
     }
 }
 
-pub(super) fn paint(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
+pub(super) fn file_icon(path: &std::path::Path) -> Icon {
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    match extension.to_ascii_lowercase().as_str() {
+        "json" | "jsonc" => Icon::FileJson,
+        "rs" | "c" | "h" | "cpp" | "hpp" | "cc" | "py" | "sh" | "js" | "ts" | "qml" | "bb"
+        | "bbappend" | "bbclass" | "inc" | "cmake" => Icon::FileCode,
+        "txt" | "md" | "rst" | "yaml" | "yml" | "toml" | "conf" | "service" => Icon::FileText,
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" => Icon::FileImage,
+        _ => Icon::File,
+    }
+}
+
+fn texture(ui: &egui::Ui, icon: Icon) -> egui::TextureHandle {
     let (name, bytes) = icon.source();
     let id = egui::Id::new(("lucide-texture", name));
     let cached = ui
         .ctx()
         .data_mut(|data| data.get_temp::<egui::TextureHandle>(id));
-    let texture = cached.unwrap_or_else(|| {
+    cached.unwrap_or_else(|| {
         let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
             .expect("embedded Lucide PNG must be valid")
             .to_rgba8();
@@ -115,7 +133,15 @@ pub(super) fn paint(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32)
         ui.ctx()
             .data_mut(|data| data.insert_temp(id, texture.clone()));
         texture
-    });
+    })
+}
+
+pub(super) fn image(ui: &egui::Ui, icon: Icon, color: Color32) -> egui::Image<'static> {
+    egui::Image::new((texture(ui, icon).id(), egui::Vec2::splat(15.0))).tint(color)
+}
+
+pub(super) fn paint(ui: &egui::Ui, rect: egui::Rect, icon: Icon, color: Color32) {
+    let texture = texture(ui, icon);
     ui.painter().image(
         texture.id(),
         rect,
@@ -210,4 +236,25 @@ pub(super) fn collapsing(
     egui::CollapsingHeader::new(label)
         .icon(disclosure)
         .show(ui, body);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn maps_file_extensions() {
+        for (path, icon) in [
+            ("src/main.CPP", Icon::FileCode),
+            ("recipe.bbappend", Icon::FileCode),
+            ("daemon.service", Icon::FileText),
+            ("project.json", Icon::FileJson),
+            ("README.md", Icon::FileText),
+            ("logo.PNG", Icon::FileImage),
+            ("Makefile", Icon::File),
+        ] {
+            assert_eq!(file_icon(Path::new(path)), icon);
+        }
+    }
 }

@@ -68,12 +68,8 @@ fn icon_positions(output: &egui::FullOutput, ctx: &egui::Context, name: &str) ->
     output
         .shapes
         .iter()
-        .filter_map(|shape| match &shape.shape {
-            egui::Shape::Mesh(mesh) if mesh.texture_id == texture.id() => {
-                Some(mesh.calc_bounds().center())
-            }
-            _ => None,
-        })
+        .filter(|shape| shape.shape.texture_id() == texture.id())
+        .map(|shape| shape.shape.visual_bounding_rect().center())
         .collect()
 }
 
@@ -669,6 +665,11 @@ fn explorer_switches_views_and_opens_a_source_tab() {
         "main.cpp",
     ] {
         let position = wait_for(&mut studio, label);
+        if label == "main.cpp" {
+            let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+            let icon = icon_position(&output, &ctx, "file-code");
+            assert!(icon.x < position.x && (icon.y - position.y).abs() < 12.0);
+        }
         click(&ctx, position, |ctx| studio.workspace(ctx));
     }
     let workspace = studio.core.workspace_mut().unwrap();

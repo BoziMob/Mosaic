@@ -605,6 +605,10 @@ impl eframe::App for Studio {
                 egui::Theme::Light => (Color32::from_gray(205), Color32::from_gray(20)),
                 egui::Theme::Dark => (Color32::from_gray(75), Color32::WHITE),
             };
+            visuals.error_fg_color = match theme {
+                egui::Theme::Light => Color32::from_rgb(164, 66, 66),
+                egui::Theme::Dark => Color32::from_rgb(229, 139, 139),
+            };
             visuals.selection.bg_fill = selection;
             visuals.selection.stroke = egui::Stroke::new(1.0_f32, text);
             visuals.widgets.active.bg_stroke = egui::Stroke::NONE;

@@ -469,6 +469,8 @@ impl Editor {
             .id_salt(id.with("scroll"))
             .auto_shrink([false; 2])
             .show(ui, |ui| {
+                // egui also uses the selection stroke color for selected text.
+                ui.visuals_mut().selection.stroke.width = 0.0;
                 source.document.edit(|text| {
                     // Keep the widget's built-in history empty. Editor commands
                     // also need to undo replacements made outside the widget.

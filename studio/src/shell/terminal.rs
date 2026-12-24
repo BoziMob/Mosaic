@@ -76,14 +76,14 @@ impl Terminals {
     ) -> Option<i64> {
         let project = core.state().project.as_ref().expect("open project");
         let validation = core.state().result.as_ref();
-        ui.add_space(4.0);
+        ui.add_space(5.5);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Validation, "Validation");
             ui.selectable_value(&mut self.tab, Tab::Builds, "Builds");
             ui.selectable_value(&mut self.tab, Tab::Host, "Host Terminal");
             ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal");
         });
-        ui.add_space(3.0);
+        ui.add_space(1.5);
         ui.separator();
         match self.tab {
             Tab::Builds => return builds.show(ui, core),

@@ -1401,5 +1401,5 @@ fn details_tabs_have_balanced_vertical_spacing() {
         .expect("tab separator");
     let above = text.top() - top;
     let below = separator - text.bottom();
-    assert!((above - below).abs() <= 3.0, "above {above}, below {below}");
+    assert!((above - below).abs() <= 1.0, "above {above}, below {below}");
 }

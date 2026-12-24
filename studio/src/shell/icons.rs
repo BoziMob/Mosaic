@@ -64,6 +64,20 @@ pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, colo
             line(&[(0.35, 0.4), (0.65, 0.4)]);
             line(&[(0.35, 0.6), (0.65, 0.6)]);
         }
+        Command::Devices => {
+            line(&[
+                (0.12, 0.2),
+                (0.88, 0.2),
+                (0.88, 0.65),
+                (0.12, 0.65),
+                (0.12, 0.2),
+            ]);
+            line(&[(0.5, 0.65), (0.5, 0.83)]);
+            line(&[(0.32, 0.83), (0.68, 0.83)]);
+        }
+        Command::LaunchQemu => {
+            line(&[(0.3, 0.18), (0.82, 0.5), (0.3, 0.82), (0.3, 0.18)]);
+        }
         Command::ValidateProject => {
             line(&[
                 (0.2, 0.1),

@@ -1,0 +1,213 @@
+use super::{Studio, command_row};
+use eframe::egui;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use studio_core::{Availability, Command, Core, QemuState, discovery::DiscoveredDevice};
+
+const DEFERRED_ACTIONS: [&str; 8] = [
+    "Connect",
+    "Deploy",
+    "App / Service Control",
+    "Live Logs",
+    "Terminal",
+    "Monitor",
+    "Debug",
+    "Flash Image",
+];
+
+#[derive(Default)]
+enum Discovery {
+    #[default]
+    Idle,
+    Scanning(Receiver<Result<Vec<DiscoveredDevice>, String>>),
+    Complete(Result<Vec<DiscoveredDevice>, String>),
+}
+
+impl Discovery {
+    fn refresh(&mut self, core: &Core) {
+        if !self.scanning() {
+            *self = Self::Scanning(core.discover_devices());
+        }
+    }
+
+    fn scanning(&self) -> bool {
+        matches!(self, Self::Scanning(_))
+    }
+
+    fn poll(&mut self) {
+        if let Self::Scanning(receiver) = self {
+            *self = Self::Complete(match receiver.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err("The discovery worker stopped".into()),
+            });
+        }
+    }
+
+    fn show(&self, ui: &mut egui::Ui) {
+        match self {
+            Self::Idle => {}
+            Self::Scanning(_) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Checking mounted filesystems…");
+                });
+            }
+            Self::Complete(Ok(devices)) if devices.is_empty() => {
+                ui.strong("No devices discovered");
+                ui.label("Mount a Mosaic device’s root filesystem and refresh discovery.");
+            }
+            Self::Complete(Ok(devices)) => {
+                for device in devices {
+                    ui.label(device.root.display().to_string());
+                    if let Some(version) = &device.version {
+                        ui.weak(format!("Mosaic OS version {version}"));
+                    }
+                }
+            }
+            Self::Complete(Err(error)) => {
+                ui.colored_label(ui.visuals().error_fg_color, "Discovery failed");
+                ui.label(error);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Devices {
+    open: bool,
+    discovery: Discovery,
+}
+
+impl Devices {
+    pub(super) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(super) fn open(&mut self, core: &Core) {
+        if !self.open {
+            self.open = true;
+            self.discovery.refresh(core);
+        }
+    }
+
+    fn show(&mut self, ctx: &egui::Context, core: &Core, launch: Availability) -> Option<Command> {
+        self.discovery.poll();
+        if !self.open {
+            return None;
+        }
+        let mut close = false;
+        let mut chosen = None;
+        let modal = egui::Modal::new(egui::Id::new("devices")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 500.0));
+            ui.horizontal(|ui| {
+                ui.heading("Devices");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = ui.button("Close").clicked();
+                });
+            });
+            egui::ScrollArea::vertical()
+                .max_height((ctx.content_rect().height() - 90.0).max(100.0))
+                .show(ui, |ui| {
+                    ui.label("Discovery checks mounted Mosaic root filesystems.");
+                    egui::Frame::group(ui.style()).show(ui, |ui| self.discovery.show(ui));
+                    if ui
+                        .add_enabled(
+                            !self.discovery.scanning() && !core.state().shutting_down(),
+                            egui::Button::new("Refresh Discovery"),
+                        )
+                        .clicked()
+                    {
+                        self.discovery.refresh(core);
+                    }
+
+                    ui.separator();
+                    let command = Command::LaunchQemu;
+                    if command_row(ui, command, launch, command.title(), |button| button).clicked()
+                    {
+                        chosen = Some(command);
+                    }
+                    match &core.state().qemu {
+                        QemuState::Idle => {
+                            if let Availability::Disabled(reason) = launch {
+                                ui.weak(reason);
+                            }
+                        }
+                        QemuState::Starting => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Starting QEMU…");
+                            });
+                        }
+                        QemuState::Running => {
+                            ui.label("QEMU is running in a separate window.");
+                        }
+                        QemuState::Failed(error) => {
+                            ui.colored_label(ui.visuals().error_fg_color, error);
+                        }
+                    }
+
+                    ui.separator();
+                    ui.heading("Device Actions");
+                    ui.label("Remote device actions and flashing are unavailable in this release.");
+                    ui.horizontal_wrapped(|ui| {
+                        for label in DEFERRED_ACTIONS {
+                            ui.add_enabled(false, egui::Button::new(label));
+                        }
+                    });
+                });
+        });
+        if close || modal.should_close() {
+            self.open = false;
+        }
+        chosen
+    }
+}
+
+impl Studio {
+    pub(super) fn show_devices(&mut self, ctx: &egui::Context) -> Option<Command> {
+        let launch = self.availability(Command::LaunchQemu);
+        self.devices.show(ctx, &self.core, launch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{frame, test_studio, text_position};
+    use super::*;
+
+    #[test]
+    fn devices_shows_discovery_results_and_disables_remote_actions() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let (mut studio, _dir) = test_studio(&ctx);
+        studio.devices = Devices {
+            open: true,
+            discovery: Discovery::Complete(Ok(Vec::new())),
+        };
+        frame(&ctx, vec![], |ctx| {
+            studio.show_devices(ctx);
+        });
+        let output = frame(&ctx, vec![], |ctx| {
+            assert_eq!(studio.show_devices(ctx), None);
+        });
+        text_position(&output, "No devices discovered");
+
+        studio.devices.discovery = Discovery::Complete(Ok(vec![DiscoveredDevice {
+            root: "/Volumes/mosaic-test-root".into(),
+            version: Some("0.1.0".into()),
+        }]));
+        let output = frame(&ctx, vec![], |ctx| {
+            assert_eq!(studio.show_devices(ctx), None);
+        });
+        text_position(&output, "/Volumes/mosaic-test-root");
+        text_position(&output, "Mosaic OS version 0.1.0");
+        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        for label in DEFERRED_ACTIONS.into_iter().chain(["Launch QEMU"]) {
+            let (_, node) = nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label))
+                .unwrap_or_else(|| panic!("Missing action {label}"));
+            assert!(node.is_disabled(), "{label} should be disabled");
+        }
+    }
+}

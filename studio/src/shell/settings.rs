@@ -156,7 +156,7 @@ impl Studio {
                     }
                     for (section, message) in [
                         ("Editor", "Source tabs use a monospaced font and manual saving."),
-                        ("Devices", "Device preferences will be available with device discovery."),
+                        ("Devices", "Use Tools → Devices to discover Mosaic devices and launch QEMU."),
                     ] {
                         if matches(&format!("{} {}", section.to_lowercase(), message.to_lowercase())) {
                             matched = true;

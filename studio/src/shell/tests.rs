@@ -3,7 +3,7 @@ use egui::{Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
 use std::time::{Duration, Instant};
 use studio_core::{Profile, Template, ValidationResult};
 
-fn test_studio(ctx: &egui::Context) -> (Studio, tempfile::TempDir) {
+pub(super) fn test_studio(ctx: &egui::Context) -> (Studio, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::with_store_path(dir.path().join("studio.sqlite3"), || {}).unwrap();
     let mut studio = Studio::with_core(ctx, image::RgbaImage::new(1, 1), core);
@@ -25,7 +25,7 @@ fn drain_work(studio: &mut Studio) {
     }
 }
 
-fn frame(
+pub(super) fn frame(
     ctx: &egui::Context,
     events: Vec<Event>,
     mut draw: impl FnMut(&egui::Context),
@@ -40,7 +40,7 @@ fn frame(
     )
 }
 
-fn text_position(output: &egui::FullOutput, text: &str) -> Pos2 {
+pub(super) fn text_position(output: &egui::FullOutput, text: &str) -> Pos2 {
     find_text_position(output, text).unwrap_or_else(|| panic!("text not found: {text}"))
 }
 
@@ -188,6 +188,21 @@ fn file_menu_uses_shared_availability() {
             .availability(Command::ValidateProject)
             .is_enabled()
     );
+}
+
+#[test]
+fn tools_menu_opens_devices_without_a_project() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+    let mut chosen = None;
+    let mut draw = |ctx: &egui::Context| chosen = studio.menu(ctx);
+    click(&ctx, text_position(&output, "Tools"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Devices"), &mut draw);
+    assert_eq!(chosen, Some(Command::Devices));
+    assert_eq!(studio.core.execute(Command::Devices), Some(Effect::Devices));
+    assert!(!studio.availability(Command::LaunchQemu).is_enabled());
 }
 
 #[test]

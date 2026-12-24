@@ -8,6 +8,7 @@ use std::{
 use studio_core::{Command, Core, Effect, TaskStatus, Theme};
 
 mod build;
+mod devices;
 mod editor;
 mod explorer;
 mod forms;
@@ -108,6 +109,7 @@ pub(crate) struct Studio {
     managed: managed::Managed,
     terminals: terminal::Terminals,
     build: build::BuildUi,
+    devices: devices::Devices,
     pending_command: Option<Command>,
 }
 
@@ -145,6 +147,7 @@ impl Studio {
             managed: managed::Managed::default(),
             terminals: terminal::Terminals::default(),
             build: build::BuildUi::default(),
+            devices: devices::Devices::default(),
             pending_command: None,
         }
     }
@@ -165,7 +168,8 @@ impl Studio {
             && (build::action(command).is_some()
                 || matches!(
                     command,
-                    Command::CloseProject
+                    Command::LaunchQemu
+                        | Command::CloseProject
                         | Command::CloseTab
                         | Command::SaveFile
                         | Command::Undo
@@ -251,6 +255,10 @@ impl Studio {
                 self.creation = Some(onboarding::Creation::new(example));
             }
             Some(Effect::Settings) => self.settings = Some(settings::Settings::default()),
+            Some(Effect::Devices) => {
+                self.devices.open(&self.core);
+                ctx.request_repaint();
+            }
             Some(Effect::Documentation) => {
                 ctx.open_url(egui::OpenUrl::new_tab("https://docs.bozi.no/Mosaic"));
             }
@@ -375,6 +383,12 @@ impl Studio {
                                     chosen = Some(command);
                                     ui.close();
                                 }
+                            }
+                        });
+                        ui.menu_button("Tools", |ui| {
+                            if self.command_button(ui, Command::Devices, Command::Devices.title()) {
+                                chosen = Some(Command::Devices);
+                                ui.close();
                             }
                         });
                         ui.menu_button("Help", |ui| {
@@ -520,6 +534,7 @@ impl Studio {
             || self.creation.is_some()
             || self.managed.pending()
             || self.settings.is_some()
+            || self.devices.is_open()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
         {
             return None;
@@ -651,6 +666,9 @@ impl eframe::App for Studio {
         self.settings(ctx);
         self.build_dialogs(ctx);
         self.about(ctx);
+        if let Some(command) = self.show_devices(ctx) {
+            self.dispatch(command, ctx, frame);
+        }
         if let Some(command) = self.palette(ctx) {
             self.dispatch(command, ctx, frame);
         }

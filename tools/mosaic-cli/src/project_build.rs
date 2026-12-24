@@ -90,6 +90,12 @@ pub(super) struct Clean {
     targets: Vec<String>,
     #[arg(long, value_enum, default_value = "selected")]
     scope: Scope,
+    /// Use this locally available builder image for target cleanup.
+    #[arg(long, conflicts_with = "source")]
+    image: Option<String>,
+    /// Use the locally built framework image for target cleanup.
+    #[arg(long)]
+    source: bool,
     /// Also remove compatible caches shared with other projects.
     #[arg(long)]
     shared_cache: bool,
@@ -103,15 +109,31 @@ impl Clean {
             targets: self.targets,
         };
         let backend = Backend::discover()?;
+        anyhow::ensure!(
+            matches!(self.scope, Scope::Selected) || (self.image.is_none() && !self.source),
+            "--image and --source require selected scope"
+        );
         if self.shared_cache {
             anyhow::ensure!(
-                matches!(self.scope, Scope::Selected) && selection.targets.is_empty(),
-                "--shared-cache requires selected scope without explicit targets"
+                matches!(self.scope, Scope::Selected)
+                    && selection.targets.is_empty()
+                    && self.image.is_none()
+                    && !self.source,
+                "--shared-cache requires selected scope without explicit targets or builder options"
             );
             backend.clean(&self.dir, &selection, true)
         } else {
             match self.scope {
-                Scope::Selected => backend.clean_selected(&self.dir, &selection),
+                Scope::Selected => {
+                    let options = BuildOptions {
+                        project: self.dir,
+                        selection,
+                        jobs: None,
+                        source: self.source,
+                        image: self.image.unwrap_or_else(|| DEFAULT_IMAGE.into()),
+                    };
+                    backend.clean_selected_with_options(&options, &CancellationToken::default())
+                }
                 Scope::Project => {
                     anyhow::ensure!(
                         selection.targets.is_empty(),

@@ -285,8 +285,9 @@ published artifacts and compatible shared caches.
    mosaic project clean kitchen --target qemu
    mosaic project clean kitchen --scope project
 
-Cleaning a subset of targets uses a locally available builder image. A source
-builder is used when available, otherwise the configured default image is used.
+Cleaning a subset of targets uses a locally available builder image. Use
+--image to select a custom image or --source to select the locally built
+framework image. The default is the published builder image shown above.
 Project cleanup removes only workspaces belonging to the specified project
 location. Use the explicit --shared-cache option on a selected configuration
 only when other projects can tolerate losing shared downloads and state.

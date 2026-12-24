@@ -278,7 +278,7 @@ impl Backend {
             "jobs must be greater than zero"
         );
         validate_build(&options.project, &options.selection)?;
-        self.clean_selected_with_cancel(&options.project, &options.selection, cancel)?;
+        self.clean_selected_with_options(options, cancel)?;
         self.execute(options, kind, cancel, emit)
     }
 
@@ -478,6 +478,25 @@ impl Backend {
         selection: &Selection,
         cancel: &CancellationToken,
     ) -> Result<()> {
+        self.clean_selected_using(project, selection, cancel, None)
+    }
+
+    /// Clean with the same builder image and source selection as a build.
+    pub fn clean_selected_with_options(
+        &self,
+        options: &BuildOptions,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        self.clean_selected_using(&options.project, &options.selection, cancel, Some(options))
+    }
+
+    fn clean_selected_using(
+        &self,
+        project: &Path,
+        selection: &Selection,
+        cancel: &CancellationToken,
+        options: Option<&BuildOptions>,
+    ) -> Result<()> {
         if cancel.is_cancelled() {
             return Err(process::Cancelled.into());
         }
@@ -507,16 +526,19 @@ impl Backend {
             mosaic_project::RELEASE,
             config::digest(storage.framework.as_os_str().as_encoded_bytes())
         );
-        let image = if self
-            .docker()
-            .args(["image", "inspect", &local_image])
-            .output()?
-            .status
-            .success()
-        {
-            local_image
-        } else {
-            std::env::var("MOSAIC_BUILDER_IMAGE").unwrap_or_else(|_| DEFAULT_IMAGE.into())
+        let image = match options {
+            Some(options) if options.source => local_image,
+            Some(options) => options.image.clone(),
+            None if self
+                .docker()
+                .args(["image", "inspect", &local_image])
+                .output()?
+                .status
+                .success() =>
+            {
+                local_image
+            }
+            None => std::env::var("MOSAIC_BUILDER_IMAGE").unwrap_or_else(|_| DEFAULT_IMAGE.into()),
         };
         let marker = tempfile::NamedTempFile::new()?;
         let name = format!(

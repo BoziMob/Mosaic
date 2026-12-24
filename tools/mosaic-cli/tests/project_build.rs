@@ -582,7 +582,7 @@ fn selected_clean_and_rebuild_only_clear_requested_target() {
             .command()
             .args(["project", "rebuild"])
             .arg(&project)
-            .args(["--target", "qemu"])
+            .args(["--target", "qemu", "--image", "custom-builder:1"])
             .output()
             .unwrap(),
     );
@@ -599,10 +599,27 @@ fn selected_clean_and_rebuild_only_clear_requested_target() {
         .unwrap();
     let args = clean["args"].as_array().unwrap();
     assert!(args.iter().any(|arg| arg == "/build/tmp-qemu-dev"));
+    assert!(args.iter().any(|arg| arg == "custom-builder:1"));
     assert!(!args.iter().any(|arg| arg == "/build/tmp-raspberrypi-dev"));
     assert!(
         project
             .join("build/artifacts/base/raspberrypi/dev/image.wic")
             .is_file()
     );
+    assert_success(
+        &fixture
+            .command()
+            .args(["project", "clean"])
+            .arg(&project)
+            .args(["--target", "qemu", "--image", "other-builder:2"])
+            .output()
+            .unwrap(),
+    );
+    assert!(fixture.calls().iter().any(|call| {
+        call["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "other-builder:2")
+    }));
 }

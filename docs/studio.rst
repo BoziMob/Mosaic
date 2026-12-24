@@ -214,6 +214,33 @@ compiler must run on a compatible Linux host. See :doc:`projects` for the
 installation commands and :doc:`notifications` for the CMake IDE preset and
 target verification.
 
+Run QEMU and discover devices
+-----------------------------
+
+Open a project and include **QEMU** in its active target selection. Build an
+image for the profile and variant you want to run. Install host QEMU with the
+``qemu-system-aarch64`` executable and graphical display support (Cocoa on
+macOS or GTK on Linux), then choose **Tools > Devices > Launch QEMU**.
+QEMU opens the image in a separate window and keeps guest writes temporary.
+Guest networking is disabled.
+Close that window to launch it again. Closing the project also stops QEMU.
+
+Use **Build > Build Artifacts** to find the export for the active variant,
+the ``qemu`` target and the active profile. It must contain ``Image`` and
+``mosaic-image-<profile>-qemuarm64.rootfs.ext4``. Rebuild the QEMU image if an
+older export has only a compressed root filesystem.
+
+**Tools > Devices** shows readable Mosaic root filesystems mounted locally
+on the host. On Linux, Studio checks local block-backed ext filesystems. On
+macOS, the root filesystem needs a driver that mounts it as a local volume.
+Mount the root partition of your device media on the host, then select
+**Refresh Discovery**. Studio shows the mount path and reports the Mosaic
+distro version when the volume provides it. An empty list means Studio
+found no readable Mosaic roots.
+
+Connection, deployment, app and service control, live logs, terminal,
+monitoring, debugging and image flashing are disabled in Devices.
+
 Use the terminals
 -----------------
 

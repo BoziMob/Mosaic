@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_core::{
-    ProjectSession, ValidationResult, Workspace,
+    Workspace,
     terminal::{Input, Session, Shell, Status},
 };
 
@@ -69,19 +69,21 @@ impl Terminals {
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
-        project: &ProjectSession,
         workspace: &Workspace,
-        validation: Option<&ValidationResult>,
         builds: &mut BuildPanel,
         core: &studio_core::Core,
         builder_available: bool,
     ) -> Option<i64> {
+        let project = core.state().project.as_ref().expect("open project");
+        let validation = core.state().result.as_ref();
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Validation, "Validation");
             ui.selectable_value(&mut self.tab, Tab::Builds, "Builds");
             ui.selectable_value(&mut self.tab, Tab::Host, "Host Terminal");
             ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal");
         });
+        ui.add_space(3.0);
         ui.separator();
         match self.tab {
             Tab::Builds => return builds.show(ui, core),

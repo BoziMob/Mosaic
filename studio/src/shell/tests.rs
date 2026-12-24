@@ -1350,3 +1350,56 @@ fn details_panel_resizes_by_drag_and_restores_its_height() {
     let restored = studio_core::Workspace::load(&root).unwrap();
     assert_eq!(restored.details_height, workspace.details_height);
 }
+
+#[test]
+fn details_tabs_have_balanced_vertical_spacing() {
+    fn geometry(shape: &egui::Shape, text: &mut Option<Rect>, lines: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == "Validation" => {
+                *text = Some(Rect::from_min_size(shape.pos, shape.galley.size()));
+            }
+            egui::Shape::LineSegment { points, .. }
+                if (points[0].y - points[1].y).abs() < 0.1
+                    && (points[0].x - points[1].x).abs() > 100.0 =>
+            {
+                lines.push(points[0].y);
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    geometry(shape, text, lines);
+                }
+            }
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let height = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .workspace
+        .details_height;
+    let top = 660.0 - height;
+    let mut text = None;
+    let mut lines = Vec::new();
+    for shape in &output.shapes {
+        geometry(&shape.shape, &mut text, &mut lines);
+    }
+    let text = text.expect("validation tab");
+    let separator = lines
+        .into_iter()
+        .filter(|y| *y > text.bottom() && *y < text.bottom() + 25.0)
+        .min_by(f32::total_cmp)
+        .expect("tab separator");
+    let above = text.top() - top;
+    let below = separator - text.bottom();
+    assert!((above - below).abs() <= 3.0, "above {above}, below {below}");
+}

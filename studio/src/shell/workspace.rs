@@ -110,9 +110,7 @@ impl Studio {
                     ui.set_min_height(ui.available_height());
                     open_log = self.terminals.show(
                         ui,
-                        project,
                         &workspace,
-                        state.result.as_ref(),
                         &mut self.build.panel,
                         &self.core,
                         !locked && !state.busy,

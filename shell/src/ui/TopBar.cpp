@@ -1,4 +1,5 @@
 #include "TopBar.h"
+#include "LucideIcon.h"
 
 #include <QDateTime>
 #include <QHBoxLayout>
@@ -60,26 +61,9 @@ void TopBar::setApplicationVisible(bool visible)
 
 void TopBar::setWifiConnected(bool connected)
 {
-        const auto ratio = devicePixelRatioF();
-        QPixmap icon(QSize(32, 32) * ratio);
-        icon.setDevicePixelRatio(ratio);
-        icon.fill(Qt::transparent);
-        QPainter painter(&icon);
-        painter.setRenderHint(QPainter::Antialiasing);
         const QColor color(connected ? "#334e68" : "#87929d");
-        painter.setPen(QPen(color, 2.4, Qt::SolidLine, Qt::RoundCap));
-        for (int radius : {22, 15, 8})
-                painter.drawArc(
-                        QRectF(16 - radius, 25 - radius, radius * 2, radius * 2), 45 * 16, 90 * 16);
-        painter.setBrush(color);
-        painter.setPen(Qt::NoPen);
-        painter.drawEllipse(QPointF(16, 25), 1.8, 1.8);
-        if (!connected) {
-                painter.setPen(QPen(color, 2.4, Qt::SolidLine, Qt::RoundCap));
-                painter.drawLine(QPointF(5, 5), QPointF(27, 27));
-        }
-        painter.end();
-        wifi->setPixmap(icon);
+        wifi->setPixmap(lucideIcon(connected ? QStringLiteral("wifi") : QStringLiteral("wifi-off"),
+                                   color, QSize(32, 32), devicePixelRatioF()));
         const auto description = connected ? tr("Wi-Fi connected")
                                            : tr("Wi-Fi disconnected or unavailable");
         wifi->setToolTip(description);
@@ -94,27 +78,23 @@ void TopBar::setBatteryStatus(int percentage, bool charging)
         icon.setDevicePixelRatio(ratio);
         icon.fill(Qt::transparent);
         QPainter painter(&icon);
-        painter.setRenderHint(QPainter::Antialiasing);
         const QColor color(percentage < 0 ? "#87929d" : percentage <= 20 ? "#b45309" : "#334e68");
-        painter.setPen(QPen(color, 2, Qt::SolidLine, Qt::RoundCap));
-        painter.drawRoundedRect(QRectF(3, 8, 24, 16), 2, 2);
-        painter.fillRect(QRectF(28, 13, 2, 6), color);
-        if (percentage >= 0)
-                painter.fillRect(QRectF(6, 11, 18 * percentage / 100.0, 10), color);
-        else
-                painter.drawText(QRectF(3, 8, 24, 16), Qt::AlignCenter, "?");
-        if (charging) {
-                const QPolygonF
-                        bolt{QPointF(17, 7),
-                             QPointF(11, 17),
-                             QPointF(16, 17),
-                             QPointF(14, 25),
-                             QPointF(22, 14),
-                             QPointF(17, 14)};
-                painter.setPen(
-                        QPen(QColor("#f0f3f6"), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                painter.setBrush(color);
-                painter.drawPolygon(bolt);
+        const QString level = percentage < 0 && charging ? QStringLiteral("circle-help")
+                              : percentage <= 0 ? QStringLiteral("battery")
+                              : percentage <= 33 ? QStringLiteral("battery-low")
+                              : percentage < 80 ? QStringLiteral("battery-medium")
+                                                 : QStringLiteral("battery-full");
+        const bool badge = charging || percentage < 0;
+        const int size = badge ? 26 : 32;
+        painter.drawPixmap(QPoint(0, (32 - size) / 2),
+                           lucideIcon(level, color, QSize(size, size), ratio));
+        if (badge) {
+                const int x = 20;
+                const int y = 19;
+                painter.fillRect(QRect(x, y, 12, 13), QColor("#f0f3f6"));
+                painter.drawPixmap(QPoint(x, y),
+                                   lucideIcon(charging ? QStringLiteral("zap") : QStringLiteral("circle-help"),
+                                              color, QSize(12, 12), ratio));
         }
         painter.end();
         battery->setPixmap(icon);

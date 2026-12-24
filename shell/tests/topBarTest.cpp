@@ -26,6 +26,35 @@ private slots:
                 QCOMPARE(wifi->pixmap().toImage(), disconnected);
         }
 
+        void batteryPresentation()
+        {
+                TopBar bar;
+                auto *battery = bar.findChild<QLabel *>("topBarBattery");
+                QVERIFY(battery);
+                auto imageAt = [&bar, battery](int level, bool charging) {
+                        bar.setBatteryStatus(level, charging);
+                        return battery->pixmap().toImage();
+                };
+                const auto empty = imageAt(0, false);
+                const auto low = imageAt(20, false);
+                const auto medium = imageAt(50, false);
+                const auto full = imageAt(80, false);
+                QVERIFY(!empty.isNull());
+                QVERIFY(empty != low);
+                QVERIFY(low != medium);
+                QVERIFY(medium != full);
+                QVERIFY(imageAt(20, true) != low);
+                QCOMPARE(battery->toolTip(), QString("Battery: 20% (charging)"));
+                QCOMPARE(battery->accessibleName(), battery->toolTip());
+                const auto unknown = imageAt(-1, false);
+                QVERIFY(!unknown.isNull());
+                QVERIFY(unknown != empty);
+                QCOMPARE(battery->toolTip(), QString("Battery level unavailable"));
+                QVERIFY(imageAt(-1, true) != unknown);
+                QCOMPARE(battery->toolTip(), QString("Battery level unavailable (charging)"));
+                QCOMPARE(battery->accessibleName(), battery->toolTip());
+        }
+
         void presentationAndActions_data()
         {
                 QTest::addColumn<bool>("touch");

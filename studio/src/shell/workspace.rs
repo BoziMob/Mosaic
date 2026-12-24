@@ -1,11 +1,9 @@
-use super::{Studio, icons::paint_icon};
+use super::{ORANGE, Studio, icons::paint_icon};
 use eframe::egui::{self, RichText};
 use std::path::Path;
 use studio_core::{Command, Profile, Workspace};
 
 const PROJECT_FILE: &str = "mosaic-project.json";
-// Dominant orange in the Mosaic logo.
-const LOGO_ORANGE: egui::Color32 = egui::Color32::from_rgb(255, 109, 0);
 
 impl Studio {
     pub(super) fn workspace(&mut self, ctx: &egui::Context) {
@@ -71,9 +69,10 @@ impl Studio {
                             egui::Button::new(
                                 RichText::new("Build Image")
                                     .strong()
-                                    .color(egui::Color32::BLACK),
+                                    .color(egui::Color32::WHITE),
                             )
-                            .fill(LOGO_ORANGE)
+                            .fill(ORANGE)
+                            .stroke(egui::Stroke::NONE)
                         } else {
                             egui::Button::new("Build Image")
                         };

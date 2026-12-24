@@ -1244,25 +1244,25 @@ fn build_history_and_artifacts_are_available_without_docker() {
 }
 
 #[test]
-fn primary_build_uses_logo_orange_and_dark_text_in_both_themes() {
+fn primary_build_uses_new_project_colors_in_both_themes() {
     fn has_button(shape: &egui::Shape, position: Pos2) -> bool {
         match shape {
             egui::Shape::Rect(rect) => {
-                rect.rect.contains(position) && rect.fill == egui::Color32::from_rgb(255, 109, 0)
+                rect.rect.contains(position) && rect.fill == ORANGE
             }
             egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_button(shape, position)),
             _ => false,
         }
     }
-    fn has_dark_label(shape: &egui::Shape) -> bool {
+    fn has_white_label(shape: &egui::Shape) -> bool {
         match shape {
             egui::Shape::Text(text) if text.galley.job.text == "Build Image" => text
                 .galley
                 .job
                 .sections
                 .iter()
-                .all(|section| section.format.color == egui::Color32::BLACK),
-            egui::Shape::Vec(shapes) => shapes.iter().any(has_dark_label),
+                .all(|section| section.format.color == egui::Color32::WHITE),
+            egui::Shape::Vec(shapes) => shapes.iter().any(has_white_label),
             _ => false,
         }
     }
@@ -1286,7 +1286,7 @@ fn primary_build_uses_logo_orange_and_dark_text_in_both_themes() {
             output
                 .shapes
                 .iter()
-                .any(|shape| has_dark_label(&shape.shape))
+                .any(|shape| has_white_label(&shape.shape))
         );
     }
 }

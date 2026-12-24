@@ -98,63 +98,63 @@ impl Devices {
         let mut close = false;
         let mut chosen = None;
         let modal = egui::Modal::new(egui::Id::new("devices")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 500.0));
+            let size = ctx.content_rect().size() - egui::Vec2::splat(36.0);
+            ui.set_width(size.x.clamp(200.0, 700.0));
+            // The modal reuses its previous height. Let the scroll area grow when content changes.
+            ui.set_max_height(size.y.clamp(140.0, 560.0));
             ui.horizontal(|ui| {
                 ui.heading("Devices");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = ui.button("Close").clicked();
                 });
             });
-            egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 90.0).max(100.0))
-                .show(ui, |ui| {
-                    ui.label("Discovery checks mounted Mosaic root filesystems.");
-                    egui::Frame::group(ui.style()).show(ui, |ui| self.discovery.show(ui));
-                    if ui
-                        .add_enabled(
-                            !self.discovery.scanning() && !core.state().shutting_down(),
-                            egui::Button::new("Refresh Discovery"),
-                        )
-                        .clicked()
-                    {
-                        self.discovery.refresh(core);
-                    }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.label("Discovery checks mounted Mosaic root filesystems.");
+                egui::Frame::group(ui.style()).show(ui, |ui| self.discovery.show(ui));
+                if ui
+                    .add_enabled(
+                        !self.discovery.scanning() && !core.state().shutting_down(),
+                        egui::Button::new("Refresh Discovery"),
+                    )
+                    .clicked()
+                {
+                    self.discovery.refresh(core);
+                }
 
-                    ui.separator();
-                    let command = Command::LaunchQemu;
-                    if command_row(ui, command, launch, command.title(), |button| button).clicked()
-                    {
-                        chosen = Some(command);
-                    }
-                    match &core.state().qemu {
-                        QemuState::Idle => {
-                            if let Availability::Disabled(reason) = launch {
-                                ui.weak(reason);
-                            }
-                        }
-                        QemuState::Starting => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label("Starting QEMU…");
-                            });
-                        }
-                        QemuState::Running => {
-                            ui.label("QEMU is running in a separate window.");
-                        }
-                        QemuState::Failed(error) => {
-                            ui.colored_label(ui.visuals().error_fg_color, error);
+                ui.separator();
+                let command = Command::LaunchQemu;
+                if command_row(ui, command, launch, command.title(), |button| button).clicked() {
+                    chosen = Some(command);
+                }
+                match &core.state().qemu {
+                    QemuState::Idle => {
+                        if let Availability::Disabled(reason) = launch {
+                            ui.weak(reason);
                         }
                     }
+                    QemuState::Starting => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Starting QEMU…");
+                        });
+                    }
+                    QemuState::Running => {
+                        ui.label("QEMU is running in a separate window.");
+                    }
+                    QemuState::Failed(error) => {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                }
 
-                    ui.separator();
-                    ui.heading("Device Actions");
-                    ui.label("Remote device actions and flashing are unavailable in this release.");
-                    ui.horizontal_wrapped(|ui| {
-                        for label in DEFERRED_ACTIONS {
-                            ui.add_enabled(false, egui::Button::new(label));
-                        }
-                    });
+                ui.separator();
+                ui.heading("Device Actions");
+                ui.label("Remote device actions and flashing are unavailable in this release.");
+                ui.horizontal_wrapped(|ui| {
+                    for label in DEFERRED_ACTIONS {
+                        ui.add_enabled(false, egui::Button::new(label));
+                    }
                 });
+            });
         });
         if close || modal.should_close() {
             self.open = false;
@@ -172,8 +172,10 @@ impl Studio {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{frame, test_studio, text_position};
+    use super::super::tests::{finish_work, frame, test_studio, text_position};
     use super::*;
+    use std::time::{Duration, Instant};
+    use studio_core::Template;
 
     #[test]
     fn devices_shows_discovery_results_and_disables_remote_actions() {
@@ -209,5 +211,72 @@ mod tests {
                 .unwrap_or_else(|| panic!("Missing action {label}"));
             assert!(node.is_disabled(), "{label} should be disabled");
         }
+    }
+
+    #[test]
+    fn devices_expands_for_a_launch_error_in_the_default_window() {
+        let ctx = egui::Context::default();
+        let (mut studio, dir) = test_studio(&ctx);
+        studio.core.create_project(
+            dir.path().join("Kitchen Display"),
+            "Kitchen Display".into(),
+            Template::Empty,
+        );
+        finish_work(&mut studio);
+        studio.devices = Devices {
+            open: true,
+            discovery: Discovery::Complete(Ok(Vec::new())),
+        };
+        let modal_rect =
+            || ctx.memory(|memory| memory.area_rect(egui::Id::new("devices")).unwrap());
+        for _ in 0..2 {
+            frame(&ctx, vec![], |ctx| {
+                studio.show_devices(ctx);
+            });
+        }
+        let initial_height = modal_rect().height();
+
+        assert_eq!(
+            studio.core.execute(Command::LaunchQemu),
+            Some(studio_core::Effect::Devices)
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while studio.core.state().qemu == QemuState::Starting {
+            studio.core.drain();
+            assert!(Instant::now() < deadline, "QEMU worker timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let QemuState::Failed(error) = &studio.core.state().qemu else {
+            panic!("expected a missing-export error");
+        };
+        let error = error.clone();
+
+        frame(&ctx, vec![], |ctx| {
+            studio.show_devices(ctx);
+        });
+        let output = frame(&ctx, vec![], |ctx| {
+            studio.show_devices(ctx);
+        });
+        let modal = modal_rect();
+        assert!(modal.height() > initial_height);
+        assert!(modal.width() > 650.0);
+        assert!(modal.contains(text_position(&output, &error)));
+        for label in DEFERRED_ACTIONS {
+            assert!(modal.contains(text_position(&output, label)));
+        }
+
+        let compact = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(340.0, 360.0));
+        for _ in 0..2 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(compact),
+                    ..Default::default()
+                },
+                |ctx| {
+                    studio.show_devices(ctx);
+                },
+            );
+        }
+        assert!(compact.contains_rect(modal_rect()));
     }
 }

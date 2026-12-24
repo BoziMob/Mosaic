@@ -11,7 +11,7 @@ pub(super) fn test_studio(ctx: &egui::Context) -> (Studio, tempfile::TempDir) {
     (studio, dir)
 }
 
-fn finish_work(studio: &mut Studio) {
+pub(super) fn finish_work(studio: &mut Studio) {
     drain_work(studio);
     assert_eq!(studio.core.state().error, None);
 }

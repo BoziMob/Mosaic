@@ -49,14 +49,14 @@ Bundle settings apply to the entire bundle. Use **Enabled** and
 **Include in production** to control image selection while keeping sources
 available in the Explorer.
 
-Use **Project actions** to create a bundle, generate a manifest for an
-existing directory under ``apps``, create a local layer or add a custom target.
+In **Project** view, open the Explorer’s **…** menu to create a bundle,
+generate a manifest for an existing directory under ``apps``, create a local
+layer or add a custom target.
 For an existing bundle, open its context menu to add a service with a supplied
 systemd unit, regenerate its manifest, rename or remove it. Service context
 menus provide rename and removal. Renaming updates shared references, and
-removing a referenced service is rejected. Use the Project actions menu to
-undo or redo managed changes. Save or discard open edits before making
-managed changes.
+removing a referenced service is rejected. Use the same menu to undo or redo
+managed changes. Save or discard open edits before making managed changes.
 
 Project and bundle forms share their drafts with **Raw JSON** when global
 advanced mode is enabled. A shared service reference can open its owning
@@ -67,10 +67,15 @@ the previous file on failure.
 An incomplete bundle can be kept as a draft, but a build selecting it is
 rejected.
 
-Switch to **User files** to browse project-owned files or **Full filesystem**
-to include workspace and build paths and browse the framework installation.
-Framework text files open in a read-only preview. Use **Refresh** to reload
-directory listings after changes outside Studio.
+Use the Explorer view selector to switch to **User files** for project-owned
+files or **Full filesystem** to include workspace and build paths and browse
+the framework installation. Framework text files open in a read-only preview.
+Use **Refresh Explorer** to reload directory listings after changes outside
+Studio. In a narrow Explorer, find it in the **…** menu. The same menu offers
+file and folder creation in filesystem views when the project permits it.
+
+Drag the right edge of the Explorer to resize it. Scroll horizontally inside
+the tree to see long names and deeply nested entries in a narrow panel.
 
 Use the context menu on a file or folder to rename it, delete a file or
 empty folder, or create a file or folder. Close any open tabs under a path

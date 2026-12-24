@@ -525,39 +525,73 @@ fn explorer_switches_views_and_opens_a_source_tab() {
         Some(std::path::Path::new("apps/hello-world/app/src/main.cpp"))
     );
 
-    for (current, next, expected) in [
-        (
-            "Project",
-            "User files",
-            studio_core::ExplorerView::UserFiles,
-        ),
-        (
-            "User files",
-            "Full filesystem",
-            studio_core::ExplorerView::FullFilesystem,
-        ),
-        (
-            "Full filesystem",
-            "Project",
-            studio_core::ExplorerView::Project,
-        ),
-    ] {
-        let selector = wait_for(&mut studio, current);
-        click(&ctx, selector, |ctx| studio.workspace(ctx));
-        let option = wait_for(&mut studio, next);
-        click(&ctx, option, |ctx| studio.workspace(ctx));
-        assert_eq!(studio.core.workspace_mut().unwrap().explorer_view, expected);
-        match expected {
-            studio_core::ExplorerView::UserFiles => {
-                wait_for(&mut studio, "mosaic-project.json");
-                let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
-                assert!(find_text_position(&output, ".mosaic").is_none());
+    for narrow in [false, true] {
+        if narrow {
+            let width = studio.core.workspace_mut().unwrap().explorer_width;
+            let start = Pos2::new(34.0 + width, 250.0);
+            let end = Pos2::new(90.0, 250.0);
+            let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+            frame(&ctx, vec![Event::PointerMoved(start)], &mut draw);
+            frame(
+                &ctx,
+                vec![Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+                &mut draw,
+            );
+            frame(&ctx, vec![Event::PointerMoved(end)], &mut draw);
+            frame(
+                &ctx,
+                vec![Event::PointerButton {
+                    pos: end,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                &mut draw,
+            );
+            assert_eq!(studio.core.workspace_mut().unwrap().explorer_width, 80.0);
+        }
+        for (current, next, expected) in [
+            (
+                "Project",
+                "User files",
+                studio_core::ExplorerView::UserFiles,
+            ),
+            (
+                "User files",
+                "Full filesystem",
+                studio_core::ExplorerView::FullFilesystem,
+            ),
+            (
+                "Full filesystem",
+                "Project",
+                studio_core::ExplorerView::Project,
+            ),
+        ] {
+            let selector = wait_for(&mut studio, if narrow { "View" } else { current });
+            click(&ctx, selector, |ctx| studio.workspace(ctx));
+            let option = wait_for(&mut studio, next);
+            click(&ctx, option, |ctx| studio.workspace(ctx));
+            assert_eq!(studio.core.workspace_mut().unwrap().explorer_view, expected);
+            if narrow {
+                assert_eq!(studio.core.workspace_mut().unwrap().explorer_width, 80.0);
             }
-            studio_core::ExplorerView::FullFilesystem => {
-                wait_for(&mut studio, ".mosaic");
-            }
-            studio_core::ExplorerView::Project => {
-                wait_for(&mut studio, "Manifest");
+            match expected {
+                studio_core::ExplorerView::UserFiles => {
+                    wait_for(&mut studio, "mosaic-project.json");
+                    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+                    assert!(find_text_position(&output, ".mosaic").is_none());
+                }
+                studio_core::ExplorerView::FullFilesystem => {
+                    wait_for(&mut studio, ".mosaic");
+                }
+                studio_core::ExplorerView::Project => {
+                    wait_for(&mut studio, "Manifest");
+                }
             }
         }
     }
@@ -1031,7 +1065,7 @@ fn external_layer_import_is_visible_and_inert() {
     finish_work(&mut studio);
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, text_position(&output, "Project actions"), &mut draw);
+    click(&ctx, text_position(&output, "…"), &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     click(
         &ctx,
@@ -1068,12 +1102,13 @@ fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
         Template::Empty,
     );
     finish_work(&mut studio);
-    studio.core.workspace_mut().unwrap().explorer_width = 120.0;
+    studio.core.workspace_mut().unwrap().explorer_width = 80.0;
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, text_position(&output, "Project actions"), &mut draw);
+    click(&ctx, text_position(&output, "…"), &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     for label in [
+        "Refresh Explorer",
         "New Bundle…",
         "Generate Existing Manifest…",
         "Create Custom Layer…",

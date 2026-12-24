@@ -87,10 +87,11 @@ impl Studio {
 
         let mut file_change = None;
         if workspace.explorer_visible {
-            let max_width = (ctx.content_rect().width() * 0.46).clamp(120.0, 600.0);
+            let min_width = 80.0;
+            let max_width = (ctx.content_rect().width() * 0.46).clamp(min_width, 600.0);
             let panel = egui::SidePanel::left(session.with("explorer"))
                 .resizable(true)
-                .min_width(120.0)
+                .min_width(min_width)
                 .max_width(max_width)
                 .default_width(workspace.explorer_width.min(max_width))
                 .show(ctx, |ui| {

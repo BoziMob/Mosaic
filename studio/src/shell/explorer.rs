@@ -56,88 +56,109 @@ impl Explorer {
         }
 
         let busy = core.state().busy;
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt(session.with("explorer-view"))
-                .selected_text(view_name(workspace.explorer_view))
-                .width(100.0_f32)
-                .show_ui(ui, |ui| {
-                    for view in [
-                        ExplorerView::Project,
-                        ExplorerView::UserFiles,
-                        ExplorerView::FullFilesystem,
-                    ] {
-                        ui.selectable_value(&mut workspace.explorer_view, view, view_name(view));
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().button_padding.x = 2.0;
+                ui.spacing_mut().icon_spacing = 0.0;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                let view = workspace.explorer_view;
+                let project_view = view == ExplorerView::Project;
+                let can_create = project.file_policy().can_create_in(Path::new(""));
+                let compact = ui.available_width() < 124.0;
+                let refresh_enabled = self.pending.is_none() && !busy;
+                let more = ui.add_enabled(
+                    compact || project_view || can_create,
+                    egui::Button::new("…").min_size(egui::vec2(18.0, 0.0)),
+                );
+                more.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        more.enabled(),
+                        "More Explorer actions",
+                    )
+                });
+                egui::Popup::menu(&more).show(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    if compact {
+                        if ui
+                            .add_enabled(refresh_enabled, egui::Button::new("Refresh Explorer"))
+                            .clicked()
+                        {
+                            self.directories.clear();
+                            ui.close();
+                        }
+                        if project_view || can_create {
+                            ui.separator();
+                        }
+                    }
+                    if project_view {
+                        ui.add_enabled_ui(!busy && !configuration_blocked, |ui| {
+                            self.project_actions(ui, core);
+                        });
+                    } else if can_create {
+                        ui.add_enabled_ui(!busy, |ui| {
+                            creation_menu(ui, Path::new(""), &mut self.prompt);
+                        });
                     }
                 });
-            if ui
-                .add_enabled(
-                    self.pending.is_none() && !busy,
-                    egui::Button::new("Refresh"),
-                )
-                .clicked()
-            {
-                self.directories.clear();
-            }
-            if workspace.explorer_view == ExplorerView::Project {
-                ui.add_enabled_ui(!busy && !configuration_blocked, |ui| {
-                    ui.menu_button("Project actions", |ui| {
+                more.on_hover_text("More Explorer actions");
+                if !compact {
+                    let refresh = ui.add_enabled(
+                        refresh_enabled,
+                        egui::Button::new("↻").min_size(egui::vec2(18.0, 0.0)),
+                    );
+                    refresh.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            refresh.enabled(),
+                            "Refresh Explorer",
+                        )
+                    });
+                    if refresh.on_hover_text("Refresh Explorer").clicked() {
+                        self.directories.clear();
+                    }
+                }
+
+                let name = view_name(view);
+                let selector = egui::ComboBox::from_id_salt(session.with("explorer-view"))
+                    .selected_text(if compact { "View" } else { name })
+                    .width(ui.available_width())
+                    .truncate()
+                    .show_ui(ui, |ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                        for (label, request) in [
-                            ("New Bundle…", Request::CreateBundle),
-                            ("Generate Existing Manifest…", Request::Adopt),
-                            ("Create Custom Layer…", Request::CreateLayer),
-                            ("Add Custom Target…", Request::AddTarget),
+                        for view in [
+                            ExplorerView::Project,
+                            ExplorerView::UserFiles,
+                            ExplorerView::FullFilesystem,
                         ] {
-                            if ui.button(label).clicked() {
-                                self.request = Some(request);
+                            if ui
+                                .selectable_value(
+                                    &mut workspace.explorer_view,
+                                    view,
+                                    view_name(view),
+                                )
+                                .clicked()
+                            {
                                 ui.close();
                             }
                         }
-                        ui.add_enabled(false, egui::Button::new("Import External Layer…"))
-                            .on_disabled_hover_text("External layer import is unavailable. Create a local layer instead.");
-                        if ui
-                            .add_enabled(
-                                core.can_undo_configuration(),
-                                egui::Button::new("Undo Managed Change"),
-                            )
-                            .clicked()
-                        {
-                            self.request = Some(Request::Undo);
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(
-                                core.can_redo_configuration(),
-                                egui::Button::new("Redo Managed Change"),
-                            )
-                            .clicked()
-                        {
-                            self.request = Some(Request::Redo);
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(
-                                core.can_discard_configuration_history(),
-                                egui::Button::new("Discard Managed History…"),
-                            )
-                            .clicked()
-                        {
-                            self.request = Some(Request::DiscardHistory);
-                            ui.close();
-                        }
-                    });
+                    })
+                    .response;
+                selector.widget_info(|| {
+                    let mut info = egui::WidgetInfo::labeled(
+                        egui::WidgetType::ComboBox,
+                        selector.enabled(),
+                        "Explorer view",
+                    );
+                    info.current_text_value = Some(name.to_owned());
+                    info
                 });
-            }
-            if workspace.explorer_view != ExplorerView::Project
-                && project.file_policy().can_create_in(Path::new(""))
-            {
-                ui.add_enabled_ui(!busy, |ui| {
-                    ui.menu_button("New", |ui| {
-                        creation_menu(ui, Path::new(""), &mut self.prompt)
-                    });
-                });
-            }
-        });
+                selector.on_hover_text(format!("Explorer view: {name}"));
+            },
+        );
         ui.separator();
         let mut tree = Tree {
             project,
@@ -184,11 +205,43 @@ impl Explorer {
         }
         change
     }
+    fn project_actions(&mut self, ui: &mut egui::Ui, core: &Core) {
+        for (label, request, enabled) in [
+            ("New Bundle…", Request::CreateBundle, true),
+            ("Generate Existing Manifest…", Request::Adopt, true),
+            ("Create Custom Layer…", Request::CreateLayer, true),
+            ("Add Custom Target…", Request::AddTarget, true),
+            (
+                "Undo Managed Change",
+                Request::Undo,
+                core.can_undo_configuration(),
+            ),
+            (
+                "Redo Managed Change",
+                Request::Redo,
+                core.can_redo_configuration(),
+            ),
+            (
+                "Discard Managed History…",
+                Request::DiscardHistory,
+                core.can_discard_configuration_history(),
+            ),
+        ] {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                self.request = Some(request);
+                ui.close();
+            }
+        }
+        ui.add_enabled(false, egui::Button::new("Import External Layer…"))
+            .on_disabled_hover_text(
+                "External layer import is unavailable. Create a local layer instead.",
+            );
+    }
 }
 
 fn tree_scroll(session: egui::Id) -> egui::ScrollArea {
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
+    egui::ScrollArea::both()
+        .auto_shrink([false, false])
         .id_salt(session.with("file-tree"))
 }
 

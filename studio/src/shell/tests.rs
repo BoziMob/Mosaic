@@ -1247,9 +1247,7 @@ fn build_history_and_artifacts_are_available_without_docker() {
 fn primary_build_uses_new_project_colors_in_both_themes() {
     fn has_button(shape: &egui::Shape, position: Pos2) -> bool {
         match shape {
-            egui::Shape::Rect(rect) => {
-                rect.rect.contains(position) && rect.fill == ORANGE
-            }
+            egui::Shape::Rect(rect) => rect.rect.contains(position) && rect.fill == ORANGE,
             egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_button(shape, position)),
             _ => false,
         }
@@ -1289,4 +1287,66 @@ fn primary_build_uses_new_project_colors_in_both_themes() {
                 .any(|shape| has_white_label(&shape.shape))
         );
     }
+}
+
+#[test]
+fn details_panel_resizes_by_drag_and_restores_its_height() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("empty");
+    studio
+        .core
+        .create_project(root.clone(), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    for _ in 0..3 {
+        frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    }
+    let height = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .workspace
+        .details_height;
+    let edge = Pos2::new(450.0, 660.0 - height);
+    frame(&ctx, vec![Event::PointerMoved(edge)], |ctx| {
+        studio.workspace(ctx)
+    });
+    frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: edge,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+        |ctx| studio.workspace(ctx),
+    );
+    let destination = edge - egui::vec2(0.0, 65.0);
+    frame(&ctx, vec![Event::PointerMoved(destination)], |ctx| {
+        studio.workspace(ctx)
+    });
+    frame(&ctx, vec![Event::PointerMoved(destination)], |ctx| {
+        studio.workspace(ctx)
+    });
+    frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: destination,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+        |ctx| studio.workspace(ctx),
+    );
+    let workspace = &studio.core.state().project.as_ref().unwrap().workspace;
+    assert!(
+        workspace.details_height > height + 45.0,
+        "height {height} -> {}",
+        workspace.details_height
+    );
+    workspace.save(&root).unwrap();
+    let restored = studio_core::Workspace::load(&root).unwrap();
+    assert_eq!(restored.details_height, workspace.details_height);
 }

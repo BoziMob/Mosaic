@@ -104,6 +104,10 @@ impl Studio {
                 .max_height(max_height)
                 .default_height(workspace.details_height.min(max_height))
                 .show(ctx, |ui| {
+                    // Let the panel occupy its allocated height even when the
+                    // selected tab has little content, so the resize edge
+                    // matches the visible boundary.
+                    ui.set_min_height(ui.available_height());
                     open_log = self.terminals.show(
                         ui,
                         project,

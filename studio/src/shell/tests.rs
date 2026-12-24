@@ -60,7 +60,16 @@ fn find_text_position(output: &egui::FullOutput, text: &str) -> Option<Pos2> {
         .find_map(|shape| find(&shape.shape, text))
 }
 
-fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
+fn click(ctx: &egui::Context, pos: Pos2, draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
+    pointer_click(ctx, pos, egui::PointerButton::Primary, draw)
+}
+
+fn pointer_click(
+    ctx: &egui::Context,
+    pos: Pos2,
+    button: egui::PointerButton,
+    mut draw: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
     frame(ctx, vec![Event::PointerMoved(pos)], &mut draw);
     let _ = frame(
         ctx,
@@ -68,7 +77,7 @@ fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -
             Event::PointerMoved(pos),
             Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed: true,
                 modifiers: Modifiers::NONE,
             },
@@ -79,7 +88,7 @@ fn click(ctx: &egui::Context, pos: Pos2, mut draw: impl FnMut(&egui::Context)) -
         ctx,
         vec![Event::PointerButton {
             pos,
-            button: egui::PointerButton::Primary,
+            button,
             pressed: false,
             modifiers: Modifiers::NONE,
         }],
@@ -260,6 +269,35 @@ fn shortcut_and_modal_respect_availability() {
 }
 
 #[test]
+fn close_shortcut_targets_the_active_tab() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    workspace::open_tab(
+        studio.core.workspace_mut().unwrap(),
+        std::path::Path::new("mosaic-project.json"),
+    );
+    let command = shortcut(&studio, &ctx, Key::W, Modifiers::COMMAND).unwrap();
+    assert_eq!(command, Command::CloseTab);
+    assert!(studio.editor_command(command));
+    assert!(
+        studio
+            .core
+            .state()
+            .project
+            .as_ref()
+            .unwrap()
+            .workspace
+            .tabs
+            .is_empty()
+    );
+    assert_eq!(shortcut(&studio, &ctx, Key::W, Modifiers::COMMAND), None);
+}
+
+#[test]
 fn keyboard_palette_selects_only_available_commands() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
@@ -335,6 +373,70 @@ fn clicking_outside_palette_dismisses_without_a_command() {
     click(&ctx, egui::pos2(5.0, 650.0), &mut draw);
     assert_eq!(command, None);
     assert!(studio.palette.is_none());
+}
+
+#[test]
+fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
+    for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+        let ctx = egui::Context::default();
+        ctx.set_visuals(visuals);
+        let (mut studio, dir) = test_studio(&ctx);
+        let recent = dir.path().join("recent");
+        studio
+            .core
+            .create_project(recent.clone(), "Recent Demo".into(), Template::HelloWorld);
+        finish_work(&mut studio);
+        studio.core.execute(Command::CloseProject);
+        finish_work(&mut studio);
+        studio.core.create_project(
+            dir.path().join("current"),
+            "Current Demo".into(),
+            Template::HelloWorld,
+        );
+        finish_work(&mut studio);
+        studio.core.workspace_mut().unwrap().explorer_visible = false;
+        let toolbar = egui::Id::new(("workspace", studio.core.state().session)).with("toolbar");
+        let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        let output = frame(&ctx, vec![], &mut draw);
+        let panel = egui::containers::panel::PanelState::load(&ctx, toolbar).unwrap();
+        assert!((36.0..=40.0).contains(&panel.rect.height()));
+
+        assert!(panel.rect.contains(text_position(&output, "Build Image")));
+        let ellipsis = egui::pos2(panel.rect.right() - 24.0, panel.rect.center().y);
+        click(&ctx, ellipsis, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        let history = text_position(&output, Command::BuildHistory.title());
+        click(&ctx, history, &mut draw);
+        assert_eq!(studio.pending_command, Some(Command::BuildHistory));
+
+        let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        let output = frame(&ctx, vec![], &mut draw);
+        let project = text_position(&output, "Current Demo");
+        click(&ctx, project, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        text_position(&output, "Open Project…");
+        text_position(&output, "Close Project");
+        let settings = text_position(&output, "Project Settings");
+        assert!(settings.y > panel.rect.bottom());
+        click(&ctx, settings, &mut draw);
+        assert_eq!(
+            studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+            Some(std::path::Path::new("mosaic-project.json")),
+        );
+
+        let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        click(&ctx, project, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, "Recent Demo"), &mut draw);
+        finish_work(&mut studio);
+        assert!(studio.core.state().project.is_none());
+        studio.finish_project_switch();
+        finish_work(&mut studio);
+        assert_eq!(
+            studio.core.state().project.as_ref().unwrap().root,
+            recent.canonicalize().unwrap()
+        );
+    }
 }
 
 #[test]
@@ -613,6 +715,49 @@ fn explorer_switches_views_and_opens_a_source_tab() {
 }
 
 #[test]
+fn explorer_deletes_project_finder_metadata() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let metadata = Path::new("apps/.DS_Store");
+    fs::create_dir_all(root.join("apps")).unwrap();
+    fs::write(root.join(metadata), [0, 1, 2]).unwrap();
+
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.explorer_view = studio_core::ExplorerView::UserFiles;
+    workspace.expanded.push("apps".into());
+    workspace::open_tab(workspace, metadata);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    studio.core.open_recent(root.join("mosaic-project.json"));
+    finish_work(&mut studio);
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, ".DS_Store").is_some()
+    });
+    let row = text_position(&output, ".DS_Store");
+    click(&ctx, row, |ctx| draw_editor(&mut studio, ctx));
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+    let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
+    pointer_click(&ctx, row, egui::PointerButton::Secondary, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Delete File…"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Delete File?");
+    click(&ctx, text_position(&output, "Delete"), &mut draw);
+    finish_work(&mut studio);
+    assert!(!root.join(metadata).exists());
+}
+
+#[test]
 fn explorer_scrolls_long_file_rows_in_every_view() {
     use studio_core::ExplorerView;
 
@@ -720,6 +865,272 @@ fn editor_frame_until(
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn framework_files_open_in_read_only_editor_tabs() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let name = "Cargo.toml";
+    let framework_file = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .file_policy()
+        .framework_root()
+        .unwrap()
+        .join(name);
+    let original = std::fs::read_to_string(&framework_file).unwrap();
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.explorer_view = studio_core::ExplorerView::FullFilesystem;
+    workspace.framework_expanded.push(std::path::PathBuf::new());
+    workspace.details_visible = false;
+
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, name).is_some()
+    });
+    click(&ctx, text_position(&output, name), |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Read only").is_some()
+    });
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().tabs.as_slice(),
+        std::slice::from_ref(&framework_file)
+    );
+    let id = editor::source_id(studio.core.state().session, &framework_file);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![key(Key::A, Modifiers::COMMAND), Event::Text("draft".into())],
+        |ctx| {
+            draw_editor(&mut studio, ctx);
+        },
+    );
+    assert!(!studio.editor.is_dirty(&framework_file));
+    assert!(!studio.availability(Command::SaveFile).is_enabled());
+    assert_eq!(std::fs::read_to_string(&framework_file).unwrap(), original);
+
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    studio.editor.update(&mut studio.core);
+    studio.core.open_recent(root.join("mosaic-project.json"));
+    finish_work(&mut studio);
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(framework_file.as_path())
+    );
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Read only").is_some()
+    });
+    text_position(&output, "Framework/Cargo.toml");
+    frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+    assert!(!studio.editor.close_pending());
+}
+
+#[test]
+fn control_tab_cycles_editor_tabs_and_reveals_the_active_tab() {
+    use std::{fs, path::PathBuf};
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let tabs = ["first", "second", "third"].map(|name| {
+        let stem = format!("{name}-").repeat(16);
+        PathBuf::from(format!("{stem}.rs"))
+    });
+    for path in &tabs {
+        fs::write(root.join(path), "source").unwrap();
+    }
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace::open_tab(workspace, &tabs[0]);
+    assert_eq!(shortcut(&studio, &ctx, Key::Tab, Modifiers::CTRL), None);
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.tabs = tabs.to_vec();
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "source").is_some()
+    });
+    let last_title = tabs[2].to_str().unwrap();
+    assert!(find_text_position(&output, last_title).is_none());
+
+    let id = editor::source_id(studio.core.state().session, &tabs[0]);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(&ctx, vec![Event::Text("draft".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(studio.editor.is_dirty(&tabs[0]));
+
+    for (modifiers, expected) in [
+        (Modifiers::CTRL.plus(Modifiers::SHIFT), &tabs[2]),
+        (Modifiers::CTRL.plus(Modifiers::COMMAND), &tabs[0]),
+        (Modifiers::CTRL, &tabs[1]),
+        (Modifiers::NONE, &tabs[1]),
+        (Modifiers::MAC_CMD.plus(Modifiers::COMMAND), &tabs[1]),
+    ] {
+        frame(&ctx, vec![key(Key::Tab, modifiers)], |ctx| {
+            draw_editor(&mut studio, ctx)
+        });
+        assert_eq!(
+            studio.core.workspace_mut().unwrap().active_tab.as_ref(),
+            Some(expected)
+        );
+        if expected == &tabs[2] {
+            editor_frame_until(&mut studio, &ctx, |_, output| {
+                find_text_position(output, last_title)
+                    .is_some_and(|pos| (262.0..940.0).contains(&pos.x))
+            });
+        }
+    }
+    assert!(studio.editor.is_dirty(&tabs[0]));
+    assert_eq!(studio.core.workspace_mut().unwrap().tabs, tabs);
+}
+
+#[test]
+fn source_context_menu_uses_editor_history_and_clipboard() {
+    use egui::{OutputCommand, PointerButton, ViewportCommand, ViewportId};
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = Path::new("source.rs");
+    fs::write(root.join(path), "éclair").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "éclair").is_some()
+    });
+    let position = text_position(&output, "éclair");
+    let menu = |studio: &mut Studio, label| {
+        let mut draw = |ctx: &egui::Context| draw_editor(studio, ctx);
+        pointer_click(&ctx, position, PointerButton::Secondary, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, label), draw)
+    };
+
+    menu(&mut studio, "Select All");
+    let copy = menu(&mut studio, "Copy");
+    assert!(
+        copy.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestCopy)
+    );
+    let output = frame(&ctx, vec![Event::Copy], |ctx| draw_editor(&mut studio, ctx));
+    assert!(
+        output
+            .platform_output
+            .commands
+            .contains(&OutputCommand::CopyText("éclair".into()))
+    );
+
+    let cut = menu(&mut studio, "Cut");
+    assert!(
+        cut.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestCut)
+    );
+    frame(&ctx, vec![Event::Cut], |ctx| draw_editor(&mut studio, ctx));
+    assert!(studio.editor.is_dirty(path));
+    menu(&mut studio, "Undo");
+    assert!(!studio.editor.is_dirty(path));
+    menu(&mut studio, "Redo");
+    assert!(studio.editor.is_dirty(path));
+
+    let paste = menu(&mut studio, "Paste");
+    assert!(
+        paste.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestPaste)
+    );
+    let output = frame(&ctx, vec![Event::Paste("replacement".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    text_position(&output, "replacement");
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "éclair");
+
+    let read_only = Path::new("variants/locked.json");
+    fs::create_dir_all(root.join("variants")).unwrap();
+    fs::write(root.join(read_only), "\"éclair\"").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), read_only);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Read only").is_some()
+    });
+    menu(&mut studio, "Select All");
+    let copy = menu(&mut studio, "Copy");
+    assert!(
+        copy.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestCopy)
+    );
+    let paste = menu(&mut studio, "Paste");
+    assert!(
+        !paste.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::RequestPaste)
+    );
+    assert!(!studio.editor.is_dirty(read_only));
+}
+
+#[test]
+fn hovering_the_unfocused_source_editor_keeps_its_background_without_an_outline() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = Path::new("source.rs");
+    fs::write(root.join(path), "source").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "source").is_some()
+    });
+    let position = text_position(&output, "source");
+    let id = editor::source_id(studio.core.state().session, path);
+    ctx.memory_mut(|memory| memory.surrender_focus(id));
+    let output = frame(&ctx, vec![Event::PointerMoved(position)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let response = ctx.read_response(id).unwrap();
+    assert!(response.hovered());
+    assert!(!response.has_focus());
+
+    let fill = ctx.style().visuals.text_edit_bg_color();
+    let background = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.contains(position) => {
+                Some(rect)
+            }
+            _ => None,
+        })
+        .expect("source editor background");
+    assert!(background.stroke.is_empty());
 }
 
 #[test]
@@ -1167,6 +1578,47 @@ fn external_layer_import_is_visible_and_inert() {
 }
 
 #[test]
+fn custom_layer_dialog_previews_the_directory_it_creates() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("example");
+    studio
+        .core
+        .create_project(root.clone(), "Example".into(), Template::Empty);
+    finish_work(&mut studio);
+    studio
+        .managed
+        .open(managed::Request::CreateLayer, &mut studio.core);
+
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "layers/meta-<name>");
+    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("custom-layer-name")));
+    let output = frame(&ctx, vec![Event::Text("meta-board".into())], &mut draw);
+    text_position(&output, "layers/meta-meta-board");
+
+    let output = frame(
+        &ctx,
+        vec![
+            key(Key::A, Modifiers::COMMAND),
+            Event::Text(" board ".into()),
+        ],
+        &mut draw,
+    );
+    text_position(&output, "layers/meta-board");
+    click(&ctx, text_position(&output, "Create"), draw);
+    finish_work(&mut studio);
+    assert!(root.join("layers/meta-board/conf/layer.conf").is_file());
+    let project = studio.core.state().project.as_ref().unwrap();
+    let project_json: serde_json::Value = serde_json::from_str(&project.project_text).unwrap();
+    assert_eq!(
+        project_json["layers"],
+        serde_json::json!(["layers/meta-board"])
+    );
+}
+
+#[test]
 fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
     fn rows(output: &egui::FullOutput, label: &str) -> Option<usize> {
         fn find(shape: &egui::Shape, label: &str) -> Option<usize> {
@@ -1253,6 +1705,8 @@ fn build_history_and_artifacts_are_available_without_docker() {
     assert!(studio.build_command(Command::BuildHistory));
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     assert!(find_text_position(&output, "No build history yet.").is_some());
+    assert!(find_text_position(&output, "Clear Build Logs").is_some());
+    assert!(!studio.availability(Command::ClearBuildLogs).is_enabled());
     assert!(studio.build_command(Command::BuildArtifacts));
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     assert!(find_text_position(&output, "Artifacts").is_some());
@@ -1302,6 +1756,48 @@ fn primary_build_uses_new_project_colors_in_both_themes() {
                 .any(|shape| has_white_label(&shape.shape))
         );
     }
+}
+
+#[test]
+fn details_minimize_button_collapses_and_restores_the_selected_tab() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    let draw = |studio: &mut Studio, ctx: &egui::Context| {
+        if let Some(command) = studio.status(ctx) {
+            studio.core.execute(command);
+        }
+        studio.workspace(ctx);
+    };
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    click(&ctx, text_position(&output, "Host Terminal"), |ctx| {
+        draw(&mut studio, ctx)
+    });
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    text_position(&output, "Start Shell");
+    let minimize = text_position(&output, "−");
+    let host = text_position(&output, "Host Terminal");
+    assert!(minimize.x > 910.0);
+    assert!((minimize.y - host.y).abs() < 2.0);
+    let height = studio.core.workspace_mut().unwrap().details_height;
+
+    click(&ctx, minimize, |ctx| draw(&mut studio, ctx));
+    assert!(!studio.core.workspace_mut().unwrap().details_visible);
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    assert!(find_text_position(&output, "−").is_none());
+    assert!(find_text_position(&output, "Start Shell").is_none());
+
+    click(&ctx, text_position(&output, "Details"), |ctx| {
+        draw(&mut studio, ctx)
+    });
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert!(workspace.details_visible);
+    assert_eq!(workspace.details_height, height);
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    text_position(&output, "Start Shell");
 }
 
 #[test]

@@ -5,14 +5,19 @@ use crate::{Selection, open, valid_name};
 
 use super::files::{self, Edit, Undo};
 
+/// Resolve the project-relative directory for a new custom layer name.
+pub fn custom_layer_path(name: &str) -> Result<String> {
+    ensure!(valid_name(name), "invalid layer name");
+    Ok(format!("layers/meta-{name}"))
+}
+
 /// Create and register a project-owned Yocto layer named meta-<name>.
 pub fn create_layer(root: &Path, name: &str) -> Result<Undo> {
-    ensure!(valid_name(name), "invalid layer name");
+    let layer = custom_layer_path(name)?;
     let root = root.canonicalize()?;
     let mut project = open(&root, &Selection::default())?.project;
     let project_path = files::safe_path(&root, Path::new("mosaic-project.json"))?;
     let before = fs::read(project_path)?;
-    let layer = format!("layers/meta-{name}");
     ensure!(
         !project.layers.contains(&layer),
         "layer is already registered"

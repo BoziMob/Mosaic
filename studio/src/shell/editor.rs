@@ -31,6 +31,7 @@ pub(super) struct Editor {
     error: Option<String>,
     next_check: Option<Instant>,
     focus: bool,
+    pub(super) reveal_active_tab: bool,
     jump: Option<(PathBuf, usize, usize)>,
     search: Option<search::Search>,
     close: Option<CloseTarget>,
@@ -65,6 +66,7 @@ enum JobResult {
 pub(super) enum CloseTarget {
     Tab(PathBuf),
     Project,
+    SwitchProject(PathBuf),
     Window,
 }
 
@@ -210,7 +212,9 @@ impl Editor {
         }
         let dirty = match &target {
             CloseTarget::Tab(path) => self.is_dirty(path),
-            CloseTarget::Project | CloseTarget::Window => self.dirty_count() > 0,
+            CloseTarget::Project | CloseTarget::SwitchProject(_) | CloseTarget::Window => {
+                self.dirty_count() > 0
+            }
         };
         if dirty {
             self.close = Some(target);
@@ -304,10 +308,15 @@ impl Editor {
         self.load_error = None;
         self.loading = Some(path.clone());
         self.job = Some(core.run_file_task(move |files| {
-            let result = files
-                .read_path(&path)
+            let framework = path.is_absolute();
+            let resolved = if framework {
+                files.framework_read_path(&path)
+            } else {
+                files.read_path(&path)
+            };
+            let result = resolved
                 .and_then(|absolute| DiskVersion::read(&absolute))
-                .map(|disk| (disk, files.edit_path(&path).is_ok()))
+                .map(|disk| (disk, !framework && files.edit_path(&path).is_ok()))
                 .map_err(|error| format!("{error:#}"))
                 .and_then(|(disk, writable)| {
                     if matches!(disk, DiskVersion::Missing) {
@@ -456,17 +465,26 @@ impl Editor {
             }
             ui.fonts_mut(|fonts| fonts.layout_job(layout))
         };
+        let mut history_action = None;
+        let can_undo = source.document.can_undo();
+        let can_redo = source.document.can_redo();
         egui::ScrollArea::both()
             .id_salt(id.with("scroll"))
             .auto_shrink([false; 2])
             .show(ui, |ui| {
+                // egui also uses the selection stroke color for selected text.
+                ui.visuals_mut().selection.stroke.width = 0.0;
+                ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
                 source.document.edit(|text| {
                     // Keep the widget's built-in history empty. Editor commands
                     // also need to undo replacements made outside the widget.
-                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
-                        state.clear_undoer();
-                        state.store(ui.ctx(), id);
-                    }
+                    let previous_selection =
+                        egui::TextEdit::load_state(ui.ctx(), id).and_then(|mut state| {
+                            let selection = state.cursor.char_range();
+                            state.clear_undoer();
+                            state.store(ui.ctx(), id);
+                            selection
+                        });
                     let mut read_only_text;
                     let buffer: &mut dyn egui::TextBuffer = if read_only {
                         read_only_text = text.as_str();
@@ -482,6 +500,16 @@ impl Editor {
                         .desired_rows(desired_rows)
                         .desired_width(f32::INFINITY)
                         .show(ui);
+                    if output.response.hovered()
+                        && ui.input(|input| {
+                            input.pointer.button_pressed(egui::PointerButton::Secondary)
+                        })
+                    {
+                        // TextEdit handles any pointer press as a caret move.
+                        // Keep the selection until the context click can inspect it.
+                        output.state.cursor.set_char_range(previous_selection);
+                        output.state.clone().store(ui.ctx(), id);
+                    }
                     if let Some((_, line, column)) = jump {
                         let preceding_chars = text
                             .split_inclusive('\n')
@@ -493,7 +521,7 @@ impl Editor {
                             .state
                             .cursor
                             .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
-                        output.state.store(ui.ctx(), id);
+                        output.state.clone().store(ui.ctx(), id);
                         let cursor_rect = output
                             .galley
                             .pos_from_cursor(cursor)
@@ -504,8 +532,14 @@ impl Editor {
                     if std::mem::take(&mut self.focus) {
                         output.response.request_focus();
                     }
+                    history_action = source_context_menu(output, read_only, can_undo, can_redo);
                 });
             });
+        match history_action {
+            Some(Command::Undo) => source.document.undo(),
+            Some(Command::Redo) => source.document.redo(),
+            _ => {}
+        }
         if reload {
             self.load(core, path.to_owned());
         } else if overwrite {
@@ -536,8 +570,95 @@ impl Editor {
     }
 }
 
+fn source_context_menu(
+    mut output: egui::text_edit::TextEditOutput,
+    read_only: bool,
+    can_undo: bool,
+    can_redo: bool,
+) -> Option<Command> {
+    use egui::{ViewportCommand, text::CCursorRange};
+
+    let response = &output.response;
+    let mut selection = output.state.cursor.range(&output.galley);
+    let mut selection_changed = false;
+    if response.secondary_clicked()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let clicked = CCursorRange::one(output.galley.cursor_from_pos(pointer - output.galley_pos));
+        if !selection.is_some_and(|range| range.contains(clicked)) {
+            selection = Some(clicked);
+            output.state.cursor.set_char_range(selection);
+            selection_changed = true;
+        }
+        response.request_focus();
+    }
+    let has_selection = selection.is_some_and(|range| !range.is_empty());
+    let mut history = None;
+    response.context_menu(|ui| {
+        for (command, available) in [(Command::Undo, can_undo), (Command::Redo, can_redo)] {
+            if ui
+                .add_enabled(!read_only && available, egui::Button::new(command.title()))
+                .clicked()
+            {
+                history = Some(command);
+                response.request_focus();
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (label, command, enabled) in [
+            (
+                "Cut",
+                ViewportCommand::RequestCut,
+                !read_only && has_selection,
+            ),
+            ("Copy", ViewportCommand::RequestCopy, has_selection),
+            ("Paste", ViewportCommand::RequestPaste, !read_only),
+        ] {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                response.request_focus();
+                ui.ctx().send_viewport_cmd(command);
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("Select All").clicked() {
+            output
+                .state
+                .cursor
+                .set_char_range(Some(CCursorRange::select_all(&output.galley)));
+            selection_changed = true;
+            response.request_focus();
+            ui.close();
+        }
+    });
+    if selection_changed {
+        output.state.store(&response.ctx, response.id);
+    }
+    history
+}
+
 impl Studio {
     pub(super) fn editor_command(&mut self, command: Command) -> bool {
+        if matches!(command, Command::NextTab | Command::PreviousTab) {
+            if let Some(workspace) = self.core.workspace_mut()
+                && workspace.tabs.len() > 1
+            {
+                let count = workspace.tabs.len();
+                let current = workspace
+                    .tabs
+                    .iter()
+                    .position(|path| Some(path) == workspace.active_tab.as_ref());
+                let next = if command == Command::PreviousTab {
+                    current.map_or(count - 1, |index| (index + count - 1) % count)
+                } else {
+                    current.map_or(0, |index| (index + 1) % count)
+                };
+                workspace.active_tab = Some(workspace.tabs[next].clone());
+                self.editor.reveal_active_tab = true;
+            }
+            return true;
+        }
         if command == Command::FindInProject {
             self.editor
                 .search
@@ -628,7 +749,7 @@ impl Studio {
                 CloseTarget::Tab(path) => {
                     ui.label(format!("Closing {} discards its draft.", path.display()))
                 }
-                CloseTarget::Project | CloseTarget::Window => {
+                CloseTarget::Project | CloseTarget::SwitchProject(_) | CloseTarget::Window => {
                     let count = self.editor.dirty_count() + self.forms.dirty_count();
                     ui.label(format!(
                         "Closing discards unsaved changes in {count} open file(s)."
@@ -647,6 +768,7 @@ impl Studio {
                 CloseTarget::Project => {
                     self.core.execute(Command::CloseProject);
                 }
+                CloseTarget::SwitchProject(path) => self.close_for_project_switch(path),
                 CloseTarget::Window => self.start_shutdown(ctx),
             }
         } else if cancel || response.should_close() {

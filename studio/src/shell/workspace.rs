@@ -1,6 +1,6 @@
-use super::{ORANGE, Studio, icons::paint_icon};
+use super::{ORANGE, Studio, build::BuildPanelAction, icons::paint_icon, terminal::DetailsAction};
 use eframe::egui::{self, RichText};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use studio_core::{Command, Profile, Workspace};
 
 const PROJECT_FILE: &str = "mosaic-project.json";
@@ -21,80 +21,47 @@ impl Studio {
         let session = egui::Id::new(("workspace", state.session));
         let mut workspace = project.workspace.clone();
         let locked = self.build.locked() || state.build.active.is_some();
-        let mut build_action = None;
-        let mut open_log = None;
+        let mut toolbar_command = None;
+        let mut recent_project = None;
+        let mut details_action = None;
         let style = ctx.style();
-        let toolbar_fill = style
-            .visuals
-            .panel_fill
-            .lerp_to_gamma(style.visuals.widgets.inactive.weak_bg_fill, 0.55);
-        egui::TopBottomPanel::top(session.with("toolbar"))
+        let toolbar = egui::TopBottomPanel::top(session.with("toolbar"))
             .show_separator_line(false)
             .frame(
                 egui::Frame::side_top_panel(&style)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .fill(toolbar_fill),
+                    .inner_margin(egui::Margin::symmetric(10, 5))
+                    .fill(style.visuals.panel_fill),
             )
             .show(ctx, |ui| {
                 let spacing = ui.spacing_mut();
                 spacing.interact_size.y = 28.0;
-                spacing.item_spacing = egui::vec2(8.0, 6.0);
-                spacing.button_padding = egui::vec2(10.0, 6.0);
-                if !ui.visuals().dark_mode {
-                    let visuals = ui.visuals_mut();
-                    visuals.widgets.inactive.weak_bg_fill = visuals.extreme_bg_color;
-                }
+                spacing.item_spacing = egui::vec2(4.0, 4.0);
+                spacing.button_padding = egui::vec2(7.0, 3.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(!locked, |ui| {
-                        ui.menu_button("Build actions", |ui| {
-                            for command in [
-                                Command::BuildSdk,
-                                Command::BuildImageAndSdk,
-                                Command::ValidateProject,
-                                Command::CleanSelected,
-                                Command::CleanProject,
-                                Command::RebuildProject,
-                                Command::BuildHistory,
-                                Command::BuildArtifacts,
-                            ] {
-                                if self.command_button(ui, command, command.title()) {
-                                    build_action = Some(command);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        let command = Command::BuildImage;
-                        let availability = self.availability(command);
-                        let button = if availability.is_enabled() {
-                            egui::Button::new(
-                                RichText::new("Build Image")
-                                    .strong()
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .fill(ORANGE)
-                            .stroke(egui::Stroke::NONE)
-                        } else {
-                            egui::Button::new("Build Image")
-                        };
-                        let mut response = ui.add_enabled(availability.is_enabled(), button);
-                        if let studio_core::Availability::Disabled(reason) = availability {
-                            response = response.on_disabled_hover_text(reason);
-                        } else if let Some(preview) = self
-                            .core
-                            .preview_build_command(studio_core::BuildAction::Image)
-                        {
-                            response = response.on_hover_text(preview);
-                        }
-                        if response.clicked() {
-                            build_action = Some(command);
-                        }
-                        build_configuration(ui, project, &mut workspace);
+                        toolbar_command = self.build_toolbar(ui, project, &mut workspace);
                     });
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(&project.name).strong()).truncate());
+                        self.project_menu(
+                            ui,
+                            project,
+                            &mut workspace,
+                            &mut toolbar_command,
+                            &mut recent_project,
+                        );
                     });
                 });
             });
+        let rect = toolbar.response.rect;
+        let border = style
+            .visuals
+            .panel_fill
+            .lerp_to_gamma(style.visuals.widgets.noninteractive.bg_stroke.color, 0.65);
+        ctx.layer_painter(toolbar.response.layer_id).hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            egui::Stroke::new(1.0_f32, border),
+        );
 
         if workspace.details_visible {
             let max_height = (ctx.content_rect().height() * 0.40).clamp(80.0, 500.0);
@@ -108,7 +75,7 @@ impl Studio {
                     // selected tab has little content, so the resize edge
                     // matches the visible boundary.
                     ui.set_min_height(ui.available_height());
-                    open_log = self.terminals.show(
+                    details_action = self.terminals.show(
                         ui,
                         &workspace,
                         &mut self.build.panel,
@@ -200,10 +167,199 @@ impl Studio {
             self.core.execute(explorer_command);
             ctx.request_repaint();
         }
-        if let Some(id) = open_log {
-            self.core.open_build_log(id);
+        match details_action {
+            Some(DetailsAction::Minimize) => {
+                self.core.execute(Command::ToggleDetails);
+                ctx.request_repaint();
+            }
+            Some(DetailsAction::Build(BuildPanelAction::OpenLog(id))) => {
+                self.core.open_build_log(id)
+            }
+            Some(DetailsAction::Build(BuildPanelAction::ClearLogs)) => {
+                toolbar_command = Some(Command::ClearBuildLogs);
+            }
+            None => {}
         }
-        self.pending_command = build_action;
+        self.pending_command = toolbar_command;
+        if let Some(path) = recent_project {
+            self.request_project_switch(path);
+            ctx.request_repaint();
+        }
+    }
+
+    fn project_menu(
+        &self,
+        ui: &mut egui::Ui,
+        project: &studio_core::ProjectSession,
+        workspace: &mut Workspace,
+        command: &mut Option<Command>,
+        recent_project: &mut Option<PathBuf>,
+    ) {
+        let name = RichText::new(&project.name).font(crate::fonts::medium_ui(ui.ctx(), 13.0));
+        let button = dropdown_button(ui, egui::Button::new((name, chevron())));
+        let can_switch = self.can_switch_project();
+        egui::Popup::menu(&button).width(220.0).show(|ui| {
+            if ui
+                .add_enabled(
+                    !self.build.locked()
+                        && self.core.state().build.active.is_none()
+                        && !self.core.state().busy
+                        && !self.core.state().shutting_down(),
+                    egui::Button::new("Project Settings"),
+                )
+                .clicked()
+            {
+                open_tab(workspace, Path::new(PROJECT_FILE));
+                ui.close();
+            }
+            ui.separator();
+            ui.strong("Recent Projects");
+            let current_file = project.root.join(PROJECT_FILE);
+            let mut recents = self
+                .core
+                .state()
+                .recents
+                .iter()
+                .filter(|recent| recent.path != current_file)
+                .peekable();
+            if recents.peek().is_none() {
+                ui.weak("No other recent projects");
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .show(ui, |ui| {
+                        for recent in recents {
+                            let response = ui.add_enabled(
+                                can_switch && recent.available,
+                                egui::Button::new(&recent.name).truncate(),
+                            );
+                            let path = recent.path.display().to_string();
+                            let response = if recent.available {
+                                response.on_hover_text(path).on_disabled_hover_text(
+                                    "Project switching is unavailable during an operation",
+                                )
+                            } else {
+                                response
+                                    .on_disabled_hover_text(format!("Project unavailable\n{path}"))
+                            };
+                            if response.clicked() {
+                                *recent_project = Some(recent.path.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+            }
+            ui.separator();
+            let availability = if can_switch {
+                studio_core::Availability::Enabled
+            } else {
+                studio_core::Availability::Disabled(
+                    "Project switching is unavailable during an operation",
+                )
+            };
+            if super::command_row(
+                ui,
+                Command::OpenProject,
+                availability,
+                "Open Project…",
+                |button| button,
+            )
+            .clicked()
+            {
+                *command = Some(Command::OpenProject);
+                ui.close();
+            }
+            if self.command_button(ui, Command::CloseProject, "Close Project") {
+                *command = Some(Command::CloseProject);
+                ui.close();
+            }
+        });
+        button.on_hover_text(&project.name);
+    }
+
+    fn build_toolbar(
+        &self,
+        ui: &mut egui::Ui,
+        project: &studio_core::ProjectSession,
+        workspace: &mut Workspace,
+    ) -> Option<Command> {
+        let dots = egui::Id::new("build-overflow");
+        let button = egui::Button::new(egui::Atom::custom(dots, egui::vec2(14.0, 14.0)))
+            .min_size(egui::vec2(28.0, 28.0))
+            .frame_when_inactive(false)
+            .atom_ui(ui);
+        if let Some(rect) = button.rect(dots) {
+            let color = ui.style().interact(&button.response).text_color();
+            for x in [-4.0, 0.0, 4.0] {
+                ui.painter()
+                    .circle_filled(rect.center() + egui::vec2(x, 0.0), 1.25, color);
+            }
+        }
+        let overflow = button.response;
+        overflow.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Build actions")
+        });
+        let mut chosen = None;
+        egui::Popup::menu(&overflow)
+            .align(egui::RectAlign::BOTTOM_END)
+            .show(|ui| {
+                for command in [
+                    Command::BuildSdk,
+                    Command::BuildImageAndSdk,
+                    Command::ValidateProject,
+                    Command::CleanSelected,
+                    Command::CleanProject,
+                    Command::RebuildProject,
+                    Command::BuildHistory,
+                    Command::BuildArtifacts,
+                ] {
+                    if self.command_button(ui, command, command.title()) {
+                        chosen = Some(command);
+                        ui.close();
+                    }
+                }
+            });
+        overflow.on_hover_text("Build actions");
+
+        let command = Command::BuildImage;
+        let availability = self.availability(command);
+        let enabled = ui.is_enabled() && availability.is_enabled();
+        let slot = egui::Id::new("build-icon");
+        let mut label = RichText::new("Build Image").size(13.0);
+        if enabled {
+            label = label.strong().color(egui::Color32::WHITE);
+        }
+        let button = egui::Button::new((egui::Atom::custom(slot, egui::vec2(14.0, 14.0)), label));
+        let button = if enabled {
+            button.fill(ORANGE).stroke(egui::Stroke::NONE)
+        } else {
+            button
+        };
+        let mut response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
+            let row = button.atom_ui(ui);
+            if let Some(rect) = row.rect(slot) {
+                let color = if enabled {
+                    egui::Color32::WHITE
+                } else {
+                    ui.style().interact(&row.response).text_color()
+                };
+                paint_icon(ui, rect, command, color);
+            }
+            row.response
+        });
+        if let studio_core::Availability::Disabled(reason) = availability {
+            response = response.on_disabled_hover_text(reason);
+        } else if let Some(preview) = self
+            .core
+            .preview_build_command(studio_core::BuildAction::Image)
+        {
+            response = response.on_hover_text(preview);
+        }
+        if response.clicked() {
+            chosen = Some(command);
+        }
+        build_configuration(ui, project, workspace);
+        chosen
     }
 }
 
@@ -250,38 +406,90 @@ fn build_configuration(
         targets => format!("{} targets", targets.len()),
     };
     let summary = format!("{} ({target_summary})", profile_name(workspace.profile));
-    egui::ComboBox::from_id_salt("build-configuration")
-        .selected_text(&summary)
-        .width(0.0)
-        .wrap_mode(egui::TextWrapMode::Truncate)
+    let target = egui::Id::new("target-icon");
+    let text_width = (ui.available_width() - 108.0).clamp(0.0, 215.0);
+    let label = egui::WidgetText::from(RichText::new(&summary).size(13.0)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        text_width,
+        egui::TextStyle::Button,
+    );
+    let button = egui::Button::new((
+        egui::Atom::custom(target, egui::vec2(14.0, 14.0)),
+        label,
+        chevron(),
+    ));
+    let row = button.truncate().frame_when_inactive(false).atom_ui(ui);
+    paint_chevron(ui, &row);
+    if let Some(rect) = row.rect(target) {
+        let stroke = egui::Stroke::new(1.25_f32, ui.style().interact(&row.response).text_color());
+        ui.painter().circle_stroke(rect.center(), 5.0, stroke);
+        ui.painter().circle_filled(rect.center(), 1.5, stroke.color);
+    }
+    let menu_height = ui.spacing().combo_height;
+    egui::Popup::menu(&row.response)
+        .align(egui::RectAlign::BOTTOM_END)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show_ui(ui, |ui| {
-            ui.strong("Build profile");
-            for profile in [Profile::Dev, Profile::Prod] {
-                ui.selectable_value(&mut workspace.profile, profile, profile_name(profile));
-            }
-            if !project.variants.is_empty() {
-                ui.separator();
-                ui.strong("Variant");
-                let previous = workspace.variant.clone();
-                ui.selectable_value(&mut workspace.variant, None, "Default");
-                for variant in &project.variants {
-                    ui.selectable_value(&mut workspace.variant, Some(variant.clone()), variant);
-                }
-                if previous != workspace.variant {
-                    workspace.targets.clear();
-                }
-            }
-            ui.separator();
-            ui.strong("Targets");
-            target_checklist(
-                ui,
-                project.targets_for_variant(workspace.variant.as_deref()),
-                &mut workspace.targets,
-            );
-        })
-        .response
+        .show(|ui| {
+            egui::ScrollArea::vertical()
+                .max_height(menu_height)
+                .show(ui, |ui| {
+                    ui.strong("Build profile");
+                    for profile in [Profile::Dev, Profile::Prod] {
+                        ui.selectable_value(&mut workspace.profile, profile, profile_name(profile));
+                    }
+                    if !project.variants.is_empty() {
+                        ui.separator();
+                        ui.strong("Variant");
+                        let previous = workspace.variant.clone();
+                        ui.selectable_value(&mut workspace.variant, None, "Default");
+                        for variant in &project.variants {
+                            ui.selectable_value(
+                                &mut workspace.variant,
+                                Some(variant.clone()),
+                                variant,
+                            );
+                        }
+                        if previous != workspace.variant {
+                            workspace.targets.clear();
+                        }
+                    }
+                    ui.separator();
+                    ui.strong("Targets");
+                    target_checklist(
+                        ui,
+                        project.targets_for_variant(workspace.variant.as_deref()),
+                        &mut workspace.targets,
+                    );
+                });
+        });
+    row.response
         .on_hover_text(format!("Build configuration\n{summary}"));
+}
+
+fn chevron() -> egui::Atom<'static> {
+    egui::Atom::custom(egui::Id::new("chevron"), egui::vec2(10.0, 10.0))
+}
+
+fn dropdown_button(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Response {
+    let row = button.truncate().frame_when_inactive(false).atom_ui(ui);
+    paint_chevron(ui, &row);
+    row.response
+}
+
+fn paint_chevron(ui: &egui::Ui, row: &egui::AtomLayoutResponse) {
+    if let Some(rect) = row.rect(egui::Id::new("chevron")) {
+        let center = rect.center();
+        let stroke = egui::Stroke::new(1.25_f32, ui.style().interact(&row.response).text_color());
+        ui.painter().add(egui::Shape::line(
+            vec![
+                center + egui::vec2(-3.0, -1.0),
+                center + egui::vec2(0.0, 2.0),
+                center + egui::vec2(3.0, -1.0),
+            ],
+            stroke,
+        ));
+    }
 }
 
 fn target_checklist(ui: &mut egui::Ui, targets: &[String], selected: &mut Vec<String>) {
@@ -345,37 +553,49 @@ fn editor(
 ) {
     let project = core.state().project.as_ref().expect("open project");
     let advanced = core.state().advanced;
+    let reveal_active_tab = std::mem::take(&mut editor.reveal_active_tab);
     let mut activate = None;
     let mut close = None;
     if !workspace.tabs.is_empty() {
-        egui::ScrollArea::horizontal()
-            .id_salt(session.with("tabs"))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    for path in &workspace.tabs {
-                        let mut title = document_title(path);
-                        if editor.is_dirty(path) || forms.is_dirty(path) {
-                            title.push_str(" *");
+        ui.scope(|ui| {
+            ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                bar_width: 4.0,
+                bar_inner_margin: 2.0,
+                dormant_handle_opacity: 0.6,
+                ..egui::style::ScrollStyle::solid()
+            };
+            egui::ScrollArea::horizontal()
+                .id_salt(session.with("tabs"))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        for path in &workspace.tabs {
+                            let mut title =
+                                document_title(path, project.file_policy().framework_root());
+                            if editor.is_dirty(path) || forms.is_dirty(path) {
+                                title.push_str(" *");
+                            }
+                            let selected = workspace.active_tab.as_ref() == Some(path);
+                            let (tab, cross) =
+                                editor_tab(ui, session.with(("tab", path)), &title, selected);
+                            if selected && reveal_active_tab {
+                                tab.scroll_to_me(None);
+                            }
+                            if tab.clicked() {
+                                activate = Some(path.clone());
+                            }
+                            if cross.clicked() {
+                                close = Some(path.clone());
+                            }
                         }
-                        let (tab, cross) = editor_tab(
-                            ui,
-                            session.with(("tab", path)),
-                            &title,
-                            workspace.active_tab.as_ref() == Some(path),
-                        );
-                        if tab.clicked() {
-                            activate = Some(path.clone());
-                        }
-                        if cross.clicked() {
-                            close = Some(path.clone());
-                        }
-                    }
+                    });
                 });
-            });
+        });
         ui.separator();
     }
-    let activated = activate.is_some() || workspace.active_tab != project.workspace.active_tab;
+    let activated = reveal_active_tab
+        || activate.is_some()
+        || workspace.active_tab != project.workspace.active_tab;
     if let Some(path) = activate {
         workspace.active_tab = Some(path);
     }
@@ -492,8 +712,10 @@ fn editor_tab(
     (tab, close.on_hover_text(close_label))
 }
 
-fn document_title(path: &Path) -> String {
-    if path == Path::new(PROJECT_FILE) {
+fn document_title(path: &Path, framework: Option<&Path>) -> String {
+    if let Some(relative) = framework.and_then(|root| path.strip_prefix(root).ok()) {
+        format!("Framework/{}", relative.display())
+    } else if path == Path::new(PROJECT_FILE) {
         "Project Settings".into()
     } else if path
         .file_name()

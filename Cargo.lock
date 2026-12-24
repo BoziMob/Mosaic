@@ -1970,6 +1970,7 @@ dependencies = [
 name = "mosaic-studio"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "eframe",
  "image",
  "rfd",

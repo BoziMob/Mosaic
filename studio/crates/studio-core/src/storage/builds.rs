@@ -32,13 +32,16 @@ impl UserStore {
         Ok(())
     }
 
-    pub(crate) fn log_path(&self, id: i64) -> Result<PathBuf> {
-        ensure!(id > 0, "invalid build ID");
-        let directory = self
-            .1
+    fn log_directory(&self) -> PathBuf {
+        self.1
             .parent()
             .unwrap_or_else(|| Path::new("."))
-            .join("build-logs");
+            .join("build-logs")
+    }
+
+    pub(crate) fn log_path(&self, id: i64) -> Result<PathBuf> {
+        ensure!(id > 0, "invalid build ID");
+        let directory = self.log_directory();
         fs::create_dir_all(&directory)?;
         Ok(directory.join(format!("{id}.log")))
     }
@@ -105,6 +108,7 @@ impl UserStore {
     }
 
     pub(crate) fn build_history(&self, project: &Path) -> Result<Vec<BuildRecord>> {
+        let logs = self.log_directory();
         let mut query = self
             .0
             .prepare("SELECT id, record FROM builds WHERE project = ?1 ORDER BY id DESC")?;
@@ -115,9 +119,34 @@ impl UserStore {
             let (id, json) = row?;
             let mut record: BuildRecord = serde_json::from_str(&json)?;
             record.id = id;
+            record.has_log = logs.join(format!("{id}.log")).is_file();
             Ok(record)
         })
         .collect()
+    }
+
+    pub(crate) fn clear_build_logs(&self, history: &mut [BuildRecord]) -> Option<String> {
+        let mut failure = None;
+        for record in history
+            .iter_mut()
+            .filter(|record| record.status != BuildStatus::Running)
+        {
+            match self.remove_log(record.id) {
+                Ok(()) => record.has_log = false,
+                Err(error) if failure.is_none() => failure = Some(format!("{error:#}")),
+                Err(_) => {}
+            }
+        }
+        failure
+    }
+
+    fn remove_log(&self, id: i64) -> Result<()> {
+        let path = self.log_directory().join(format!("{id}.log"));
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).with_context(|| format!("Removing build log {id}")),
+        }
     }
 
     pub(crate) fn prune_logs(&self, limit: usize) -> Result<()> {
@@ -136,11 +165,7 @@ impl UserStore {
             }
             completed += 1;
             if completed > limit {
-                match fs::remove_file(self.log_path(id)?) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(error.into()),
-                }
+                self.remove_log(id)?;
             }
         }
         Ok(())

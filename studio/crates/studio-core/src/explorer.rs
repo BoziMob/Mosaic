@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::{OsStr, OsString},
     fs,
-    io::{ErrorKind, Read},
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -154,14 +154,18 @@ impl ProjectFiles {
     }
 
     pub fn can_move(&self, path: &Path, tabs: &[PathBuf]) -> bool {
-        self.move_restriction(path, tabs).is_ok()
+        self.move_restriction(path, tabs, false).is_ok()
     }
 
-    fn move_restriction(&self, path: &Path, tabs: &[PathBuf]) -> Result<()> {
+    pub fn can_delete_file(&self, path: &Path, tabs: &[PathBuf]) -> bool {
+        self.move_restriction(path, tabs, true).is_ok()
+    }
+
+    fn move_restriction(&self, path: &Path, tabs: &[PathBuf], deleting: bool) -> Result<()> {
         self.check_source(path)?;
         ensure!(
             !path.as_os_str().is_empty()
-                && !bundle_boundary(path)
+                && (!bundle_boundary(path) || (deleting && is_finder_metadata(path)))
                 && !starts_with(Path::new("build/artifacts"), path)
                 && !starts_with(Path::new("variants"), path)
                 && self
@@ -204,7 +208,7 @@ impl ProjectFiles {
                     path.parent() == to.parent(),
                     "Rename within the same directory"
                 );
-                let (from, _) = self.movable_path(&path, tabs)?;
+                let (from, _) = self.movable_path(&path, tabs, false)?;
                 let to = self.destination(&to)?;
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
@@ -216,7 +220,7 @@ impl ProjectFiles {
                 fs::rename(from, to)
             }
             FileChange::Delete(path) => {
-                let (resolved, kind) = self.movable_path(&path, tabs)?;
+                let (resolved, kind) = self.movable_path(&path, tabs, true)?;
                 if kind == EntryKind::Directory {
                     fs::remove_dir(resolved).context("Only empty folders can be deleted")?;
                     Ok(())
@@ -228,11 +232,22 @@ impl ProjectFiles {
         result.context("Changing project files")
     }
 
-    fn movable_path(&self, path: &Path, tabs: &[PathBuf]) -> Result<(PathBuf, EntryKind)> {
-        self.move_restriction(path, tabs)?;
+    fn movable_path(
+        &self,
+        path: &Path,
+        tabs: &[PathBuf],
+        deleting: bool,
+    ) -> Result<(PathBuf, EntryKind)> {
+        self.move_restriction(path, tabs, deleting)?;
         let (resolved, kind) = inspect(&self.root, path, false)?;
-        self.move_restriction(resolved.strip_prefix(&self.root)?, tabs)?;
+        let relative = resolved.strip_prefix(&self.root)?;
+        self.move_restriction(relative, tabs, deleting)?;
         let kind = kind.expect("inspection requires an existing path");
+        ensure!(
+            !bundle_boundary(relative) || kind == EntryKind::File,
+            "{} must be a regular file",
+            path.display()
+        );
         ensure!(
             kind != EntryKind::Other,
             "{} is not a regular file or folder",
@@ -271,28 +286,19 @@ impl ProjectFiles {
         Ok(entries)
     }
 
-    pub(crate) fn framework_preview(&self, path: &Path) -> Result<String> {
-        const LIMIT: u64 = 64 * 1024;
-        let (path, kind) = inspect(self.explorer_root(true)?, path, false)?;
+    /// Resolve an absolute editor tab within the current framework installation.
+    pub fn framework_read_path(&self, path: &Path) -> Result<PathBuf> {
+        let root = self.explorer_root(true)?;
+        let relative = path
+            .strip_prefix(root)
+            .context("Path is outside the framework")?;
+        let (path, kind) = inspect(root, relative, false)?;
         ensure!(
             kind == Some(EntryKind::File),
             "{} must be a regular file",
             path.display()
         );
-        let mut text = String::new();
-        fs::File::open(&path)?
-            .take(LIMIT + 1)
-            .read_to_string(&mut text)
-            .with_context(|| format!("Reading text from {}", path.display()))?;
-        ensure!(
-            text.len() as u64 <= LIMIT,
-            "This file exceeds the 64 KiB preview limit"
-        );
-        ensure!(
-            !text.contains('\0'),
-            "This file cannot be previewed as text"
-        );
-        Ok(text)
+        Ok(path)
     }
 
     fn explorer_root(&self, framework: bool) -> Result<&Path> {
@@ -318,6 +324,10 @@ fn project_configuration(path: &Path) -> bool {
 
 fn bundle_boundary(path: &Path) -> bool {
     starts_with(path, Path::new("apps")) && path.components().count() <= 2
+}
+
+pub fn is_finder_metadata(path: &Path) -> bool {
+    path.file_name() == Some(OsStr::new(".DS_Store"))
 }
 
 fn same_name(first: &OsStr, second: &OsStr) -> bool {
@@ -412,19 +422,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn framework_preview_and_file_operations_stay_beneath_their_roots() {
+    fn finder_metadata_can_be_deleted_without_relaxing_bundle_protection() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let metadata = Path::new("apps/.DS_Store");
+        fs::create_dir_all(root.join(metadata)).unwrap();
+        let files = ProjectFiles::new(root.clone(), None, vec![], vec![]);
+        assert!(
+            files
+                .change(FileChange::Delete(metadata.into()), &[])
+                .is_err()
+        );
+        fs::remove_dir(root.join(metadata)).unwrap();
+        fs::write(root.join(metadata), b"finder metadata").unwrap();
+        assert!(files.can_delete_file(metadata, &[]));
+        assert!(!files.can_move(metadata, &[]));
+        assert!(!files.can_delete_file(Path::new("apps/hello-world"), &[]));
+        files
+            .change(FileChange::Delete(metadata.into()), &[])
+            .unwrap();
+        assert!(!root.join(metadata).exists());
+    }
+
+    #[test]
+    fn framework_reads_and_file_operations_stay_beneath_their_roots() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let framework = root.join("Framework");
         fs::create_dir(&framework).unwrap();
         fs::write(framework.join("README"), "Mosaic").unwrap();
+        fs::write(root.join("README"), "Project").unwrap();
         std::os::unix::fs::symlink(&framework, root.join("alias")).unwrap();
-        let files = ProjectFiles::new(root.clone(), Some(framework), vec![], vec![]);
+        let files = ProjectFiles::new(root.clone(), Some(framework.clone()), vec![], vec![]);
+        let framework_file = framework.join("README");
         assert_eq!(
-            files.framework_preview(Path::new("README")).unwrap(),
-            "Mosaic"
+            files.framework_read_path(&framework_file).unwrap(),
+            framework_file
         );
-        assert!(files.framework_preview(Path::new("../README")).is_err());
+        assert!(
+            files
+                .framework_read_path(&framework.join("../README"))
+                .is_err()
+        );
+        assert!(files.framework_read_path(&root.join("README")).is_err());
+        assert!(files.edit_path(&framework_file).is_err());
         assert!(files.edit_path(Path::new("Framework/README")).is_err());
         assert!(files.edit_path(Path::new("alias/README")).is_err());
         assert!(

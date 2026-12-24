@@ -62,6 +62,10 @@ impl Studio {
             self.show_details();
             return true;
         }
+        if command == Command::ClearBuildLogs {
+            self.build.confirm = Some(command);
+            return true;
+        }
         let Some(kind) = action(command) else {
             return false;
         };
@@ -185,6 +189,7 @@ impl Studio {
                 ui.label(match command {
                     Command::CleanSelected => "Remove the selected target build workspace data? Shared caches and exported artifacts are retained.",
                     Command::CleanProject => "Clean the project build workspace? Shared caches and exported artifacts are retained.",
+                    Command::ClearBuildLogs => "Permanently delete this project's retained build logs? Build history and artifacts are kept.",
                     _ => "Clean and rebuild the project image? This may take considerable time.",
                 });
                 if let Some(preview) = action(command).and_then(|kind| self.core.preview_build_command(kind)) {
@@ -197,7 +202,11 @@ impl Studio {
             });
             if accept {
                 self.build.confirm = None;
-                self.prepare_build(command);
+                if command == Command::ClearBuildLogs {
+                    self.core.execute(command);
+                } else {
+                    self.prepare_build(command);
+                }
             } else if cancel || response.should_close() {
                 self.build.confirm = None;
             }
@@ -288,20 +297,38 @@ pub(super) struct BuildPanel {
     pages: Vec<String>,
 }
 
+pub(super) enum BuildPanelAction {
+    OpenLog(i64),
+    ClearLogs,
+}
+
 impl BuildPanel {
-    pub(super) fn show(&mut self, ui: &mut egui::Ui, core: &studio_core::Core) -> Option<i64> {
-        let mut open = None;
-        ui.horizontal_wrapped(|ui| {
-            for (tab, label) in [
-                (BuildTab::Problems, "Problems"),
-                (BuildTab::Output, "Build output"),
-                (BuildTab::Raw, "Raw logs"),
-                (BuildTab::History, "History"),
-                (BuildTab::Artifacts, "Artifacts"),
-            ] {
-                ui.selectable_value(&mut self.tab, tab, label);
-            }
-        });
+    pub(super) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        core: &studio_core::Core,
+        operations_available: bool,
+    ) -> Option<BuildPanelAction> {
+        let clear = ui
+            .horizontal_wrapped(|ui| {
+                for (tab, label) in [
+                    (BuildTab::Problems, "Problems"),
+                    (BuildTab::Output, "Build output"),
+                    (BuildTab::Raw, "Raw logs"),
+                    (BuildTab::History, "History"),
+                    (BuildTab::Artifacts, "Artifacts"),
+                ] {
+                    ui.selectable_value(&mut self.tab, tab, label);
+                }
+                let command = Command::ClearBuildLogs;
+                ui.add_enabled(
+                    operations_available && core.availability(command).is_enabled(),
+                    egui::Button::new(command.title()),
+                )
+                .clicked()
+            })
+            .inner;
+        let mut action = clear.then_some(BuildPanelAction::ClearLogs);
         ui.separator();
         let build = &core.state().build;
         match self.tab {
@@ -341,7 +368,7 @@ impl BuildPanel {
                                 if let Some(explanation) = &diagnostic.explanation {
                                     ui.label(explanation);
                                 }
-                            } else {
+                            } else if record.has_log {
                                 ui.weak("See Raw logs for the failure details.");
                             }
                         }
@@ -372,8 +399,16 @@ impl BuildPanel {
                                 record.profile,
                                 record.targets.join(", ")
                             ));
-                            if self.tab == BuildTab::History && ui.button("Open log").clicked() {
-                                open = Some(record.id);
+                            if self.tab == BuildTab::History
+                                && ui
+                                    .add_enabled(
+                                        operations_available && record.has_log,
+                                        egui::Button::new("Open log"),
+                                    )
+                                    .on_disabled_hover_text("Log unavailable")
+                                    .clicked()
+                            {
+                                action = Some(BuildPanelAction::OpenLog(record.id));
                             }
                         });
                         if self.tab == BuildTab::History {
@@ -398,17 +433,16 @@ impl BuildPanel {
                         ui.separator();
                     }
                 });
-                if let Some(id) = open {
+                if matches!(action, Some(BuildPanelAction::OpenLog(_))) {
                     self.tab = BuildTab::Raw;
                     self.page = 0;
-                    open = Some(id);
                 }
                 if let Some(path) = reveal {
                     reveal_path(&path);
                 }
             }
         }
-        open
+        action
     }
 
     fn raw(&mut self, ui: &mut egui::Ui, id: Option<i64>, revision: u64, log: &str) {
@@ -429,7 +463,7 @@ impl BuildPanel {
             .map(|time| interval.saturating_sub(time.elapsed()))
             .unwrap_or_default();
         let changed = self.cache_key.as_ref() != Some(&key);
-        if changed && same_search && !delay.is_zero() {
+        if changed && same_search && !log.is_empty() && !delay.is_zero() {
             ui.ctx().request_repaint_after(delay);
         } else if changed {
             let follow = same_search && self.page + 1 >= self.pages.len();

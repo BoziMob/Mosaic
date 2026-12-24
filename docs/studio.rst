@@ -17,6 +17,10 @@ From the Mosaic checkout, use a stable Rust toolchain to start Studio.
 
 On Linux, run Studio in a desktop session with D-Bus and an
 ``xdg-desktop-portal`` file chooser backend for your desktop.
+Studio uses the installed SF Pro interface font on macOS and Fontconfig's
+default sans-serif font on Linux. Install ``fontconfig`` on Linux to enable
+font discovery through ``fc-match``. Studio falls back to its bundled interface
+font when the system font is unavailable.
 
 Create or open a project
 ------------------------
@@ -52,6 +56,8 @@ available in the Explorer.
 In **Project** view, open the Explorer’s **…** menu to create a bundle,
 generate a manifest for an existing directory under ``apps``, create a local
 layer or add a custom target.
+**Create Custom Layer** previews the directory as you type. Enter ``board``
+to create ``layers/meta-board``.
 For an existing bundle, open its context menu to add a service with a supplied
 systemd unit, regenerate its manifest, rename or remove it. Service context
 menus provide rename and removal. Renaming updates shared references, and
@@ -69,7 +75,7 @@ rejected.
 
 Use the Explorer view selector to switch to **User files** for project-owned
 files or **Full filesystem** to include workspace and build paths and browse
-the framework installation. Framework text files open in a read-only preview.
+the framework installation. Framework text files open in read-only editor tabs.
 Use **Refresh Explorer** to reload directory listings after changes outside
 Studio. In a narrow Explorer, find it in the **…** menu. The same menu offers
 file and folder creation in filesystem views when the project permits it.
@@ -81,17 +87,19 @@ Use the context menu on a file or folder to rename it, delete a file or
 empty folder, or create a file or folder. Close any open tabs under a path
 before renaming or deleting it. Studio protects bundle manifests, bundle
 directories, and paths referenced by bundle manifests from these operations.
+Use **Delete File…** to remove project-local ``.DS_Store`` files.
 
 Show or hide the tree with the Explorer icon at the left edge or
-**View > Toggle Project Explorer**. Use **Details** in the status bar to
-show or hide the validation and terminal tabs.
+**View > Toggle Project Explorer**. Use the minimize button at the right end
+of the Details tab bar to collapse the pane. Use **Details** in the status bar
+to reopen it.
 
 The build configuration picker on the right of the project toolbar shows
 the active profile and target selection. Open it to choose **Development**
 or **Production** and to check individual targets or select **All targets**.
 
-Choose **File > Close Project** or press **Cmd+W** on macOS or **Ctrl+W** on
-Linux to save the local workspace and return to Welcome. Quitting Studio
+Choose **File > Close Project** to save the local workspace and return to
+Welcome. Quitting Studio
 also saves the workspace. After an unexpected exit, Studio uses the last
 successfully saved layout. When you reopen the project, Studio restores
 open tabs, the active tab, the explorer view and expanded tree entries,
@@ -111,11 +119,17 @@ Edit source files
 -----------------
 
 Select a project file in the Explorer to open it in a tab. Source tabs
-support plain-text UTF-8 files up to 1 MiB. Framework previews are read-only.
+support plain-text UTF-8 files up to 1 MiB.
 Project Settings and bundle manifests use forms with optional raw JSON. Use **File > Save File** or
 **Cmd+S** on macOS and **Ctrl+S** on Linux to save the active draft. The
-**Edit** menu provides undo and redo. Studio asks before closing a tab,
-project or window that contains unsaved changes.
+**Edit** menu provides undo and redo. Use **File > Close Tab**, **Cmd+W**
+on macOS or **Ctrl+W** on Linux to close the active tab. Studio asks before
+closing a tab, project or window that contains unsaved changes.
+Press **Ctrl+Tab** for the next tab or **Ctrl+Shift+Tab** for the previous
+tab. Both shortcuts wrap around the tab strip and are available in the
+**View** menu.
+Right-click in a source editor to find **Undo**, **Redo**, **Cut**, **Copy**,
+**Paste**, and **Select All**. Read-only tabs support copying and selecting text.
 
 If a file changes on disk, Studio shows the conflict in its tab. Reload the
 disk version to discard the draft, or explicitly overwrite with the draft.
@@ -180,6 +194,9 @@ The missing recipe explanation points to the recipe name and enabled layers.
 The completion notice opens the build history. **Build > Build History**
 shows the recorded targets, profile, variant, revision when available, and
 versions. Open a retained log from its history entry.
+Use **Clear Build Logs** in **Details > Builds** or in the **Build** menu
+to delete the open project's retained logs. Studio asks for confirmation
+and keeps the build history and exported artifacts.
 
 Choose **Build > Build Artifacts** to find the current successful exports and
 reveal their locations. Outputs live under ``build/artifacts/``, grouped by

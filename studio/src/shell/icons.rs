@@ -59,7 +59,7 @@ pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, colo
                 (0.48, 0.15),
             ]);
         }
-        Command::BuildHistory | Command::BuildArtifacts => {
+        Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs => {
             line(&[(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8), (0.2, 0.2)]);
             line(&[(0.35, 0.4), (0.65, 0.4)]);
             line(&[(0.35, 0.6), (0.65, 0.6)]);
@@ -140,6 +140,15 @@ pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, colo
                 .circle_stroke(point(0.5, 0.5), rect.width() * 0.35, stroke);
             line(&[(0.5, 0.15), (0.5, 0.85)]);
             line(&[(0.5, 0.2), (0.3, 0.3), (0.2, 0.5), (0.3, 0.7), (0.5, 0.8)]);
+        }
+        Command::NextTab | Command::PreviousTab => {
+            let (start, end) = if command == Command::NextTab {
+                (0.18, 0.82)
+            } else {
+                (0.82, 0.18)
+            };
+            line(&[(start, 0.5), (end, 0.5)]);
+            line(&[(0.5, 0.2), (end, 0.5), (0.5, 0.8)]);
         }
         Command::ToggleDetails | Command::ToggleProjectExplorer => {
             line(&[(0.1, 0.2), (0.9, 0.2), (0.9, 0.8), (0.1, 0.8), (0.1, 0.2)]);

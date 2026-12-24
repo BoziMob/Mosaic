@@ -69,6 +69,9 @@ pub struct BuildRecord {
     /// Only outputs still owned by this build appear here.
     pub artifacts: Vec<PathBuf>,
     pub started: u64,
+    /// Derived from storage when loading history, since retention can remove logs.
+    #[serde(skip)]
+    pub has_log: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -393,6 +396,7 @@ impl Core {
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()
                         .as_secs(),
+                    has_log: false,
                 };
                 record.id = store.begin_build(&options.project, &record)?;
                 let mut log_error = None;
@@ -564,7 +568,7 @@ impl Core {
                 .build
                 .history
                 .iter()
-                .any(|record| record.id == id)
+                .any(|record| record.id == id && record.has_log)
         {
             return;
         }
@@ -588,6 +592,23 @@ impl Core {
             self.build_log_request = None;
             self.state.error = Some(format!("{error:#}"));
         }
+    }
+
+    pub(crate) fn clear_build_logs(&mut self) {
+        let project = self
+            .state
+            .project
+            .as_ref()
+            .expect("an open project")
+            .root
+            .clone();
+        self.build_log_request = None;
+        self.run_workflow(move |path| {
+            let store = path.open()?;
+            let mut history = store.build_history(&project)?;
+            let error = store.clear_build_logs(&mut history);
+            Ok(crate::workflows::Outcome::BuildLogsCleared { history, error })
+        });
     }
 
     pub fn set_build_settings(&mut self, settings: BuildSettings) {

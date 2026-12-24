@@ -7,7 +7,7 @@ use std::{
 };
 use studio_core::{
     BundleSource, Core, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectSession,
-    Workspace,
+    Workspace, is_finder_metadata,
 };
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -24,7 +24,6 @@ pub(super) struct Explorer {
     directories: HashMap<Directory, Entries>,
     pending: Option<(Directory, Receiver<Entries>)>,
     prompt: Option<Prompt>,
-    preview: Option<Preview>,
     request: Option<Request>,
 }
 
@@ -166,7 +165,6 @@ impl Explorer {
             directories: &self.directories,
             prompt: &mut self.prompt,
             directory_request: None,
-            preview_request: None,
             busy,
             configuration_blocked,
             request: &mut self.request,
@@ -183,19 +181,6 @@ impl Explorer {
         {
             let pending = core.read_directory(directory.path.clone(), directory.framework);
             self.pending = Some((directory, pending));
-        }
-        if let Some(path) = tree.preview_request {
-            let pending = core.read_framework_preview(path.clone());
-            self.preview = Some(Preview {
-                path,
-                pending,
-                text: None,
-            });
-        }
-        if let Some(preview) = &mut self.preview
-            && preview.show(ui.ctx())
-        {
-            self.preview = None;
         }
         let prompt = self.prompt.as_mut()?;
         let (close, change) = prompt.show(ui.ctx(), busy);
@@ -254,7 +239,6 @@ struct Tree<'a> {
     directories: &'a HashMap<Directory, Entries>,
     prompt: &'a mut Option<Prompt>,
     directory_request: Option<Directory>,
-    preview_request: Option<PathBuf>,
     busy: bool,
     configuration_blocked: bool,
     request: &'a mut Option<Request>,
@@ -431,8 +415,11 @@ impl Tree<'_> {
                 for entry in entries {
                     let child = path.join(&entry.name);
                     let internal = !framework && self.project.file_policy().is_internal(&child);
+                    let finder_metadata =
+                        entry.kind == EntryKind::File && is_finder_metadata(&child);
                     let view = self.workspace.explorer_view;
-                    if (internal && view != ExplorerView::FullFilesystem)
+                    if (finder_metadata && (framework || internal))
+                        || (internal && view != ExplorerView::FullFilesystem)
                         || (view == ExplorerView::Project
                             && self.project.manifest_text.contains_key(&child))
                     {
@@ -445,6 +432,11 @@ impl Tree<'_> {
                             self.branch(ui, &name, &child, framework, !internal, |tree, ui| {
                                 tree.children(ui, &child, framework);
                             });
+                        }
+                        EntryKind::File if finder_metadata => {
+                            let response =
+                                ui.add(egui::Label::new(name).sense(egui::Sense::click()));
+                            self.context_menu(&response, &child, false);
                         }
                         EntryKind::File if !internal => self.file(ui, &child, &name, framework),
                         _ => {
@@ -468,14 +460,20 @@ impl Tree<'_> {
     }
 
     fn file(&mut self, ui: &mut egui::Ui, path: &Path, label: &str, framework: bool) {
-        let selected = !framework && self.workspace.active_tab.as_deref() == Some(path);
+        let framework_path;
+        let tab = if framework {
+            let Some(root) = self.project.file_policy().framework_root() else {
+                return;
+            };
+            framework_path = root.join(path);
+            framework_path.as_path()
+        } else {
+            path
+        };
+        let selected = self.workspace.active_tab.as_deref() == Some(tab);
         let response = ui.add_enabled(!self.busy, egui::Button::selectable(selected, label));
         if response.clicked() {
-            if framework {
-                self.preview_request = Some(path.to_path_buf());
-            } else {
-                open_tab(self.workspace, path);
-            }
+            open_tab(self.workspace, tab);
         }
         if !framework {
             self.context_menu(&response, path, false);
@@ -485,15 +483,19 @@ impl Tree<'_> {
     fn context_menu(&mut self, response: &egui::Response, path: &Path, directory: bool) {
         let files = self.project.file_policy();
         let create = directory && files.can_create_in(path);
-        let change = files.can_move(path, &self.workspace.tabs);
-        if create || change {
+        let can_rename = files.can_move(path, &self.workspace.tabs);
+        let can_delete = can_rename
+            || (!directory
+                && is_finder_metadata(path)
+                && files.can_delete_file(path, &self.workspace.tabs));
+        if create || can_rename || can_delete {
             response.context_menu(|ui| {
                 ui.add_enabled_ui(!self.busy, |ui| {
                     if create {
                         creation_menu(ui, path, self.prompt);
                     }
                     if ui
-                        .add_enabled(change, egui::Button::new("Rename…"))
+                        .add_enabled(can_rename, egui::Button::new("Rename…"))
                         .clicked()
                     {
                         *self.prompt = Some(Prompt::Rename {
@@ -507,7 +509,10 @@ impl Tree<'_> {
                     } else {
                         "Delete File…"
                     };
-                    if ui.add_enabled(change, egui::Button::new(delete)).clicked() {
+                    if ui
+                        .add_enabled(can_delete, egui::Button::new(delete))
+                        .clicked()
+                    {
                         *self.prompt = Some(Prompt::Delete {
                             path: path.to_owned(),
                             directory,
@@ -553,40 +558,6 @@ fn receive<T>(pending: &Receiver<Result<T, String>>) -> Option<Result<T, String>
         Ok(result) => Some(result),
         Err(TryRecvError::Empty) => None,
         Err(TryRecvError::Disconnected) => Some(Err("The file worker stopped".into())),
-    }
-}
-
-struct Preview {
-    path: PathBuf,
-    pending: Receiver<Result<String, String>>,
-    text: Option<Result<String, String>>,
-}
-
-impl Preview {
-    fn show(&mut self, ctx: &egui::Context) -> bool {
-        if self.text.is_none() {
-            self.text = receive(&self.pending);
-        }
-        let modal = egui::Modal::new(egui::Id::new("framework-preview")).show(ctx, |ui| {
-            ui.set_width(500.0_f32.min(ctx.content_rect().width() * 0.8));
-            ui.heading(file_name(&self.path));
-            ui.weak(format!("Framework (read-only) ({})", self.path.display()));
-            egui::ScrollArea::both()
-                .max_height(ctx.content_rect().height() * 0.6)
-                .show(ui, |ui| match &self.text {
-                    Some(Ok(text)) => {
-                        ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
-                    }
-                    Some(Err(error)) => {
-                        ui.label(error);
-                    }
-                    None => {
-                        ui.spinner();
-                    }
-                });
-            ui.button("Close").clicked()
-        });
-        modal.inner || modal.should_close()
     }
 }
 

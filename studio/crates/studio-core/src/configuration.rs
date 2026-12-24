@@ -319,6 +319,6 @@ pub(crate) fn reconcile_workspace(
         workspace.variant = None;
     }
     let targets = next.targets_for_variant(workspace.variant.as_deref());
-    workspace.sanitize(&next.root, targets);
+    workspace.sanitize_with_framework(&next.root, targets, next.file_policy().framework_root());
     next.workspace = workspace;
 }

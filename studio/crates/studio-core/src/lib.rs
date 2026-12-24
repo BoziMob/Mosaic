@@ -16,11 +16,12 @@ pub use build::{
     Diagnostic,
 };
 pub use configuration::ConfigurationChange;
-pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate};
+pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate, custom_layer_path};
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 
 pub use explorer::{
     Bundle, BundleSource, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectFiles,
+    is_finder_metadata,
 };
 pub use mosaic_project::{Profile, Selection, Template};
 pub use qemu::QemuState;
@@ -203,6 +204,10 @@ impl Core {
                 });
                 None
             }
+            Command::ClearBuildLogs => {
+                self.clear_build_logs();
+                None
+            }
             _ => self.state.execute(command),
         }
     }
@@ -374,13 +379,6 @@ impl Core {
         framework: bool,
     ) -> blocking_channel::Receiver<Result<Vec<ExplorerEntry>, String>> {
         self.run_file_task(move |files| files.directory(&path, framework))
-    }
-
-    pub fn read_framework_preview(
-        &self,
-        path: PathBuf,
-    ) -> blocking_channel::Receiver<Result<String, String>> {
-        self.run_file_task(move |files| files.framework_preview(&path))
     }
 
     /// Run project file I/O on Studio's bounded worker and repaint on completion.
@@ -596,6 +594,10 @@ impl Core {
                 self.state.build.settings = Default::default();
             }
             Ok(Outcome::BuildSettings(settings)) => self.state.build.settings = settings,
+            Ok(Outcome::BuildLogsCleared { history, error }) => {
+                self.load_build_history(history);
+                self.state.error = error;
+            }
             Ok(Outcome::Recents(recents)) => self.state.recents = recents,
             Ok(Outcome::FilesChanged) => {}
             Ok(Outcome::ConfigurationHistoryDiscarded) => {

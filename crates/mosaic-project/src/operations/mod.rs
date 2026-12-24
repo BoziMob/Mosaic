@@ -9,7 +9,7 @@ pub use bundles::{
     remove_service, rename_bundle, rename_service, save_manifest,
 };
 pub use files::Undo;
-pub use hardware::{add_target, create_layer};
+pub use hardware::{add_target, create_layer, custom_layer_path};
 
 use crate::{
     Project, Selection, project_manifests, selected_bundles, validate_project, validate_shape,

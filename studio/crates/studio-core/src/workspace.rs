@@ -1,6 +1,6 @@
 //! Project-local workspace state and exclusive Studio access.
 
-use crate::{EntryKind, ExplorerView, explorer::inspect};
+use crate::{EntryKind, ExplorerView, explorer::inspect, is_finder_metadata};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufReader, Write};
@@ -42,6 +42,7 @@ impl ProjectLock {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Workspace {
+    /// Project-relative paths and absolute paths to read-only framework files.
     pub tabs: Vec<PathBuf>,
     pub active_tab: Option<PathBuf>,
     pub expanded: Vec<PathBuf>,
@@ -106,6 +107,15 @@ impl Workspace {
 
     /// Drop stale references and accept only relative paths within the project.
     pub fn sanitize(&mut self, root: &Path, targets: &[String]) {
+        self.sanitize_with_framework(root, targets, None);
+    }
+
+    pub(crate) fn sanitize_with_framework(
+        &mut self,
+        root: &Path,
+        targets: &[String],
+        framework: Option<&Path>,
+    ) {
         let canonical_root = root.canonicalize().ok();
         let valid = |path: &Path, kind| {
             canonical_root.as_ref().is_some_and(|root| {
@@ -113,8 +123,22 @@ impl Workspace {
             })
         };
         let mut seen = HashSet::new();
-        self.tabs
-            .retain(|path| valid(path, EntryKind::File) && seen.insert(path.clone()));
+        self.tabs.retain(|path| {
+            if is_finder_metadata(path) {
+                return false;
+            }
+            let exists = if path.is_absolute() {
+                framework.is_some_and(|root| {
+                    path.strip_prefix(root).is_ok_and(|relative| {
+                        inspect(root, relative, false)
+                            .is_ok_and(|(_, kind)| kind == Some(EntryKind::File))
+                    })
+                })
+            } else {
+                valid(path, EntryKind::File)
+            };
+            exists && seen.insert(path.clone())
+        });
         seen.clear();
         self.expanded
             .retain(|path| valid(path, EntryKind::Directory) && seen.insert(path.clone()));

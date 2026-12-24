@@ -8,6 +8,8 @@ pub enum Command {
     OpenProject,
     CloseProject,
     CloseTab,
+    NextTab,
+    PreviousTab,
     SaveFile,
     Undo,
     Redo,
@@ -25,6 +27,7 @@ pub enum Command {
     RebuildProject,
     BuildHistory,
     BuildArtifacts,
+    ClearBuildLogs,
     Devices,
     LaunchQemu,
     CancelBuild,
@@ -38,12 +41,14 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 35] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
         Self::CloseProject,
         Self::CloseTab,
+        Self::NextTab,
+        Self::PreviousTab,
         Self::SaveFile,
         Self::Undo,
         Self::Redo,
@@ -61,6 +66,7 @@ impl Command {
         Self::RebuildProject,
         Self::BuildHistory,
         Self::BuildArtifacts,
+        Self::ClearBuildLogs,
         Self::Devices,
         Self::LaunchQemu,
         Self::CancelBuild,
@@ -80,6 +86,8 @@ impl Command {
             Self::OpenProject => "Open Project",
             Self::CloseProject => "Close Project",
             Self::CloseTab => "Close Tab",
+            Self::NextTab => "Next Tab",
+            Self::PreviousTab => "Previous Tab",
             Self::SaveFile => "Save File",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -97,6 +105,7 @@ impl Command {
             Self::RebuildProject => "Rebuild Project",
             Self::BuildHistory => "Build History",
             Self::BuildArtifacts => "Build Artifacts",
+            Self::ClearBuildLogs => "Clear Build Logs",
             Self::Devices => "Devices",
             Self::LaunchQemu => "Launch QEMU",
             Self::CancelBuild => "Cancel Build",
@@ -214,13 +223,26 @@ impl State {
                 Availability::Enabled
             }
             _ if self.stopping => Availability::Disabled("Studio is shutting down"),
-            Command::CloseTab | Command::SaveFile | Command::Undo | Command::Redo
+            Command::CloseTab
+            | Command::NextTab
+            | Command::PreviousTab
+            | Command::SaveFile
+            | Command::Undo
+            | Command::Redo
                 if self.build.active.is_some() =>
             {
                 Availability::Disabled("The project is building")
             }
-            Command::BuildHistory | Command::BuildArtifacts if self.project.is_none() => {
+            Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs
+                if self.project.is_none() =>
+            {
                 Availability::Disabled("No project is open")
+            }
+            Command::ClearBuildLogs if self.busy || self.build.active.is_some() => {
+                Availability::Disabled("Another operation is in progress")
+            }
+            Command::ClearBuildLogs if !self.build.history.iter().any(|record| record.has_log) => {
+                Availability::Disabled("No retained build logs")
             }
             Command::LaunchQemu if self.project.is_none() => {
                 Availability::Disabled("No project is open")
@@ -278,6 +300,8 @@ impl State {
             Command::CloseProject
             | Command::ToggleProjectExplorer
             | Command::CloseTab
+            | Command::NextTab
+            | Command::PreviousTab
             | Command::SaveFile
             | Command::Undo
             | Command::Redo
@@ -285,6 +309,17 @@ impl State {
                 if self.project.is_none() =>
             {
                 Availability::Disabled("No project is open")
+            }
+            Command::NextTab | Command::PreviousTab if self.busy => {
+                Availability::Disabled("Workspace operation in progress")
+            }
+            Command::NextTab | Command::PreviousTab
+                if self
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.workspace.tabs.len() < 2) =>
+            {
+                Availability::Disabled("Fewer than two tabs are open")
             }
             Command::NewProject
             | Command::NewExample
@@ -336,7 +371,7 @@ impl State {
             Command::Documentation => Some(Effect::Documentation),
             Command::Devices => Some(Effect::Devices),
             Command::LaunchQemu => None,
-            Command::BuildHistory | Command::BuildArtifacts => None,
+            Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs => None,
             Command::BuildImage
             | Command::BuildSdk
             | Command::BuildImageAndSdk
@@ -351,6 +386,8 @@ impl State {
             | Command::ResetPreferences
             | Command::ToggleTheme => None,
             Command::CloseTab
+            | Command::NextTab
+            | Command::PreviousTab
             | Command::SaveFile
             | Command::Undo
             | Command::Redo

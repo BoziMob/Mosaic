@@ -149,7 +149,9 @@ fn load_project(path: &Path, acquire_lock: bool) -> Result<(ProjectSession, Opti
         .chain([project_configuration])
         .collect();
     let files = ProjectFiles::new(root.clone(), framework, configurations, references);
-    workspace.tabs.retain(|path| !files.is_internal(path));
+    workspace
+        .tabs
+        .retain(|path| path.is_absolute() || !files.is_internal(path));
     let variant_targets: BTreeMap<String, Vec<String>> = std::fs::read_dir(root.join("variants"))
         .into_iter()
         .flatten()
@@ -183,7 +185,7 @@ fn load_project(path: &Path, acquire_lock: bool) -> Result<(ProjectSession, Opti
         .as_ref()
         .and_then(|name| variant_targets.get(name))
         .unwrap_or(&resolved.targets);
-    workspace.sanitize(&root, targets);
+    workspace.sanitize_with_framework(&root, targets, files.framework_root());
     workspace.sanitize_framework(files.framework_root());
     Ok((
         ProjectSession {
@@ -233,6 +235,10 @@ pub(crate) enum Outcome {
     Preferences(Preferences),
     PreferencesReset(Preferences),
     BuildSettings(crate::BuildSettings),
+    BuildLogsCleared {
+        history: Vec<crate::BuildRecord>,
+        error: Option<String>,
+    },
     Recents(Vec<RecentProject>),
     FilesChanged,
     ConfigurationHistoryDiscarded,

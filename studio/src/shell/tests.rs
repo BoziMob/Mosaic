@@ -1653,6 +1653,48 @@ fn primary_build_uses_new_project_colors_in_both_themes() {
 }
 
 #[test]
+fn details_minimize_button_collapses_and_restores_the_selected_tab() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    let draw = |studio: &mut Studio, ctx: &egui::Context| {
+        if let Some(command) = studio.status(ctx) {
+            studio.core.execute(command);
+        }
+        studio.workspace(ctx);
+    };
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    click(&ctx, text_position(&output, "Host Terminal"), |ctx| {
+        draw(&mut studio, ctx)
+    });
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    text_position(&output, "Start Shell");
+    let minimize = text_position(&output, "−");
+    let host = text_position(&output, "Host Terminal");
+    assert!(minimize.x > 910.0);
+    assert!((minimize.y - host.y).abs() < 2.0);
+    let height = studio.core.workspace_mut().unwrap().details_height;
+
+    click(&ctx, minimize, |ctx| draw(&mut studio, ctx));
+    assert!(!studio.core.workspace_mut().unwrap().details_visible);
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    assert!(find_text_position(&output, "−").is_none());
+    assert!(find_text_position(&output, "Start Shell").is_none());
+
+    click(&ctx, text_position(&output, "Details"), |ctx| {
+        draw(&mut studio, ctx)
+    });
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert!(workspace.details_visible);
+    assert_eq!(workspace.details_height, height);
+    let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
+    text_position(&output, "Start Shell");
+}
+
+#[test]
 fn details_panel_resizes_by_drag_and_restores_its_height() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);

@@ -1,11 +1,14 @@
-use super::{build::BuildPanel, onboarding::validation_result};
+use super::{
+    build::{BuildPanel, BuildPanelAction},
+    onboarding::validation_result,
+};
 use eframe::egui::{self, RichText};
 use std::{
     thread,
     time::{Duration, Instant},
 };
 use studio_core::{
-    Workspace,
+    Command, Workspace,
     terminal::{Input, Session, Shell, Status},
 };
 
@@ -16,6 +19,11 @@ enum Tab {
     Builds,
     Host,
     Builder,
+}
+
+pub(super) enum DetailsAction {
+    Minimize,
+    Build(BuildPanelAction),
 }
 
 #[derive(Default)]
@@ -73,20 +81,53 @@ impl Terminals {
         builds: &mut BuildPanel,
         core: &studio_core::Core,
         operations_available: bool,
-    ) -> Option<super::build::BuildPanelAction> {
+    ) -> Option<DetailsAction> {
         let project = core.state().project.as_ref().expect("open project");
         let validation = core.state().result.as_ref();
         ui.add_space(5.5);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Validation, "Validation");
-            ui.selectable_value(&mut self.tab, Tab::Builds, "Builds");
-            ui.selectable_value(&mut self.tab, Tab::Host, "Host Terminal");
-            ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal");
-        });
+        let minimize = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                egui::Layout::right_to_left(egui::Align::Min),
+                |ui| {
+                    let button = egui::Button::new("−")
+                        .min_size(egui::vec2(24.0, 0.0))
+                        .frame_when_inactive(false);
+                    let response = ui.add_enabled(
+                        core.availability(Command::ToggleDetails).is_enabled(),
+                        button,
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            response.enabled(),
+                            "Minimize Details Pane",
+                        )
+                    });
+                    ui.with_layout(
+                        egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                        |ui| {
+                            ui.selectable_value(&mut self.tab, Tab::Validation, "Validation");
+                            ui.selectable_value(&mut self.tab, Tab::Builds, "Builds");
+                            ui.selectable_value(&mut self.tab, Tab::Host, "Host Terminal");
+                            ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal");
+                        },
+                    );
+                    response.on_hover_text("Minimize Details Pane").clicked()
+                },
+            )
+            .inner;
+        if minimize {
+            return Some(DetailsAction::Minimize);
+        }
         ui.add_space(1.5);
         ui.separator();
         match self.tab {
-            Tab::Builds => return builds.show(ui, core, operations_available),
+            Tab::Builds => {
+                return builds
+                    .show(ui, core, operations_available)
+                    .map(DetailsAction::Build);
+            }
             Tab::Validation => {
                 egui::ScrollArea::vertical()
                     .show(ui, |ui| {

@@ -1,4 +1,4 @@
-use super::{ORANGE, Studio, build::BuildPanelAction, icons::paint_icon};
+use super::{ORANGE, Studio, build::BuildPanelAction, icons::paint_icon, terminal::DetailsAction};
 use eframe::egui::{self, RichText};
 use std::path::Path;
 use studio_core::{Command, Profile, Workspace};
@@ -201,8 +201,16 @@ impl Studio {
             ctx.request_repaint();
         }
         match details_action {
-            Some(BuildPanelAction::OpenLog(id)) => self.core.open_build_log(id),
-            Some(BuildPanelAction::ClearLogs) => build_action = Some(Command::ClearBuildLogs),
+            Some(DetailsAction::Minimize) => {
+                self.core.execute(Command::ToggleDetails);
+                ctx.request_repaint();
+            }
+            Some(DetailsAction::Build(BuildPanelAction::OpenLog(id))) => {
+                self.core.open_build_log(id)
+            }
+            Some(DetailsAction::Build(BuildPanelAction::ClearLogs)) => {
+                build_action = Some(Command::ClearBuildLogs);
+            }
             None => {}
         }
         self.pending_command = build_action;

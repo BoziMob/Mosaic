@@ -158,6 +158,45 @@ Studio stores preferences and recent locations in ``studio.sqlite3`` beneath
 ``$XDG_DATA_HOME/mosaic-studio/`` on Linux. If ``XDG_DATA_HOME`` is unset or
 relative, Linux uses ``~/.local/share/mosaic-studio/``.
 
+Build an image
+--------------
+
+Open the build configuration in the project toolbar to select a profile,
+variant and targets. Choose **Build Image** to build the selected targets
+together. The **Build actions** menu and the **Build** menu also provide
+**Build SDK**, **Build Image and SDK**, validation, cleanup and rebuild.
+Studio saves open drafts before starting and stops if a save or validation
+fails. Editing is locked during the build. External tools can still change
+project files.
+
+The status bar shows the current phase and progress. Choose **Cancel Build**
+to stop the local job. If stopping takes too long, use **Force Stop Build**.
+Closing Studio during a build asks whether to stop the build and close.
+There is no build queue or background continuation after closing.
+
+In **Details > Builds**, use **Build output** for the command and summary,
+**Problems** for diagnostics, and **Raw logs** to search and copy log text.
+The missing recipe explanation points to the recipe name and enabled layers.
+The completion notice opens the build history. **Build > Build History**
+shows the recorded targets, profile, variant, revision when available, and
+versions. Open a retained log from its history entry.
+
+Choose **Build > Build Artifacts** to find the current successful exports and
+reveal their locations. Outputs live under ``build/artifacts/``, grouped by
+variant, target and profile. A failed build keeps the previous successful
+export. A replaced export no longer belongs to its earlier history entry.
+Cleanup removes the selected or project build workspace data and retains
+shared caches and exported artifacts.
+
+In **Settings**, choose a published builder image or build from framework
+source, set the parallel job count, and choose how many recent logs to retain.
+Zero parallel jobs uses the builder default. Save changes with
+**Save Build Settings**. History metadata remains available after older logs
+are removed. Docker is checked when a build starts. Install and start a local
+Docker engine with Compose if Studio reports it unavailable.
+Each log retains up to 8 MiB. When a log exceeds that limit, Studio keeps
+the beginning and recent end and marks the omitted middle lines.
+
 Use the terminals
 -----------------
 
@@ -179,3 +218,5 @@ can use project-specific configuration and generated layers from earlier CLI
 builds in that volume. Use **Stop Shell** to release the build lock before
 starting a CLI build or clean. Switching tabs keeps both shells running.
 Closing the project or quitting Studio stops them.
+Stop the Builder Terminal before starting a Studio build or cleanup. The
+terminal holds the project build lock while it is running.

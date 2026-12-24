@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use std::path::PathBuf;
-use studio_core::{BundleTemplate, ConfigurationChange, Core, ServiceTemplate};
+use studio_core::{BundleTemplate, ConfigurationChange, Core, ServiceTemplate, custom_layer_path};
 
 #[derive(Clone)]
 pub(super) enum Request {
@@ -61,6 +61,7 @@ impl Managed {
         };
         let modal = egui::Modal::new(egui::Id::new("managed-operation")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 40.0).clamp(240.0, 420.0));
+            let mut valid_layer_name = true;
             let (title, action) = match &dialog.request {
                 Request::Undo | Request::Redo => {
                     unreachable!("history actions do not open dialogs")
@@ -130,7 +131,29 @@ impl Managed {
                 }
                 Request::CreateLayer => {
                     ui.heading("Create Custom Layer");
-                    field(ui, "Layer name", &mut dialog.name);
+                    let label = ui.label("Layer name");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut dialog.name)
+                            .id(egui::Id::new("custom-layer-name")),
+                    )
+                    .labelled_by(label.id);
+                    ui.label("Layer directory");
+                    let name = dialog.name.trim();
+                    match custom_layer_path(name) {
+                        Ok(path) => {
+                            ui.monospace(path);
+                        }
+                        Err(_) if name.is_empty() => {
+                            ui.monospace("layers/meta-<name>");
+                        }
+                        Err(_) => {
+                            valid_layer_name = false;
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                "Use lowercase letters, digits, hyphens, or underscores. Start with a letter or digit.",
+                            );
+                        }
+                    }
                     ("Create", "Create")
                 }
                 Request::AddTarget => {
@@ -180,6 +203,7 @@ impl Managed {
             let needs_extra = matches!(dialog.request, Request::AddService(_) | Request::AddTarget);
             let valid = (!needs_name || !dialog.name.trim().is_empty())
                 && (!needs_extra || !dialog.extra.trim().is_empty())
+                && valid_layer_name
                 && !core.state().busy;
             let _ = title;
             ui.separator();

@@ -1472,6 +1472,47 @@ fn external_layer_import_is_visible_and_inert() {
 }
 
 #[test]
+fn custom_layer_dialog_previews_the_directory_it_creates() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("example");
+    studio
+        .core
+        .create_project(root.clone(), "Example".into(), Template::Empty);
+    finish_work(&mut studio);
+    studio
+        .managed
+        .open(managed::Request::CreateLayer, &mut studio.core);
+
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "layers/meta-<name>");
+    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("custom-layer-name")));
+    let output = frame(&ctx, vec![Event::Text("meta-board".into())], &mut draw);
+    text_position(&output, "layers/meta-meta-board");
+
+    let output = frame(
+        &ctx,
+        vec![
+            key(Key::A, Modifiers::COMMAND),
+            Event::Text(" board ".into()),
+        ],
+        &mut draw,
+    );
+    text_position(&output, "layers/meta-board");
+    click(&ctx, text_position(&output, "Create"), draw);
+    finish_work(&mut studio);
+    assert!(root.join("layers/meta-board/conf/layer.conf").is_file());
+    let project = studio.core.state().project.as_ref().unwrap();
+    let project_json: serde_json::Value = serde_json::from_str(&project.project_text).unwrap();
+    assert_eq!(
+        project_json["layers"],
+        serde_json::json!(["layers/meta-board"])
+    );
+}
+
+#[test]
 fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
     fn rows(output: &egui::FullOutput, label: &str) -> Option<usize> {
         fn find(shape: &egui::Shape, label: &str) -> Option<usize> {

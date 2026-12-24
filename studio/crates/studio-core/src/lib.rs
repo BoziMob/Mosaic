@@ -16,7 +16,7 @@ pub use build::{
     Diagnostic,
 };
 pub use configuration::ConfigurationChange;
-pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate};
+pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate, custom_layer_path};
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 
 pub use explorer::{

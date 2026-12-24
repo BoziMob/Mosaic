@@ -178,6 +178,13 @@ impl Forms {
         self.drafts.values().filter(|draft| draft.dirty()).count()
     }
 
+    pub(super) fn dirty_path(&self) -> Option<PathBuf> {
+        self.drafts
+            .iter()
+            .find(|(_, draft)| draft.dirty())
+            .map(|(path, _)| path.clone())
+    }
+
     pub(super) fn forget(&mut self, path: &Path) {
         self.drafts.remove(path);
     }

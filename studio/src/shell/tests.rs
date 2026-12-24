@@ -1196,3 +1196,49 @@ fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
         assert_eq!(rows(&output, label), Some(1), "{label}");
     }
 }
+
+#[test]
+fn build_preparation_aborts_on_invalid_draft() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("example");
+    studio
+        .core
+        .create_project(root.clone(), "Example".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+    let path = Path::new("apps/hello-world/mosaic-app.json");
+    let original = fs::read_to_string(root.join(path)).unwrap();
+    super::workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let mut manifest: serde_json::Value = serde_json::from_str(&original).unwrap();
+    manifest["app"]["source_dir"] = "missing-directory".into();
+    studio
+        .forms
+        .edit_for_test(path, serde_json::to_string_pretty(&manifest).unwrap());
+    assert!(studio.build_command(Command::BuildImage));
+    studio.advance_build();
+    drain_work(&mut studio);
+    studio.advance_build();
+    assert!(!studio.build.locked());
+    assert!(studio.core.state().build.active.is_none());
+    assert!(studio.core.state().error.is_some());
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), original);
+}
+
+#[test]
+fn build_history_and_artifacts_are_available_without_docker() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    assert!(studio.build_command(Command::BuildHistory));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    assert!(find_text_position(&output, "No build history yet.").is_some());
+    assert!(studio.build_command(Command::BuildArtifacts));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    assert!(find_text_position(&output, "Artifacts").is_some());
+}

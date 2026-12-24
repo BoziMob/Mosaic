@@ -20,6 +20,9 @@ impl Studio {
         let project = state.project.as_ref().expect("open project");
         let session = egui::Id::new(("workspace", state.session));
         let mut workspace = project.workspace.clone();
+        let locked = self.build.locked() || state.build.active.is_some();
+        let mut build_action = None;
+        let mut open_log = None;
         let style = ctx.style();
         let toolbar_fill = style
             .visuals
@@ -42,11 +45,30 @@ impl Studio {
                     visuals.widgets.inactive.weak_bg_fill = visuals.extreme_bg_color;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width() * 0.60, ui.spacing().interact_size.y),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| build_configuration(ui, &project.targets, &mut workspace),
-                    );
+                    ui.add_enabled_ui(!locked, |ui| {
+                        ui.menu_button("Build actions", |ui| {
+                            for command in [
+                                Command::BuildSdk,
+                                Command::BuildImageAndSdk,
+                                Command::ValidateProject,
+                                Command::CleanSelected,
+                                Command::CleanProject,
+                                Command::RebuildProject,
+                                Command::BuildHistory,
+                                Command::BuildArtifacts,
+                            ] {
+                                if self.command_button(ui, command, command.title()) {
+                                    build_action = Some(command);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        let command = Command::BuildImage;
+                        if self.command_button(ui, command, "Build Image") {
+                            build_action = Some(command);
+                        }
+                        build_configuration(ui, project, &mut workspace);
+                    });
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(RichText::new(&project.name).strong()).truncate());
                     });
@@ -61,8 +83,15 @@ impl Studio {
                 .max_height(max_height)
                 .default_height(workspace.details_height.min(max_height))
                 .show(ctx, |ui| {
-                    self.terminals
-                        .show(ui, project, &workspace, state.result.as_ref());
+                    open_log = self.terminals.show(
+                        ui,
+                        project,
+                        &workspace,
+                        state.result.as_ref(),
+                        &mut self.build.panel,
+                        &self.core,
+                        !locked && !state.busy,
+                    );
                 });
             if workspace.details_height <= max_height
                 || panel.response.rect.height() < max_height - 1.0
@@ -95,6 +124,9 @@ impl Studio {
                 .max_width(max_width)
                 .default_width(workspace.explorer_width.min(max_width))
                 .show(ctx, |ui| {
+                    if locked {
+                        ui.disable();
+                    }
                     file_change = self.explorer.show(
                         ui,
                         &self.core,
@@ -112,6 +144,9 @@ impl Studio {
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
+            if locked {
+                ui.disable();
+            }
             editor(
                 ui,
                 &self.core,
@@ -142,6 +177,10 @@ impl Studio {
             self.core.execute(explorer_command);
             ctx.request_repaint();
         }
+        if let Some(id) = open_log {
+            self.core.open_build_log(id);
+        }
+        self.pending_command = build_action;
     }
 }
 
@@ -171,7 +210,12 @@ fn explorer_button(ui: &mut egui::Ui, selected: bool) -> bool {
     button.response.on_hover_text(command.title()).clicked()
 }
 
-fn build_configuration(ui: &mut egui::Ui, targets: &[String], workspace: &mut Workspace) {
+fn build_configuration(
+    ui: &mut egui::Ui,
+    project: &studio_core::ProjectSession,
+    workspace: &mut Workspace,
+) {
+    let targets = project.targets_for_variant(workspace.variant.as_deref());
     let selected = if workspace.targets.is_empty() {
         targets
     } else {
@@ -193,9 +237,25 @@ fn build_configuration(ui: &mut egui::Ui, targets: &[String], workspace: &mut Wo
             for profile in [Profile::Dev, Profile::Prod] {
                 ui.selectable_value(&mut workspace.profile, profile, profile_name(profile));
             }
+            if !project.variants.is_empty() {
+                ui.separator();
+                ui.strong("Variant");
+                let previous = workspace.variant.clone();
+                ui.selectable_value(&mut workspace.variant, None, "Default");
+                for variant in &project.variants {
+                    ui.selectable_value(&mut workspace.variant, Some(variant.clone()), variant);
+                }
+                if previous != workspace.variant {
+                    workspace.targets.clear();
+                }
+            }
             ui.separator();
             ui.strong("Targets");
-            target_checklist(ui, targets, &mut workspace.targets);
+            target_checklist(
+                ui,
+                project.targets_for_variant(workspace.variant.as_deref()),
+                &mut workspace.targets,
+            );
         })
         .response
         .on_hover_text(format!("Build configuration\n{summary}"));

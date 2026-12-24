@@ -66,6 +66,7 @@ enum JobResult {
 pub(super) enum CloseTarget {
     Tab(PathBuf),
     Project,
+    SwitchProject(PathBuf),
     Window,
 }
 
@@ -211,7 +212,9 @@ impl Editor {
         }
         let dirty = match &target {
             CloseTarget::Tab(path) => self.is_dirty(path),
-            CloseTarget::Project | CloseTarget::Window => self.dirty_count() > 0,
+            CloseTarget::Project | CloseTarget::SwitchProject(_) | CloseTarget::Window => {
+                self.dirty_count() > 0
+            }
         };
         if dirty {
             self.close = Some(target);
@@ -746,7 +749,7 @@ impl Studio {
                 CloseTarget::Tab(path) => {
                     ui.label(format!("Closing {} discards its draft.", path.display()))
                 }
-                CloseTarget::Project | CloseTarget::Window => {
+                CloseTarget::Project | CloseTarget::SwitchProject(_) | CloseTarget::Window => {
                     let count = self.editor.dirty_count() + self.forms.dirty_count();
                     ui.label(format!(
                         "Closing discards unsaved changes in {count} open file(s)."
@@ -765,6 +768,7 @@ impl Studio {
                 CloseTarget::Project => {
                     self.core.execute(Command::CloseProject);
                 }
+                CloseTarget::SwitchProject(path) => self.close_for_project_switch(path),
                 CloseTarget::Window => self.start_shutdown(ctx),
             }
         } else if cancel || response.should_close() {

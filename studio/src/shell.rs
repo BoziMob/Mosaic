@@ -1,6 +1,7 @@
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::{
     future::Future,
+    path::PathBuf,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, Wake, Waker},
@@ -83,6 +84,11 @@ impl Wake for Repaint {
 
 type Picker = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>>>>;
 
+enum ProjectPicker {
+    Core(u64),
+    Switch(u64),
+}
+
 use icons::command_row;
 
 pub(crate) fn logo_image() -> image::DynamicImage {
@@ -97,7 +103,8 @@ pub(crate) fn logo_image() -> image::DynamicImage {
 pub(crate) struct Studio {
     core: Core,
     logo: egui::TextureHandle,
-    picker: Option<(u64, Picker)>,
+    picker: Option<(ProjectPicker, Picker)>,
+    open_after_close: Option<PathBuf>,
     about: bool,
     palette: Option<palette::Palette>,
     applied_theme: Option<egui::Theme>,
@@ -137,6 +144,7 @@ impl Studio {
             core,
             logo,
             picker: None,
+            open_after_close: None,
             about: false,
             palette: None,
             applied_theme: None,
@@ -255,7 +263,7 @@ impl Studio {
                 } else {
                     "Open Project"
                 };
-                self.pick_project(ctx, frame, request, title);
+                self.pick_project(ctx, frame, ProjectPicker::Core(request), title);
             }
             Some(Effect::NewProject { example }) => {
                 self.creation = Some(onboarding::Creation::new(example));
@@ -278,7 +286,7 @@ impl Studio {
         &mut self,
         ctx: &egui::Context,
         frame: &eframe::Frame,
-        request: u64,
+        request: ProjectPicker,
         title: &str,
     ) {
         let dialog = rfd::AsyncFileDialog::new()
@@ -288,6 +296,52 @@ impl Studio {
             .add_filter("Project JSON", &["json"]);
         self.picker = Some((request, Box::pin(dialog.pick_file())));
         ctx.request_repaint();
+    }
+
+    fn can_switch_project(&self) -> bool {
+        self.picker.is_none()
+            && !self.editor.close_pending()
+            && !self.build.locked()
+            && !self.core.build_close_confirmation()
+            && self.core.availability(Command::CloseProject).is_enabled()
+    }
+
+    fn request_project_switch(&mut self, path: PathBuf) {
+        if !self.can_switch_project()
+            || self
+                .core
+                .state()
+                .project
+                .as_ref()
+                .is_some_and(|project| project.root.join("mosaic-project.json") == path)
+        {
+            return;
+        }
+        if self.forms.dirty_count() > 0 {
+            self.editor
+                .request_close_dirty(editor::CloseTarget::SwitchProject(path));
+        } else if self
+            .editor
+            .request_close(editor::CloseTarget::SwitchProject(path.clone()))
+        {
+            self.close_for_project_switch(path);
+        }
+    }
+
+    fn close_for_project_switch(&mut self, path: PathBuf) {
+        if self.can_switch_project() {
+            self.core.execute(Command::CloseProject);
+            self.open_after_close = Some(path);
+        }
+    }
+
+    fn finish_project_switch(&mut self) {
+        if !self.core.state().busy
+            && let Some(path) = self.open_after_close.take()
+            && self.core.state().project.is_none()
+        {
+            self.core.open_recent(path);
+        }
     }
 
     fn command_button(&self, ui: &mut egui::Ui, command: Command, label: &str) -> bool {
@@ -604,19 +658,28 @@ impl Studio {
 
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        if let Some((request, future)) = &mut self.picker {
+        if let Some((_, future)) = &mut self.picker {
             let waker = Waker::from(Arc::new(Repaint(ctx.clone())));
             let mut context = Context::from_waker(&waker);
             if let Poll::Ready(file) = future.as_mut().poll(&mut context) {
-                self.core
-                    .project_picked(*request, file.map(|f| f.path().to_owned()));
-                self.picker = None;
+                let (request, _) = self.picker.take().expect("active picker");
+                let path = file.map(|f| f.path().to_owned());
+                match request {
+                    ProjectPicker::Core(request) => self.core.project_picked(request, path),
+                    ProjectPicker::Switch(session) if session == self.core.state().session => {
+                        if let Some(path) = path {
+                            self.request_project_switch(path);
+                        }
+                    }
+                    ProjectPicker::Switch(_) => {}
+                }
             }
         }
         self.core.drain();
         self.editor.update(&mut self.core);
         self.advance_build();
         self.handle_close_request(ctx);
+        self.finish_project_switch();
         self.core
             .set_system_dark(ctx.system_theme() == Some(egui::Theme::Dark));
 
@@ -664,7 +727,14 @@ impl eframe::App for Studio {
         if self.core.state().project.is_some() {
             self.workspace(ctx);
             if let Some(command) = self.pending_command.take() {
-                self.dispatch(command, ctx, frame);
+                if command == Command::OpenProject {
+                    if self.can_switch_project() {
+                        let request = ProjectPicker::Switch(self.core.state().session);
+                        self.pick_project(ctx, frame, request, "Open Project");
+                    }
+                } else {
+                    self.dispatch(command, ctx, frame);
+                }
             }
         } else if let Some(action) = self.welcome(ctx) {
             match action {
@@ -673,7 +743,12 @@ impl eframe::App for Studio {
                 onboarding::WelcomeAction::Remove(path) => self.core.remove_recent(path),
                 onboarding::WelcomeAction::Locate(path) => {
                     if let Some(Effect::PickProject { request }) = self.core.locate_recent(path) {
-                        self.pick_project(ctx, frame, request, "Locate Project");
+                        self.pick_project(
+                            ctx,
+                            frame,
+                            ProjectPicker::Core(request),
+                            "Locate Project",
+                        );
                     }
                 }
             }

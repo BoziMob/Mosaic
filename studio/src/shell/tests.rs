@@ -376,6 +376,70 @@ fn clicking_outside_palette_dismisses_without_a_command() {
 }
 
 #[test]
+fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
+    for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+        let ctx = egui::Context::default();
+        ctx.set_visuals(visuals);
+        let (mut studio, dir) = test_studio(&ctx);
+        let recent = dir.path().join("recent");
+        studio
+            .core
+            .create_project(recent.clone(), "Recent Demo".into(), Template::HelloWorld);
+        finish_work(&mut studio);
+        studio.core.execute(Command::CloseProject);
+        finish_work(&mut studio);
+        studio.core.create_project(
+            dir.path().join("current"),
+            "Current Demo".into(),
+            Template::HelloWorld,
+        );
+        finish_work(&mut studio);
+        studio.core.workspace_mut().unwrap().explorer_visible = false;
+        let toolbar = egui::Id::new(("workspace", studio.core.state().session)).with("toolbar");
+        let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        let output = frame(&ctx, vec![], &mut draw);
+        let panel = egui::containers::panel::PanelState::load(&ctx, toolbar).unwrap();
+        assert!((36.0..=40.0).contains(&panel.rect.height()));
+
+        assert!(panel.rect.contains(text_position(&output, "Build Image")));
+        let ellipsis = egui::pos2(panel.rect.right() - 24.0, panel.rect.center().y);
+        click(&ctx, ellipsis, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        let history = text_position(&output, Command::BuildHistory.title());
+        click(&ctx, history, &mut draw);
+        assert_eq!(studio.pending_command, Some(Command::BuildHistory));
+
+        let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        let output = frame(&ctx, vec![], &mut draw);
+        let project = text_position(&output, "Current Demo");
+        click(&ctx, project, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        text_position(&output, "Open Project…");
+        text_position(&output, "Close Project");
+        let settings = text_position(&output, "Project Settings");
+        assert!(settings.y > panel.rect.bottom());
+        click(&ctx, settings, &mut draw);
+        assert_eq!(
+            studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+            Some(std::path::Path::new("mosaic-project.json")),
+        );
+
+        let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        click(&ctx, project, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        click(&ctx, text_position(&output, "Recent Demo"), &mut draw);
+        finish_work(&mut studio);
+        assert!(studio.core.state().project.is_none());
+        studio.finish_project_switch();
+        finish_work(&mut studio);
+        assert_eq!(
+            studio.core.state().project.as_ref().unwrap().root,
+            recent.canonicalize().unwrap()
+        );
+    }
+}
+
+#[test]
 fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);

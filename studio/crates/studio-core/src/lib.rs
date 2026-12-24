@@ -1,7 +1,9 @@
 //! UI-independent Studio commands, projects, and background tasks.
 mod build;
 mod configuration;
+pub mod discovery;
 mod explorer;
+mod qemu;
 mod state;
 pub mod storage;
 mod tasks;
@@ -21,6 +23,7 @@ pub use explorer::{
     Bundle, BundleSource, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectFiles,
 };
 pub use mosaic_project::{Profile, Selection, Template};
+pub use qemu::QemuState;
 pub use storage::{RecentProject, Theme};
 pub use workflows::ProjectSession;
 pub use workspace::Workspace;
@@ -56,6 +59,7 @@ pub struct Core {
     build_token: Option<mosaic_build::CancellationToken>,
     build_run: Option<u64>,
     build_log_request: Option<u64>,
+    qemu_job: Option<qemu::QemuJob>,
 }
 
 impl Core {
@@ -103,6 +107,7 @@ impl Core {
             build_token: None,
             build_run: None,
             build_log_request: None,
+            qemu_job: None,
         };
         core.run_workflow(|path| {
             let store = path.open()?;
@@ -157,6 +162,17 @@ impl Core {
             | Command::ForceStopBuild => {
                 self.build_command(command);
                 None
+            }
+            Command::LaunchQemu => {
+                let project = self.state.project.as_ref().expect("an open project");
+                self.state.qemu = match qemu::QemuJob::start(project, self.wake.clone()) {
+                    Ok(job) => {
+                        self.qemu_job = Some(job);
+                        QemuState::Starting
+                    }
+                    Err(error) => QemuState::Failed(format!("{error:#}")),
+                };
+                Some(Effect::Devices)
             }
             Command::OpenProject => Some(self.pick_open(None)),
             Command::CloseProject => {
@@ -247,10 +263,17 @@ impl Core {
             self.apply_workflow(result);
             count += 1;
         }
+        while let Some(event) = self.qemu_job.as_ref().and_then(qemu::QemuJob::next_event) {
+            if !event.is_active() {
+                self.qemu_job = None;
+            }
+            self.state.qemu = event;
+            count += 1;
+        }
         if self.state.stopping && !self.state.busy {
             if self.state.project.is_some() {
                 self.close_project();
-            } else {
+            } else if self.qemu_job.is_none() {
                 self.shutdown_ready = true;
             }
         }
@@ -264,6 +287,7 @@ impl Core {
         }
         self.build_log_request = None;
         self.tasks.cancel();
+        self.stop_qemu();
         self.state.replace_session();
         if self.open_picker.take().is_some() {
             self.state.busy = false;
@@ -274,6 +298,9 @@ impl Core {
     pub fn shutdown(&mut self) {
         self.replace_session();
         self.state.stopping = true;
+        if let Some(job) = self.qemu_job.take() {
+            job.shutdown();
+        }
         self.tasks.shutdown();
     }
 
@@ -291,7 +318,7 @@ impl Core {
         if !self.state.busy {
             if self.state.project.is_some() {
                 self.close_project();
-            } else {
+            } else if self.qemu_job.is_none() {
                 self.shutdown_ready = true;
             }
         }
@@ -494,11 +521,20 @@ impl Core {
         let project = self.state.project.as_ref().expect("an open project");
         let root = project.root.clone();
         let workspace = project.workspace.clone();
+        self.stop_qemu();
         self.closing_project = true;
         self.run_workflow(move |_| {
             workspace.save(&root)?;
             Ok(Outcome::Closed)
         });
+    }
+
+    fn stop_qemu(&mut self) {
+        if let Some(job) = &mut self.qemu_job {
+            job.stop();
+        } else {
+            self.state.qemu = QemuState::Idle;
+        }
     }
 
     fn run_workflow(

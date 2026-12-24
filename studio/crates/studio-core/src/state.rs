@@ -1,4 +1,4 @@
-use crate::{ProjectSession, RecentProject, Theme};
+use crate::{ProjectSession, QemuState, RecentProject, Theme};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub enum Command {
     RebuildProject,
     BuildHistory,
     BuildArtifacts,
+    Devices,
+    LaunchQemu,
     CancelBuild,
     ForceStopBuild,
     Cancel,
@@ -36,7 +38,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
@@ -59,6 +61,8 @@ impl Command {
         Self::RebuildProject,
         Self::BuildHistory,
         Self::BuildArtifacts,
+        Self::Devices,
+        Self::LaunchQemu,
         Self::CancelBuild,
         Self::ForceStopBuild,
         Self::Cancel,
@@ -93,6 +97,8 @@ impl Command {
             Self::RebuildProject => "Rebuild Project",
             Self::BuildHistory => "Build History",
             Self::BuildArtifacts => "Build Artifacts",
+            Self::Devices => "Devices",
+            Self::LaunchQemu => "Launch QEMU",
             Self::CancelBuild => "Cancel Build",
             Self::ForceStopBuild => "Force Stop Build",
             Self::Cancel => "Cancel",
@@ -145,10 +151,12 @@ pub enum Effect {
     Documentation,
     About,
     CommandPalette,
+    Devices,
 }
 
 pub struct State {
     pub build: crate::build::BuildState,
+    pub qemu: QemuState,
     pub theme: Theme,
     pub advanced: bool,
     pub busy: bool,
@@ -167,6 +175,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             build: crate::build::BuildState::default(),
+            qemu: QemuState::default(),
             theme: Theme::System,
             advanced: false,
             busy: false,
@@ -213,6 +222,28 @@ impl State {
             Command::BuildHistory | Command::BuildArtifacts if self.project.is_none() => {
                 Availability::Disabled("No project is open")
             }
+            Command::LaunchQemu if self.project.is_none() => {
+                Availability::Disabled("No project is open")
+            }
+            Command::LaunchQemu if self.qemu.is_active() => {
+                Availability::Disabled("QEMU is already starting or running")
+            }
+            Command::LaunchQemu if self.busy || self.build.active.is_some() => {
+                Availability::Disabled("Another operation is in progress")
+            }
+            Command::LaunchQemu
+                if self.project.as_ref().is_some_and(|project| {
+                    let workspace = &project.workspace;
+                    let targets = if workspace.targets.is_empty() {
+                        project.targets_for_variant(workspace.variant.as_deref())
+                    } else {
+                        &workspace.targets
+                    };
+                    !targets.iter().any(|target| target == "qemu")
+                }) =>
+            {
+                Availability::Disabled("Select the QEMU target for this variant")
+            }
             Command::BuildImage
             | Command::BuildSdk
             | Command::BuildImageAndSdk
@@ -229,7 +260,10 @@ impl State {
             | Command::CleanSelected
             | Command::CleanProject
             | Command::RebuildProject
-                if self.busy || self.task.is_some() || self.build.active.is_some() =>
+                if self.busy
+                    || self.task.is_some()
+                    || self.build.active.is_some()
+                    || self.qemu == QemuState::Starting =>
             {
                 Availability::Disabled("Another operation is in progress")
             }
@@ -300,6 +334,8 @@ impl State {
             Command::NewExample => Some(Effect::NewProject { example: true }),
             Command::Settings => Some(Effect::Settings),
             Command::Documentation => Some(Effect::Documentation),
+            Command::Devices => Some(Effect::Devices),
+            Command::LaunchQemu => None,
             Command::BuildHistory | Command::BuildArtifacts => None,
             Command::BuildImage
             | Command::BuildSdk

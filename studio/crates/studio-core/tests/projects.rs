@@ -5,7 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_core::{
-    Command, Core, Effect, EntryKind, FileChange, Profile, Template, Theme, storage::UserStore,
+    Command, Core, Effect, EntryKind, FileChange, Profile, QemuState, Template, Theme,
+    storage::UserStore,
 };
 
 fn core(store: &Path) -> (Core, mpsc::Receiver<()>) {
@@ -35,6 +36,43 @@ fn open(core: &mut Core, path: PathBuf) {
         panic!("expected open picker");
     };
     core.project_picked(request, Some(path));
+}
+
+#[test]
+fn qemu_command_reports_a_missing_export_and_allows_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    assert_eq!(core.execute(Command::LaunchQemu), None);
+    let root = temp.path().join("project");
+    mosaic_project::create(&root, None, Template::Empty).unwrap();
+    let path = root.join("mosaic-project.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["targets"] = serde_json::json!(["qemu", "stm32mp135f-dk"]);
+    fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    open(&mut core, path);
+    settle(&mut core, &wake);
+
+    core.workspace_mut().unwrap().targets = vec!["stm32mp135f-dk".into()];
+    assert_eq!(core.execute(Command::LaunchQemu), None);
+    core.workspace_mut().unwrap().targets.clear();
+    assert_eq!(core.execute(Command::LaunchQemu), Some(Effect::Devices));
+    assert_eq!(core.state().qemu, QemuState::Starting);
+    assert_eq!(core.execute(Command::LaunchQemu), None);
+    assert!(core.availability(Command::CloseProject).is_enabled());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while core.state().qemu == QemuState::Starting {
+        core.drain();
+        if core.state().qemu == QemuState::Starting {
+            wake.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+        }
+    }
+    assert!(
+        matches!(&core.state().qemu, QemuState::Failed(error) if error.contains("Build a QEMU image"))
+    );
+    assert!(core.availability(Command::LaunchQemu).is_enabled());
 }
 
 #[test]

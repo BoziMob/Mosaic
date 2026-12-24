@@ -224,12 +224,11 @@ impl Studio {
         }
         if state.build.active.is_some() {
             self.build.active_seen = true;
-        } else if std::mem::take(&mut self.build.active_seen) {
-            if let Some(record) = state.build.history.first()
-                && Some(record.id) != self.build.previous_record
-            {
-                self.build.notice = Some((record.id, record.status));
-            }
+        } else if std::mem::take(&mut self.build.active_seen)
+            && let Some(record) = state.build.history.first()
+            && Some(record.id) != self.build.previous_record
+        {
+            self.build.notice = Some((record.id, record.status));
         }
         let Some((id, status)) = self.build.notice else {
             return;

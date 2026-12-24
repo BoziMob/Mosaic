@@ -1028,6 +1028,48 @@ fn source_context_menu_uses_editor_history_and_clipboard() {
 }
 
 #[test]
+fn hovering_the_unfocused_source_editor_keeps_its_background_without_an_outline() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = Path::new("source.rs");
+    fs::write(root.join(path), "source").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "source").is_some()
+    });
+    let position = text_position(&output, "source");
+    let id = editor::source_id(studio.core.state().session, path);
+    ctx.memory_mut(|memory| memory.surrender_focus(id));
+    let output = frame(&ctx, vec![Event::PointerMoved(position)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let response = ctx.read_response(id).unwrap();
+    assert!(response.hovered());
+    assert!(!response.has_focus());
+
+    let fill = ctx.style().visuals.text_edit_bg_color();
+    let background = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.contains(position) => {
+                Some(rect)
+            }
+            _ => None,
+        })
+        .expect("source editor background");
+    assert!(background.stroke.is_empty());
+}
+
+#[test]
 fn source_edits_guard_close_and_check_disk_before_saving() {
     use std::{fs, path::Path};
     let ctx = egui::Context::default();

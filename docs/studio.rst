@@ -80,6 +80,11 @@ Use **Refresh Explorer** to reload directory listings after changes outside
 Studio. In a narrow Explorer, find it in the **…** menu. The same menu offers
 file and folder creation in filesystem views when the project permits it.
 
+Explorer icons distinguish folders and common file types. If Git is installed
+and the project is in a working tree, colors highlight uncommitted changes.
+Hover over a highlighted file to see its Git status. Save editor changes
+before checking their status in the Explorer.
+
 Drag the right edge of the Explorer to resize it. Scroll horizontally inside
 the tree to see long names and deeply nested entries in a narrow panel.
 

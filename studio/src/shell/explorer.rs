@@ -8,10 +8,11 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, TryRecvError},
+    time::{Duration, Instant},
 };
 use studio_core::{
-    BundleSource, Core, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectSession,
-    Workspace, is_finder_metadata,
+    BundleSource, Core, EntryKind, ExplorerEntry, ExplorerView, FileChange, GitStatus,
+    ProjectSession, Workspace, is_finder_metadata,
 };
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -21,12 +22,18 @@ struct Directory {
 }
 
 type Entries = Result<Vec<ExplorerEntry>, String>;
+type Statuses = Result<HashMap<PathBuf, GitStatus>, String>;
+
+const STATUS_REFRESH: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub(super) struct Explorer {
     session: Option<egui::Id>,
     directories: HashMap<Directory, Entries>,
     pending: Option<(Directory, Receiver<Entries>)>,
+    pending_status: Option<Receiver<Statuses>>,
+    status_requested: Option<Instant>,
+    statuses: HashMap<PathBuf, GitStatus>,
     prompt: Option<Prompt>,
     request: Option<Request>,
 }
@@ -57,6 +64,22 @@ impl Explorer {
             self.directories.insert(directory.clone(), entries);
             self.pending = None;
         }
+        if let Some(pending) = &self.pending_status
+            && let Some(statuses) = receive(pending)
+        {
+            self.statuses = statuses.unwrap_or_default();
+            self.pending_status = None;
+        }
+        let now = Instant::now();
+        if self.pending_status.is_none()
+            && self
+                .status_requested
+                .is_none_or(|last| now.duration_since(last) >= STATUS_REFRESH)
+        {
+            self.pending_status = Some(core.git_status());
+            self.status_requested = Some(now);
+        }
+        ui.ctx().request_repaint_after(STATUS_REFRESH);
 
         let busy = core.state().busy;
         ui.allocate_ui_with_layout(
@@ -93,6 +116,7 @@ impl Explorer {
                             .clicked()
                         {
                             self.directories.clear();
+                            self.status_requested = None;
                             ui.close();
                         }
                         if project_view || can_create {
@@ -123,6 +147,7 @@ impl Explorer {
                     });
                     if refresh.on_hover_text("Refresh Explorer").clicked() {
                         self.directories.clear();
+                        self.status_requested = None;
                     }
                 }
 
@@ -169,6 +194,7 @@ impl Explorer {
             project,
             workspace,
             directories: &self.directories,
+            statuses: &self.statuses,
             prompt: &mut self.prompt,
             directory_request: None,
             busy,
@@ -196,6 +222,7 @@ impl Explorer {
         if change.is_some() {
             self.directories.clear();
             self.pending = None;
+            self.status_requested = None;
         }
         change
     }
@@ -243,6 +270,7 @@ struct Tree<'a> {
     project: &'a ProjectSession,
     workspace: &'a mut Workspace,
     directories: &'a HashMap<Directory, Entries>,
+    statuses: &'a HashMap<PathBuf, GitStatus>,
     prompt: &'a mut Option<Prompt>,
     directory_request: Option<Directory>,
     busy: bool,
@@ -369,6 +397,22 @@ impl Tree<'_> {
         });
     }
 
+    fn row_style(
+        &self,
+        ui: &egui::Ui,
+        path: &Path,
+        framework: bool,
+        label: &str,
+    ) -> (Option<GitStatus>, Option<egui::Color32>, RichText) {
+        let text = RichText::new(label);
+        if !framework && let Some(&status) = self.statuses.get(path) {
+            let color = status_color(ui.visuals().dark_mode, status);
+            (Some(status), Some(color), text.color(color))
+        } else {
+            (None, None, text)
+        }
+    }
+
     fn branch(
         &mut self,
         ui: &mut egui::Ui,
@@ -384,11 +428,38 @@ impl Tree<'_> {
             &self.workspace.expanded
         };
         let open = expanded.iter().any(|expanded| expanded == path);
-        let header = egui::CollapsingHeader::new(label)
-            .icon(icons::disclosure)
+        let (status, color, label_text) = self.row_style(ui, path, framework, label);
+        let indent = ui.spacing().indent;
+        ui.spacing_mut().indent = indent + 17.0;
+        let header = egui::CollapsingHeader::new(label_text)
+            .icon(move |ui, openness, response| {
+                let center = response.rect.center();
+                let arrow = response.rect.translate(egui::vec2(-9.0, 0.0));
+                icons::disclosure(ui, openness, &response.clone().with_new_rect(arrow));
+                let folder = if openness >= 0.5 {
+                    Icon::FolderOpen
+                } else {
+                    Icon::Folder
+                };
+                icons::paint(
+                    ui,
+                    egui::Rect::from_center_size(
+                        center + egui::vec2(8.0, 0.0),
+                        egui::Vec2::splat(15.0),
+                    ),
+                    folder,
+                    color.unwrap_or_else(|| folder_color(ui)),
+                );
+            })
             .id_salt((path, framework, label))
             .default_open(open)
-            .show(ui, |ui| body(self, ui));
+            .show_unindented(ui, |ui| {
+                ui.spacing_mut().indent = indent;
+                ui.indent(("branch-content", path, framework, label), |ui| {
+                    body(self, ui)
+                });
+            });
+        ui.spacing_mut().indent = indent;
         let response = header.header_response;
         if response.changed()
             && let Some(state) =
@@ -408,6 +479,7 @@ impl Tree<'_> {
         if ordinary && !framework {
             self.context_menu(&response, path, true);
         }
+        show_status(&response, status, true);
         response
     }
 
@@ -478,13 +550,20 @@ impl Tree<'_> {
             path
         };
         let selected = self.workspace.active_tab.as_deref() == Some(tab);
-        let response = ui.add_enabled(!self.busy, egui::Button::selectable(selected, label));
+        let (status, color, text) = self.row_style(ui, path, framework, label);
+        let icon_color = color.unwrap_or_else(|| ui.visuals().weak_text_color());
+        let image = icons::image(ui, icons::file_icon(path), icon_color);
+        let response = ui.add_enabled(
+            !self.busy,
+            egui::Button::selectable(selected, (image, text)),
+        );
         if response.clicked() {
             open_tab(self.workspace, tab);
         }
         if !framework {
             self.context_menu(&response, path, false);
         }
+        show_status(&response, status, false);
     }
 
     fn context_menu(&mut self, response: &egui::Response, path: &Path, directory: bool) {
@@ -537,6 +616,45 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+fn folder_color(ui: &egui::Ui) -> egui::Color32 {
+    if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(150, 170, 196)
+    } else {
+        egui::Color32::from_rgb(78, 101, 129)
+    }
+}
+
+fn status_color(dark_mode: bool, status: GitStatus) -> egui::Color32 {
+    let (dark, light) = match status {
+        GitStatus::Modified => ((229, 183, 105), (133, 82, 0)),
+        GitStatus::Added | GitStatus::Untracked => ((142, 204, 149), (39, 111, 58)),
+        GitStatus::Deleted => ((240, 139, 137), (166, 55, 55)),
+        GitStatus::Renamed => ((139, 187, 241), (42, 91, 153)),
+        GitStatus::Conflicted => ((255, 132, 146), (174, 37, 62)),
+    };
+    let (r, g, b) = if dark_mode { dark } else { light };
+    egui::Color32::from_rgb(r, g, b)
+}
+
+fn show_status(response: &egui::Response, status: Option<GitStatus>, directory: bool) {
+    let Some(status) = status else { return };
+    response.clone().on_hover_ui(|ui| {
+        let change = match status {
+            GitStatus::Modified => "modified",
+            GitStatus::Added => "added",
+            GitStatus::Deleted => "deleted",
+            GitStatus::Renamed => "renamed",
+            GitStatus::Untracked => "untracked",
+            GitStatus::Conflicted => "conflicted",
+        };
+        ui.label(if directory {
+            format!("Contains {change} files")
+        } else {
+            format!("Git status ({change})")
+        });
+    });
 }
 
 fn view_name(view: ExplorerView) -> &'static str {
@@ -651,6 +769,38 @@ fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_colors_are_readable_in_both_themes() {
+        fn luminance(color: egui::Color32) -> f32 {
+            let [r, g, b, _] = egui::Rgba::from(color).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        for dark in [false, true] {
+            let background = if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            };
+            let background = luminance(background.panel_fill);
+            for status in [
+                GitStatus::Modified,
+                GitStatus::Added,
+                GitStatus::Untracked,
+                GitStatus::Deleted,
+                GitStatus::Renamed,
+                GitStatus::Conflicted,
+            ] {
+                let foreground = luminance(status_color(dark, status));
+                let contrast =
+                    (background.max(foreground) + 0.05) / (background.min(foreground) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "{status:?} in dark mode {dark}: {contrast}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn short_file_names_keep_the_scrollbar_at_the_panel_edge() {

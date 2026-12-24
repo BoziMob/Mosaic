@@ -612,7 +612,10 @@ impl eframe::App for Studio {
         if self.applied_theme != Some(theme) {
             let mut visuals = match theme {
                 egui::Theme::Light => egui::Visuals::light(),
-                egui::Theme::Dark => egui::Visuals::dark(),
+                egui::Theme::Dark => egui::Visuals {
+                    text_edit_bg_color: Some(Color32::from_gray(24)),
+                    ..egui::Visuals::dark()
+                },
             };
             let (selection, text) = match theme {
                 egui::Theme::Light => (Color32::from_gray(205), Color32::from_gray(20)),

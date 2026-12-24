@@ -1011,3 +1011,26 @@ fn fresh_manifest_profiles_can_be_added_without_changing_on_open() {
     assert_eq!(value["profiles"]["dev"]["settings"]["log_level"], "");
     assert!(value["profiles"].get("prod").is_none());
 }
+
+#[test]
+fn external_layer_import_is_visible_and_inert() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio.core.create_project(
+        dir.path().join("example"),
+        "Example".into(),
+        Template::Empty,
+    );
+    finish_work(&mut studio);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Project actions"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(
+        &ctx,
+        text_position(&output, "Import External Layer…"),
+        &mut draw,
+    );
+    assert!(!studio.managed.pending());
+    assert!(!studio.core.state().busy);
+}

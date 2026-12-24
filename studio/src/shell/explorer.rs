@@ -92,6 +92,8 @@ impl Explorer {
                                 ui.close();
                             }
                         }
+                        ui.add_enabled(false, egui::Button::new("Import External Layer…"))
+                            .on_disabled_hover_text("External layer import is unavailable. Create a local layer instead.");
                         if ui
                             .add_enabled(
                                 core.can_undo_configuration(),

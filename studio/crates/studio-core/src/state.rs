@@ -17,6 +17,16 @@ pub enum Command {
     ResetPreferences,
     ClearRecents,
     ValidateProject,
+    BuildImage,
+    BuildSdk,
+    BuildImageAndSdk,
+    CleanSelected,
+    CleanProject,
+    RebuildProject,
+    BuildHistory,
+    BuildArtifacts,
+    CancelBuild,
+    ForceStopBuild,
     Cancel,
     ToggleTheme,
     About,
@@ -26,7 +36,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 30] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
@@ -41,6 +51,16 @@ impl Command {
         Self::ResetPreferences,
         Self::ClearRecents,
         Self::ValidateProject,
+        Self::BuildImage,
+        Self::BuildSdk,
+        Self::BuildImageAndSdk,
+        Self::CleanSelected,
+        Self::CleanProject,
+        Self::RebuildProject,
+        Self::BuildHistory,
+        Self::BuildArtifacts,
+        Self::CancelBuild,
+        Self::ForceStopBuild,
         Self::Cancel,
         Self::ToggleTheme,
         Self::About,
@@ -65,6 +85,16 @@ impl Command {
             Self::ResetPreferences => "Reset Preferences",
             Self::ClearRecents => "Clear Recent Projects",
             Self::ValidateProject => "Validate Project",
+            Self::BuildImage => "Build Image",
+            Self::BuildSdk => "Build SDK",
+            Self::BuildImageAndSdk => "Build Image and SDK",
+            Self::CleanSelected => "Clean Selected Targets",
+            Self::CleanProject => "Clean Project",
+            Self::RebuildProject => "Rebuild Project",
+            Self::BuildHistory => "Build History",
+            Self::BuildArtifacts => "Build Artifacts",
+            Self::CancelBuild => "Cancel Build",
+            Self::ForceStopBuild => "Force Stop Build",
             Self::Cancel => "Cancel",
             Self::ToggleTheme => "Toggle Theme",
             Self::About => "About Mosaic Studio",
@@ -118,6 +148,7 @@ pub enum Effect {
 }
 
 pub struct State {
+    pub build: crate::build::BuildState,
     pub theme: Theme,
     pub advanced: bool,
     pub busy: bool,
@@ -135,6 +166,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            build: crate::build::BuildState::default(),
             theme: Theme::System,
             advanced: false,
             busy: false,
@@ -158,7 +190,52 @@ impl State {
 
     pub fn availability(&self, command: Command) -> Availability {
         match command {
+            Command::CancelBuild
+                if self
+                    .build
+                    .active
+                    .as_ref()
+                    .is_some_and(|job| !job.cancelling) =>
+            {
+                Availability::Enabled
+            }
+            Command::ForceStopBuild
+                if self.build.active.as_ref().is_some_and(|job| job.cancelling) =>
+            {
+                Availability::Enabled
+            }
             _ if self.stopping => Availability::Disabled("Studio is shutting down"),
+            Command::CloseTab | Command::SaveFile | Command::Undo | Command::Redo
+                if self.build.active.is_some() =>
+            {
+                Availability::Disabled("The project is building")
+            }
+            Command::BuildHistory | Command::BuildArtifacts if self.project.is_none() => {
+                Availability::Disabled("No project is open")
+            }
+            Command::BuildImage
+            | Command::BuildSdk
+            | Command::BuildImageAndSdk
+            | Command::CleanSelected
+            | Command::CleanProject
+            | Command::RebuildProject
+                if self.project.is_none() =>
+            {
+                Availability::Disabled("No project is open")
+            }
+            Command::BuildImage
+            | Command::BuildSdk
+            | Command::BuildImageAndSdk
+            | Command::CleanSelected
+            | Command::CleanProject
+            | Command::RebuildProject
+                if self.busy || self.task.is_some() || self.build.active.is_some() =>
+            {
+                Availability::Disabled("Another operation is in progress")
+            }
+            Command::CancelBuild | Command::ForceStopBuild => {
+                Availability::Disabled("No matching build operation")
+            }
             Command::NewProject | Command::NewExample | Command::OpenProject
                 if self.project.is_some() =>
             {
@@ -188,7 +265,9 @@ impl State {
             {
                 Availability::Disabled("Another operation is in progress")
             }
-            Command::ToggleDetails if self.project.is_some() && self.busy => {
+            Command::ToggleDetails
+                if self.project.is_some() && self.busy && self.build.active.is_none() =>
+            {
                 Availability::Disabled("Another operation is in progress")
             }
             Command::ClearRecents if self.recents.is_empty() => {
@@ -221,6 +300,15 @@ impl State {
             Command::NewExample => Some(Effect::NewProject { example: true }),
             Command::Settings => Some(Effect::Settings),
             Command::Documentation => Some(Effect::Documentation),
+            Command::BuildHistory | Command::BuildArtifacts => None,
+            Command::BuildImage
+            | Command::BuildSdk
+            | Command::BuildImageAndSdk
+            | Command::CleanSelected
+            | Command::CleanProject
+            | Command::RebuildProject
+            | Command::CancelBuild
+            | Command::ForceStopBuild => None,
             Command::OpenProject
             | Command::CloseProject
             | Command::ClearRecents
@@ -268,6 +356,10 @@ impl State {
         if !selected {
             return None;
         }
+        Some(self.start_validation())
+    }
+
+    pub(crate) fn start_validation(&mut self) -> TaskId {
         let id = TaskId {
             session: self.session,
             task: self.allocate(),
@@ -277,7 +369,7 @@ impl State {
             id,
             progress: "Validating project".into(),
         });
-        Some(id)
+        id
     }
 
     pub(crate) fn progress(&mut self, id: TaskId, message: String) {

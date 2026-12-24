@@ -1,12 +1,13 @@
 use super::{SHORTCUTS, Studio};
 use eframe::egui;
-use studio_core::{Command, Theme};
+use studio_core::{BuildSettings, Command, Theme};
 
 #[derive(Default)]
 pub(super) struct Settings {
     query: String,
     confirmation: Option<Command>,
     focused: bool,
+    build: Option<BuildSettings>,
 }
 
 impl Settings {
@@ -25,6 +26,10 @@ impl Studio {
         let mut close = false;
         let mut theme = self.core.state().theme;
         let mut advanced = self.core.state().advanced;
+        let build = settings
+            .build
+            .get_or_insert_with(|| self.core.state().build.settings.clone());
+        let mut save_build = None;
         let modal = egui::Modal::new(egui::Id::new("settings")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 500.0));
             ui.horizontal(|ui| {
@@ -122,11 +127,35 @@ impl Studio {
                         ui.heading("About");
                         self.about_content(ui);
                     }
+                    if matches("build jobs parallelism docker image source published builder storage log retention history") {
+                        matched = true;
+                        ui.heading("Build");
+                        ui.add_enabled_ui(writable, |ui| {
+                            let mut jobs = build.jobs.unwrap_or(0);
+                            ui.horizontal(|ui| {
+                                ui.label("Parallel jobs");
+                                if ui.add(egui::DragValue::new(&mut jobs).range(0..=1024)).changed() {
+                                    build.jobs = (jobs != 0).then_some(jobs);
+                                }
+                                ui.weak("0 uses the builder default");
+                            });
+                            ui.heading("Docker");
+                            ui.radio_value(&mut build.source, false, "Published builder image");
+                            ui.radio_value(&mut build.source, true, "Build from framework source");
+                            ui.add_enabled(!build.source, egui::TextEdit::singleline(&mut build.image).hint_text("Builder image"));
+                            ui.heading("Storage");
+                            ui.horizontal(|ui| {
+                                ui.label("Retained build logs");
+                                ui.add(egui::DragValue::new(&mut build.log_limit).range(1..=500));
+                            });
+                            if ui.add_enabled(*build != self.core.state().build.settings, egui::Button::new("Save Build Settings")).clicked() {
+                                save_build = Some(build.clone());
+                            }
+                        });
+                        ui.add_space(10.0);
+                    }
                     for (section, message) in [
                         ("Editor", "Source tabs use a monospaced font and manual saving."),
-                        ("Build", "Build preferences will be available with image builds."),
-                        ("Docker", "Docker configuration will be available with image builds."),
-                        ("Storage", "Build history and log storage preferences will be available with image builds."),
                         ("Devices", "Device preferences will be available with device discovery."),
                     ] {
                         if matches(&format!("{} {}", section.to_lowercase(), message.to_lowercase())) {
@@ -146,6 +175,9 @@ impl Studio {
         }
         if advanced != self.core.state().advanced {
             self.core.set_advanced(advanced);
+        }
+        if let Some(build) = save_build {
+            self.core.set_build_settings(build);
         }
         if let Some(command) = chosen {
             self.core.execute(command);

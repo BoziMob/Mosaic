@@ -4,6 +4,8 @@ use eframe::egui::{self, ViewportCommand};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Quit {
     Idle,
+    ConfirmBuild,
+    StoppingBuild,
     Saving,
     Failed,
     Closing,
@@ -13,6 +15,12 @@ impl Studio {
     pub(super) fn handle_close_request(&mut self, ctx: &egui::Context) {
         let requested = ctx.input(|input| input.viewport().close_requested());
         match self.quit {
+            Quit::Idle
+                if requested && (self.core.build_close_confirmation() || self.build.locked()) =>
+            {
+                self.quit = Quit::ConfirmBuild;
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
             Quit::Idle if requested => {
                 if self.forms.dirty_count() > 0 {
                     self.editor.request_close_dirty(CloseTarget::Window);
@@ -21,6 +29,19 @@ impl Studio {
                     self.start_shutdown(ctx);
                 } else {
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                }
+            }
+            Quit::StoppingBuild => {
+                if requested {
+                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                }
+                if !self.core.state().busy && !self.editor.writing() {
+                    self.quit = Quit::Idle;
+                    if self.forms.dirty_count() > 0 {
+                        self.editor.request_close_dirty(CloseTarget::Window);
+                    } else if self.editor.request_close(CloseTarget::Window) {
+                        self.start_shutdown(ctx);
+                    }
                 }
             }
             Quit::Saving if !self.core.state().shutting_down() => {
@@ -37,7 +58,7 @@ impl Studio {
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 }
             }
-            Quit::Failed if requested => {
+            Quit::ConfirmBuild | Quit::Failed if requested => {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             }
             _ => {}
@@ -54,6 +75,26 @@ impl Studio {
     }
 
     pub(super) fn quit_recovery(&mut self, ctx: &egui::Context) {
+        if self.quit == Quit::ConfirmBuild {
+            let mut stop = false;
+            let mut cancel = false;
+            let response = egui::Modal::new(egui::Id::new("close-during-build")).show(ctx, |ui| {
+                ui.heading("Stop Build and Close?");
+                ui.label("Closing Studio stops the local build and saves the workspace.");
+                ui.horizontal(|ui| {
+                    cancel = ui.button("Keep Studio Open").clicked();
+                    stop = ui.button("Stop and Close").clicked();
+                });
+            });
+            if stop {
+                self.build.cancel_preparation();
+                self.core.execute(studio_core::Command::CancelBuild);
+                self.quit = Quit::StoppingBuild;
+            } else if cancel || response.should_close() {
+                self.quit = Quit::Idle;
+            }
+            return;
+        }
         if self.quit != Quit::Failed {
             return;
         }

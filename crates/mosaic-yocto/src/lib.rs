@@ -3,7 +3,7 @@
 mod builder;
 mod render;
 mod replace;
-pub use builder::{configure, stage_images};
+pub use builder::{configure, stage_images, stage_sdk};
 
 use std::path::Path;
 

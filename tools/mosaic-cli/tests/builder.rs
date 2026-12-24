@@ -33,6 +33,16 @@ printf 'invocation\n' >> "$MOSAIC_BUILD_DIR/invocations"
 printf '%s\n' "$@" >> "$MOSAIC_BUILD_DIR/calls"
 [ "${FAIL_BUILD:-}" != 1 ] || exit 1
 for arg in "$@"; do
+    case "$arg" in
+        *:do_populate_sdk)
+            config=${arg#mc:}
+            config=${config%:mosaic-image:do_populate_sdk}
+            dir="tmp-$config/deploy/sdk"
+            mkdir -p "$dir"
+            printf sdk > "$dir/toolchain.sh"
+            continue
+            ;;
+    esac
     config=${arg#mc:}
     config=${config%:mosaic-image}
     dir="tmp-$config/deploy/images/test-machine"
@@ -49,9 +59,16 @@ done
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let invoke = |project: &Path, fail: bool, variant: bool| {
+    let invoke = |project: &Path, fail: bool, variant: bool, kind: &str| {
         let mut command = Command::new(cli);
-        command.args(["project", "build-internal", "--profile", "dev"]);
+        command.args([
+            "project",
+            "build-internal",
+            "--profile",
+            "dev",
+            "--kind",
+            kind,
+        ]);
         if variant {
             command.args(["--variant", "minimal"]);
         }
@@ -66,7 +83,7 @@ done
             .output()
             .unwrap()
     };
-    let result = invoke(&project, false, false);
+    let result = invoke(&project, false, false, "image");
     assert!(result.status.success(), "{:?}", result);
     assert_eq!(
         fs::read_to_string(build.join("calls")).unwrap(),
@@ -87,6 +104,16 @@ done
             b"image"
         );
     }
+    let combined = invoke(&project, false, false, "both");
+    assert!(combined.status.success(), "{combined:?}");
+    let calls = fs::read_to_string(build.join("calls")).unwrap();
+    assert!(calls.ends_with("mc:qemu-dev:mosaic-image\nmc:qemu-dev:mosaic-image:do_populate_sdk\nmc:stm32mp135f-dk-dev:mosaic-image\nmc:stm32mp135f-dk-dev:mosaic-image:do_populate_sdk\n"));
+    for target in ["qemu", "stm32mp135f-dk"] {
+        assert_eq!(
+            fs::read(export.join(target).join("sdk/toolchain.sh")).unwrap(),
+            b"sdk"
+        );
+    }
     let recipe = build.join("generated/meta-mosaic-apps/recipes-apps/mosaic-app-hello-application/mosaic-app-hello-application_0.1.0.bb");
     assert!(recipe.is_file());
     fs::create_dir(project.join("variants")).unwrap();
@@ -95,9 +122,9 @@ done
         r#"{"schema_version":1,"bundles":[]}"#,
     )
     .unwrap();
-    assert!(invoke(&project, false, true).status.success());
+    assert!(invoke(&project, false, true, "image").status.success());
     assert!(!recipe.exists());
-    assert!(!invoke(&project, true, false).status.success());
+    assert!(!invoke(&project, true, false, "image").status.success());
     let empty = root.join("empty");
     assert!(
         Command::new(cli)
@@ -107,6 +134,6 @@ done
             .unwrap()
             .success()
     );
-    let result = invoke(&empty, false, false);
+    let result = invoke(&empty, false, false, "image");
     assert!(result.status.success(), "{:?}", result);
 }

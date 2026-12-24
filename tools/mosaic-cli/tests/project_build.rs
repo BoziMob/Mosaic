@@ -43,7 +43,12 @@ elif args and args[0] == "compose" and "--name" in args:
         if arg == "--target" and args[i + 1] != os.environ.get("FAKE_SKIP_TARGET"):
             target = pathlib.Path(mount["source"]) / args[i + 1]
             target.mkdir(parents=True)
-            (target / "image.wic").write_text(os.environ.get("FAKE_IMAGE", "first"))
+            kind = args[args.index("--kind") + 1] if "--kind" in args else "image"
+            if kind != "sdk":
+                (target / "image.wic").write_text(os.environ.get("FAKE_IMAGE", "first"))
+            if kind != "image":
+                (target / "sdk").mkdir()
+                (target / "sdk" / "toolchain.sh").write_text(os.environ.get("FAKE_IMAGE", "first"))
     print("BitBake completed")
 elif args[:1] == ["info"]:
     print("fake Docker")
@@ -205,7 +210,7 @@ fn builds_and_cleans_same_named_projects_independently() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|arg| arg == "--name")
+                .any(|arg| arg.as_str().is_some_and(|s| s.starts_with("mosaic-job-")))
         })
         .collect();
     assert_eq!(runs.len(), 2);
@@ -494,4 +499,127 @@ fn selected_draft_is_rejected_before_docker_but_can_be_opened() {
     assert!(!build.status.success());
     assert!(String::from_utf8_lossy(&build.stdout).contains("incomplete draft"));
     assert!(!fixture.root.join("calls").exists());
+}
+
+#[test]
+fn sdk_and_combined_builds_preserve_independent_exports() {
+    let fixture = Fixture::new();
+    let project = fixture.project("sdk");
+    let build = |kind: &str, contents: &str| {
+        build_command(&fixture, &project)
+            .args(["--kind", kind, "--target", "qemu"])
+            .env("FAKE_IMAGE", contents)
+            .output()
+            .unwrap()
+    };
+    assert_success(&build("image", "image"));
+    assert_success(&build("sdk", "sdk"));
+    let base = project.join("build/artifacts/base/qemu");
+    assert_eq!(
+        fs::read_to_string(base.join("dev/image.wic")).unwrap(),
+        "image"
+    );
+    assert_eq!(
+        fs::read_to_string(base.join("dev-sdk/toolchain.sh")).unwrap(),
+        "sdk"
+    );
+    assert_success(&build("both", "combined"));
+    assert_eq!(
+        fs::read_to_string(base.join("dev/image.wic")).unwrap(),
+        "combined"
+    );
+    assert_eq!(
+        fs::read_to_string(base.join("dev-sdk/toolchain.sh")).unwrap(),
+        "combined"
+    );
+}
+
+#[test]
+fn project_clean_removes_only_its_workspaces_and_keeps_exports() {
+    let fixture = Fixture::new();
+    let first = fixture.project("one");
+    let second = fixture.project("two");
+    for project in [&first, &second] {
+        assert_success(&build_command(&fixture, project).output().unwrap());
+    }
+    assert_success(
+        &fixture
+            .command()
+            .args(["project", "clean"])
+            .arg(&first)
+            .args(["--scope", "project"])
+            .output()
+            .unwrap(),
+    );
+    let volumes: Vec<String> =
+        serde_json::from_str(&fs::read_to_string(fixture.root.join("volumes")).unwrap()).unwrap();
+    assert_eq!(
+        volumes
+            .iter()
+            .filter(|v| v.starts_with("mosaic-build-"))
+            .count(),
+        1
+    );
+    assert!(
+        first
+            .join("build/artifacts/base/qemu/dev/image.wic")
+            .is_file()
+    );
+    assert!(
+        second
+            .join("build/artifacts/base/qemu/dev/image.wic")
+            .is_file()
+    );
+}
+
+#[test]
+fn selected_clean_and_rebuild_only_clear_requested_target() {
+    let fixture = Fixture::new();
+    let project = fixture.project("selected");
+    assert_success(&build_command(&fixture, &project).output().unwrap());
+    assert_success(
+        &fixture
+            .command()
+            .args(["project", "rebuild"])
+            .arg(&project)
+            .args(["--target", "qemu", "--image", "custom-builder:1"])
+            .output()
+            .unwrap(),
+    );
+    let calls = fixture.calls();
+    let clean = calls
+        .iter()
+        .find(|call| {
+            call["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|arg| arg.as_str().is_some_and(|s| s.starts_with("mosaic-clean-")))
+        })
+        .unwrap();
+    let args = clean["args"].as_array().unwrap();
+    assert!(args.iter().any(|arg| arg == "/build/tmp-qemu-dev"));
+    assert!(args.iter().any(|arg| arg == "custom-builder:1"));
+    assert!(!args.iter().any(|arg| arg == "/build/tmp-raspberrypi-dev"));
+    assert!(
+        project
+            .join("build/artifacts/base/raspberrypi/dev/image.wic")
+            .is_file()
+    );
+    assert_success(
+        &fixture
+            .command()
+            .args(["project", "clean"])
+            .arg(&project)
+            .args(["--target", "qemu", "--image", "other-builder:2"])
+            .output()
+            .unwrap(),
+    );
+    assert!(fixture.calls().iter().any(|call| {
+        call["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|arg| arg == "other-builder:2")
+    }));
 }

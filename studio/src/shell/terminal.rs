@@ -1,11 +1,11 @@
-use super::onboarding::validation_result;
+use super::{build::BuildPanel, onboarding::validation_result};
 use eframe::egui::{self, RichText};
 use std::{
     thread,
     time::{Duration, Instant},
 };
 use studio_core::{
-    ProjectSession, ValidationResult, Workspace,
+    Workspace,
     terminal::{Input, Session, Shell, Status},
 };
 
@@ -13,6 +13,7 @@ use studio_core::{
 enum Tab {
     #[default]
     Validation,
+    Builds,
     Host,
     Builder,
 }
@@ -26,6 +27,21 @@ pub(super) struct Terminals {
 }
 
 impl Terminals {
+    pub(super) fn builder_active(&self) -> bool {
+        self.builder
+            .session
+            .as_ref()
+            .is_some_and(|session| session.status().active())
+    }
+
+    pub(super) fn show_validation(&mut self) {
+        self.tab = Tab::Validation;
+    }
+
+    pub(super) fn show_build(&mut self) {
+        self.tab = Tab::Builds;
+    }
+
     pub(super) fn sync_project(&mut self, project: Option<u64>) {
         if self.project != project {
             self.project = project;
@@ -53,17 +69,24 @@ impl Terminals {
     pub(super) fn show(
         &mut self,
         ui: &mut egui::Ui,
-        project: &ProjectSession,
         workspace: &Workspace,
-        validation: Option<&ValidationResult>,
-    ) {
+        builds: &mut BuildPanel,
+        core: &studio_core::Core,
+        builder_available: bool,
+    ) -> Option<i64> {
+        let project = core.state().project.as_ref().expect("open project");
+        let validation = core.state().result.as_ref();
+        ui.add_space(5.5);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Validation, "Validation");
+            ui.selectable_value(&mut self.tab, Tab::Builds, "Builds");
             ui.selectable_value(&mut self.tab, Tab::Host, "Host Terminal");
             ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal");
         });
+        ui.add_space(1.5);
         ui.separator();
         match self.tab {
+            Tab::Builds => return builds.show(ui, core),
             Tab::Validation => {
                 egui::ScrollArea::vertical()
                     .show(ui, |ui| {
@@ -74,18 +97,19 @@ impl Terminals {
             }
             Tab::Host => self
                 .host
-                .show(ui, "host", || Shell::Host(project.root.clone())),
-            Tab::Builder => self.builder.show(ui, "builder", || {
+                .show(ui, "host", true, || Shell::Host(project.root.clone())),
+            Tab::Builder => self.builder.show(ui, "builder", builder_available, || {
                 Shell::Builder(
                     project.root.clone(),
                     studio_core::Selection {
-                        variant: None,
+                        variant: workspace.variant.clone(),
                         profile: workspace.profile,
                         targets: workspace.targets.clone(),
                     },
                 )
             }),
         }
+        None
     }
 }
 
@@ -109,7 +133,13 @@ impl Terminal {
         self.focus_input = false;
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, id: &str, shell: impl FnOnce() -> Shell) {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        can_start: bool,
+        shell: impl FnOnce() -> Shell,
+    ) {
         if self.retiring {
             if self
                 .session
@@ -146,7 +176,11 @@ impl Terminal {
                     }
                     _ => {}
                 }
-            } else if ui.button("Start Shell").clicked() {
+            } else if ui
+                .add_enabled(can_start, egui::Button::new("Start Shell"))
+                .on_disabled_hover_text("Stop the build before starting the builder terminal.")
+                .clicked()
+            {
                 self.error = None;
                 self.input.clear();
                 let ctx = ui.ctx().clone();

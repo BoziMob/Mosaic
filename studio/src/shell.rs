@@ -7,6 +7,7 @@ use std::{
 };
 use studio_core::{Command, Core, Effect, TaskStatus, Theme};
 
+mod build;
 mod editor;
 mod explorer;
 mod forms;
@@ -106,6 +107,8 @@ pub(crate) struct Studio {
     forms: forms::Forms,
     managed: managed::Managed,
     terminals: terminal::Terminals,
+    build: build::BuildUi,
+    pending_command: Option<Command>,
 }
 
 impl Studio {
@@ -141,10 +144,38 @@ impl Studio {
             forms: forms::Forms::default(),
             managed: managed::Managed::default(),
             terminals: terminal::Terminals::default(),
+            build: build::BuildUi::default(),
+            pending_command: None,
         }
     }
 
     fn availability(&self, command: Command) -> studio_core::Availability {
+        if build::action(command).is_some() && self.terminals.builder_active() {
+            return studio_core::Availability::Disabled(
+                "Stop the Builder Terminal before building",
+            );
+        }
+        if command == Command::CloseProject
+            && (self.build.locked() || self.core.build_close_confirmation())
+            && !self.core.state().shutting_down()
+        {
+            return studio_core::Availability::Enabled;
+        }
+        if self.build.locked()
+            && (build::action(command).is_some()
+                || matches!(
+                    command,
+                    Command::CloseProject
+                        | Command::CloseTab
+                        | Command::SaveFile
+                        | Command::Undo
+                        | Command::Redo
+                        | Command::FindInProject
+                        | Command::ValidateProject
+                ))
+        {
+            return studio_core::Availability::Disabled("Preparing build");
+        }
         let availability = self.core.availability(command);
         if !availability.is_enabled() {
             return availability;
@@ -184,7 +215,14 @@ impl Studio {
     }
 
     fn dispatch(&mut self, command: Command, ctx: &egui::Context, frame: &eframe::Frame) {
-        if !self.availability(command).is_enabled() || self.editor_command(command) {
+        if command == Command::CancelBuild && self.build.locked() {
+            self.build.cancel_preparation();
+            return;
+        }
+        if !self.availability(command).is_enabled()
+            || self.build_command(command)
+            || self.editor_command(command)
+        {
             return;
         }
         if matches!(command, Command::ResetPreferences | Command::ClearRecents) {
@@ -195,6 +233,10 @@ impl Studio {
         }
         if command == Command::Cancel {
             self.picker = None;
+        }
+        if command == Command::ValidateProject && self.core.state().project.is_some() {
+            self.terminals.show_validation();
+            self.show_details();
         }
         match self.core.execute(command) {
             Some(Effect::PickProject { request }) => {
@@ -236,14 +278,21 @@ impl Studio {
 
     fn command_button(&self, ui: &mut egui::Ui, command: Command, label: &str) -> bool {
         let shortcut = shortcut_label(ui.ctx(), command);
-        command_row(ui, command, self.availability(command), label, |button| {
+        let response = command_row(ui, command, self.availability(command), label, |button| {
             if let Some(shortcut) = shortcut {
                 button.shortcut_text(shortcut)
             } else {
                 button
             }
-        })
-        .clicked()
+        });
+        let response = if let Some(preview) =
+            build::action(command).and_then(|action| self.core.preview_build_command(action))
+        {
+            response.on_hover_text(preview)
+        } else {
+            response
+        };
+        response.clicked()
     }
 
     fn menu(&self, ctx: &egui::Context) -> Option<Command> {
@@ -300,6 +349,34 @@ impl Studio {
                                 }
                             }
                         });
+                        ui.menu_button("Build", |ui| {
+                            for command in [
+                                Command::BuildImage,
+                                Command::BuildSdk,
+                                Command::BuildImageAndSdk,
+                                Command::ValidateProject,
+                                Command::CleanSelected,
+                                Command::CleanProject,
+                                Command::RebuildProject,
+                                Command::BuildHistory,
+                                Command::BuildArtifacts,
+                                Command::CancelBuild,
+                                Command::ForceStopBuild,
+                            ] {
+                                if matches!(
+                                    command,
+                                    Command::BuildSdk
+                                        | Command::CleanSelected
+                                        | Command::CancelBuild
+                                ) {
+                                    ui.separator();
+                                }
+                                if self.command_button(ui, command, command.title()) {
+                                    chosen = Some(command);
+                                    ui.close();
+                                }
+                            }
+                        });
                         ui.menu_button("Help", |ui| {
                             for command in [Command::Documentation, Command::About] {
                                 if self.command_button(ui, command, command.title()) {
@@ -320,20 +397,43 @@ impl Studio {
         let mut chosen = None;
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                match &self.core.state().task {
-                    Some(TaskStatus::Picking { .. }) => {
-                        ui.label("Choosing project");
+                if let Some(active) = &self.core.state().build.active {
+                    ui.spinner();
+                    ui.label(&active.phase);
+                    if let Some(percent) = active.percent {
+                        ui.add(
+                            egui::ProgressBar::new(f32::from(percent) / 100.0).show_percentage(),
+                        );
                     }
-                    Some(TaskStatus::Running { progress, .. }) => {
-                        ui.spinner();
-                        ui.label(progress);
+                    for command in [Command::CancelBuild, Command::ForceStopBuild] {
+                        if self.core.availability(command).is_enabled()
+                            && self.command_button(ui, command, command.title())
+                        {
+                            chosen = Some(command);
+                        }
                     }
-                    None if self.core.state().busy => {
-                        ui.spinner();
-                        ui.label("Working…");
+                } else if self.build.locked() {
+                    ui.spinner();
+                    ui.label("Saving drafts before build");
+                    if ui.button("Cancel preparation").clicked() {
+                        chosen = Some(Command::CancelBuild);
                     }
-                    None => {
-                        ui.label("Ready");
+                } else {
+                    match &self.core.state().task {
+                        Some(TaskStatus::Picking { .. }) => {
+                            ui.label("Choosing project");
+                        }
+                        Some(TaskStatus::Running { progress, .. }) => {
+                            ui.spinner();
+                            ui.label(progress);
+                        }
+                        None if self.core.state().busy => {
+                            ui.spinner();
+                            ui.label("Working…");
+                        }
+                        None => {
+                            ui.label("Ready");
+                        }
                     }
                 }
                 ui.separator();
@@ -412,7 +512,7 @@ impl Studio {
     }
 
     fn keyboard(&self, ctx: &egui::Context) -> Option<Command> {
-        if self.quit == shutdown::Quit::Failed
+        if self.quit != shutdown::Quit::Idle
             || self.editor.close_pending()
             || self.editor.search_open()
             || self.about
@@ -486,6 +586,7 @@ impl eframe::App for Studio {
         }
         self.core.drain();
         self.editor.update(&mut self.core);
+        self.advance_build();
         self.handle_close_request(ctx);
         self.core
             .set_system_dark(ctx.system_theme() == Some(egui::Theme::Dark));
@@ -504,6 +605,10 @@ impl eframe::App for Studio {
                 egui::Theme::Light => (Color32::from_gray(205), Color32::from_gray(20)),
                 egui::Theme::Dark => (Color32::from_gray(75), Color32::WHITE),
             };
+            visuals.error_fg_color = match theme {
+                egui::Theme::Light => Color32::from_rgb(164, 66, 66),
+                egui::Theme::Dark => Color32::from_rgb(229, 139, 139),
+            };
             visuals.selection.bg_fill = selection;
             visuals.selection.stroke = egui::Stroke::new(1.0_f32, text);
             visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
@@ -520,11 +625,15 @@ impl eframe::App for Studio {
             self.dispatch(command, ctx, frame);
         }
         self.error_bar(ctx);
+        self.build_notice(ctx);
         let state = self.core.state();
         self.terminals
             .sync_project(state.project.as_ref().map(|_| state.session));
         if self.core.state().project.is_some() {
             self.workspace(ctx);
+            if let Some(command) = self.pending_command.take() {
+                self.dispatch(command, ctx, frame);
+            }
         } else if let Some(action) = self.welcome(ctx) {
             match action {
                 onboarding::WelcomeAction::Command(command) => self.dispatch(command, ctx, frame),
@@ -540,6 +649,7 @@ impl eframe::App for Studio {
         self.creation(ctx, frame);
         self.managed.show(ctx, &mut self.core);
         self.settings(ctx);
+        self.build_dialogs(ctx);
         self.about(ctx);
         if let Some(command) = self.palette(ctx) {
             self.dispatch(command, ctx, frame);

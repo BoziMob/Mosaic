@@ -10,6 +10,10 @@ use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
 };
 
 pub const DEFAULT_IMAGE: &str = "ghcr.io/bozimob/mosaic-builder:0.1.0";
@@ -23,7 +27,38 @@ pub enum BuildEvent {
     Progress { phase: String, percent: Option<u8> },
     Log { line: String, stderr: bool },
     Published { targets: Vec<String> },
+    Cancelled,
     Failed { phase: String, message: String },
+}
+
+/// The artifacts requested in one multiconfig invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildKind {
+    Image,
+    Sdk,
+    ImageAndSdk,
+}
+
+/// Cooperative cancellation for the owned local build.
+#[derive(Debug, Clone, Default)]
+pub struct CancellationToken(Arc<AtomicU8>);
+
+impl CancellationToken {
+    pub fn cancel(&self) {
+        self.0.fetch_max(1, Ordering::Release);
+    }
+
+    pub fn force(&self) {
+        self.0.store(2, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+
+    pub(crate) fn forced(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 2
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -35,10 +70,89 @@ pub struct BuildOptions {
     pub image: String,
 }
 
+impl BuildKind {
+    pub fn argument(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Sdk => "sdk",
+            Self::ImageAndSdk => "both",
+        }
+    }
+}
+
+impl BuildOptions {
+    /// Render an equivalent command for a POSIX shell.
+    pub fn command(&self, kind: BuildKind, rebuild: bool) -> String {
+        fn quote(value: &str) -> String {
+            format!("'{}'", value.replace('\'', "'\\''"))
+        }
+        let mut args = vec![
+            "mosaic project".to_owned(),
+            if rebuild {
+                "rebuild".into()
+            } else {
+                "build".into()
+            },
+            quote(&self.project.to_string_lossy()),
+            "--profile".into(),
+            match self.selection.profile {
+                Profile::Dev => "dev",
+                Profile::Prod => "prod",
+            }
+            .into(),
+        ];
+        if let Some(variant) = &self.selection.variant {
+            args.extend(["--variant".into(), quote(variant)]);
+        }
+        for target in &self.selection.targets {
+            args.extend(["--target".into(), quote(target)]);
+        }
+        if let Some(jobs) = self.jobs {
+            args.extend(["--jobs".into(), jobs.to_string()]);
+        }
+        if self.source {
+            args.push("--source".into());
+        } else if self.image != DEFAULT_IMAGE {
+            args.extend(["--image".into(), quote(&self.image)]);
+        }
+        if kind != BuildKind::Image {
+            args.extend(["--kind".into(), kind.argument().into()]);
+        }
+        args.join(" ")
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Backend {
     framework: PathBuf,
     docker: PathBuf,
+}
+
+fn validate_build(root: &Path, selection: &Selection) -> Result<mosaic_project::ResolvedProject> {
+    let (resolved, manifests) = mosaic_project::open_with_manifests(root, selection)?;
+    for manifest in manifests
+        .iter()
+        .filter(|m| resolved.bundles.iter().any(|id| id == m.id()))
+    {
+        ensure!(
+            !manifest.is_draft(),
+            "bundle {} is an incomplete draft",
+            manifest.id()
+        );
+        for reference in manifest.service_refs() {
+            let owner = manifests
+                .iter()
+                .find(|m| m.id() == reference.bundle())
+                .context("referenced service owner does not exist")?;
+            ensure!(
+                owner.enabled() && (resolved.profile != Profile::Prod || owner.include_in_prod()),
+                "bundle {} references ineligible bundle {}",
+                manifest.id(),
+                owner.id()
+            );
+        }
+    }
+    Ok(resolved)
 }
 
 impl Backend {
@@ -117,49 +231,68 @@ impl Backend {
         Ok(())
     }
 
-    pub fn build(&self, options: &BuildOptions, mut emit: impl FnMut(BuildEvent)) -> Result<()> {
+    pub fn build(&self, options: &BuildOptions, emit: impl FnMut(BuildEvent)) -> Result<()> {
+        self.execute(
+            options,
+            BuildKind::Image,
+            &CancellationToken::default(),
+            emit,
+        )
+    }
+
+    /// Execute one local job, retaining prior exports on failure or cancellation.
+    pub fn execute(
+        &self,
+        options: &BuildOptions,
+        kind: BuildKind,
+        cancel: &CancellationToken,
+        mut emit: impl FnMut(BuildEvent),
+    ) -> Result<()> {
         let mut phase = "build";
-        let result = self.build_impl(options, &mut emit, &mut phase);
+        let result = self.build_impl(options, kind, cancel, &mut emit, &mut phase);
         if let Err(error) = &result {
-            emit(BuildEvent::Failed {
-                phase: phase.into(),
-                message: format!("{error:#}"),
-            });
+            if error.is::<process::Cancelled>() || cancel.is_cancelled() {
+                emit(BuildEvent::Cancelled);
+            } else {
+                emit(BuildEvent::Failed {
+                    phase: phase.into(),
+                    message: format!("{error:#}"),
+                });
+            }
         }
         result
+    }
+
+    pub fn rebuild(
+        &self,
+        options: &BuildOptions,
+        kind: BuildKind,
+        cancel: &CancellationToken,
+        emit: impl FnMut(BuildEvent),
+    ) -> Result<()> {
+        if cancel.is_cancelled() {
+            return self.execute(options, kind, cancel, emit);
+        }
+        ensure!(
+            options.jobs.is_none_or(|n| n > 0),
+            "jobs must be greater than zero"
+        );
+        validate_build(&options.project, &options.selection)?;
+        self.clean_selected_with_options(options, cancel)?;
+        self.execute(options, kind, cancel, emit)
     }
 
     fn build_impl(
         &self,
         options: &BuildOptions,
+        kind: BuildKind,
+        cancel: &CancellationToken,
         emit: &mut impl FnMut(BuildEvent),
         phase: &mut &str,
     ) -> Result<()> {
+        ensure!(!cancel.is_cancelled(), "build cancelled");
         let root = options.project.canonicalize().context("locating project")?;
-        let (resolved, manifests) = mosaic_project::open_with_manifests(&root, &options.selection)?;
-        for manifest in manifests
-            .iter()
-            .filter(|m| resolved.bundles.iter().any(|id| id == m.id()))
-        {
-            ensure!(
-                !manifest.is_draft(),
-                "bundle {} is an incomplete draft",
-                manifest.id()
-            );
-            for reference in manifest.service_refs() {
-                let owner = manifests
-                    .iter()
-                    .find(|m| m.id() == reference.bundle())
-                    .context("referenced service owner does not exist")?;
-                ensure!(
-                    owner.enabled()
-                        && (resolved.profile != Profile::Prod || owner.include_in_prod()),
-                    "bundle {} references ineligible bundle {}",
-                    manifest.id(),
-                    owner.id()
-                );
-            }
-        }
+        let resolved = validate_build(&root, &options.selection)?;
         let _lock = Lock::acquire(&root)?;
         ensure!(
             options.jobs.is_none_or(|n| n > 0),
@@ -191,7 +324,7 @@ impl Backend {
                 phase: "building builder image".into(),
                 percent: None,
             });
-            process::stream(base.arg("build").arg("builder"), emit)?;
+            process::stream(base.arg("build").arg("builder"), emit, cancel, None)?;
         } else if !self
             .docker()
             .args(["image", "inspect", &image])
@@ -203,17 +336,23 @@ impl Backend {
                 phase: "pulling builder image".into(),
                 percent: None,
             });
-            process::stream(base.arg("pull").arg("builder"), emit)
+            process::stream(base.arg("pull").arg("builder"), emit, cancel, None)
                 .context("pulling builder image; use --source to build it from the framework")?;
         }
         self.create_volumes(&storage)?;
         // Named volumes are initially root-owned. Set ownership using the builder image.
         let mut init = self.compose_command(&storage.framework, &compose, &root);
+        let init_name = format!(
+            "mosaic-init-{}",
+            config::digest(stage.path().as_os_str().as_encoded_bytes())
+        );
         init.args([
             "run",
             "-T",
             "--rm",
             "--no-deps",
+            "--name",
+            &init_name,
             "--user",
             "0",
             "--entrypoint",
@@ -222,13 +361,21 @@ impl Backend {
             "-c",
         ])
         .arg(config::init_script(uid, gid));
-        process::stream(&mut init, emit).context("initializing build volumes")?;
+        let initialized =
+            process::stream(&mut init, emit, cancel, Some((&self.docker, &init_name)));
+        if initialized.is_err() {
+            let _ = self.docker().args(["rm", "-f", &init_name]).output();
+        }
+        initialized.context("initializing build volumes")?;
         let mut run = self.compose_command(&storage.framework, &compose, &root);
         let name = format!(
             "mosaic-job-{}",
             config::digest(stage.path().as_os_str().as_encoded_bytes())
         );
         run.args(["run", "-T", "--rm", "--no-deps", "--name", &name, "builder"]);
+        if kind != BuildKind::Image {
+            run.args(["--kind", kind.argument()]);
+        }
         if let Some(variant) = &options.selection.variant {
             run.args(["--variant", variant]);
         }
@@ -249,7 +396,7 @@ impl Backend {
             phase: "building".into(),
             percent: None,
         });
-        let result = process::stream(&mut run, emit);
+        let result = process::stream(&mut run, emit, cancel, Some((&self.docker, &name)));
         // A failed Docker client may leave its container running.
         if result.is_err() {
             let _ = self.docker().args(["rm", "-f", &name]).output();
@@ -267,11 +414,15 @@ impl Backend {
             phase: "exporting".into(),
             percent: None,
         });
+        if cancel.is_cancelled() {
+            return Err(process::Cancelled.into());
+        }
         stage
             .publish(
                 options.selection.variant.as_deref(),
                 options.selection.profile,
                 &resolved.targets,
+                kind,
             )
             .context("exporting build artifacts")?;
         emit(BuildEvent::Published {
@@ -312,6 +463,154 @@ impl Backend {
                 "org.bozimob.mosaic.managed=true",
                 volume,
             ]))?;
+        }
+        Ok(())
+    }
+
+    /// Clear only selected target work directories, keeping exports and shared caches.
+    pub fn clean_selected(&self, project: &Path, selection: &Selection) -> Result<()> {
+        self.clean_selected_with_cancel(project, selection, &CancellationToken::default())
+    }
+
+    pub fn clean_selected_with_cancel(
+        &self,
+        project: &Path,
+        selection: &Selection,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        self.clean_selected_using(project, selection, cancel, None)
+    }
+
+    /// Clean with the same builder image and source selection as a build.
+    pub fn clean_selected_with_options(
+        &self,
+        options: &BuildOptions,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        self.clean_selected_using(&options.project, &options.selection, cancel, Some(options))
+    }
+
+    fn clean_selected_using(
+        &self,
+        project: &Path,
+        selection: &Selection,
+        cancel: &CancellationToken,
+        options: Option<&BuildOptions>,
+    ) -> Result<()> {
+        if cancel.is_cancelled() {
+            return Err(process::Cancelled.into());
+        }
+        let root = project.canonicalize()?;
+        let resolved = mosaic_project::open(&root, selection)?;
+        let _lock = Lock::acquire(&root)?;
+        self.ready()?;
+        let storage = Storage::new(&self.framework, &root, selection, &resolved)?;
+        let names = self.checked(
+            self.docker()
+                .args(["volume", "ls", "--format", "{{.Name}}"]),
+        )?;
+        if !names.lines().any(|name| name == storage.workspace) {
+            return Ok(());
+        }
+        if resolved.targets.len() == resolved.project.targets.len() {
+            process::stream(
+                self.docker().args(["volume", "rm", &storage.workspace]),
+                &mut |_| {},
+                cancel,
+                None,
+            )?;
+            return Ok(());
+        }
+        let local_image = format!(
+            "mosaic-builder-local:{}-{}",
+            mosaic_project::RELEASE,
+            config::digest(storage.framework.as_os_str().as_encoded_bytes())
+        );
+        let image = match options {
+            Some(options) if options.source => local_image,
+            Some(options) => options.image.clone(),
+            None if self
+                .docker()
+                .args(["image", "inspect", &local_image])
+                .output()?
+                .status
+                .success() =>
+            {
+                local_image
+            }
+            None => std::env::var("MOSAIC_BUILDER_IMAGE").unwrap_or_else(|_| DEFAULT_IMAGE.into()),
+        };
+        let marker = tempfile::NamedTempFile::new()?;
+        let name = format!(
+            "mosaic-clean-{}",
+            config::digest(marker.path().as_os_str().as_encoded_bytes())
+        );
+        let mut command = self.docker();
+        command
+            .args([
+                "run", "--rm", "--name", &name, "--pull", "never", "--user", "0", "-v",
+            ])
+            .arg(format!("{}:/build", storage.workspace))
+            .args(["--entrypoint", "/bin/rm", &image, "-rf", "--"]);
+        let profile = match selection.profile {
+            Profile::Dev => "dev",
+            Profile::Prod => "prod",
+        };
+        for target in resolved.targets {
+            command.arg(format!("/build/tmp-{target}-{profile}"));
+        }
+        let result = process::stream(
+            &mut command,
+            &mut |_| {},
+            cancel,
+            Some((&self.docker, &name)),
+        );
+        if result.is_err() {
+            let _ = self.docker().args(["rm", "-f", &name]).output();
+        }
+        result.context("cleaning selected targets using the local builder image")?;
+        Ok(())
+    }
+
+    /// Remove every build workspace belonging to this project location.
+    pub fn clean_project(&self, project: &Path) -> Result<()> {
+        self.clean_project_with_cancel(project, &CancellationToken::default())
+    }
+
+    pub fn clean_project_with_cancel(
+        &self,
+        project: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        if cancel.is_cancelled() {
+            return Err(process::Cancelled.into());
+        }
+        let root = project.canonicalize()?;
+        let _lock = Lock::acquire(&root)?;
+        self.ready()?;
+        let prefix = format!("mosaic-build-{}-", config::project_id(&root));
+        let names = self.checked(self.docker().args([
+            "volume",
+            "ls",
+            "--filter",
+            "label=org.bozimob.mosaic.managed=true",
+            "--format",
+            "{{.Name}}",
+        ]))?;
+        for name in names.lines().filter(|name| {
+            name.strip_prefix(&prefix).is_some_and(|suffix| {
+                suffix.len() == 24
+                    && suffix
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            })
+        }) {
+            process::stream(
+                self.docker().args(["volume", "rm", name]),
+                &mut |_| {},
+                cancel,
+                None,
+            )?;
         }
         Ok(())
     }

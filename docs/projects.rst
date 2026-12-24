@@ -254,3 +254,40 @@ configuration. Run cleanup before moving the project or changing its
 configuration. Add ``--shared-cache`` only when you intend to remove the
 compatible downloads and shared state as well. Other projects using these
 caches will need to fetch and rebuild missing content.
+
+Build kinds and rebuilds
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Image is the default build kind. Use --kind sdk to generate an SDK or
+--kind both to generate an image and SDK in one multiconfig invocation.
+The SDK installer and companion files are exported alongside the image directory
+under <target>/<profile>-sdk/. SDK generation does not install the SDK.
+Run the installer on a compatible Linux host and use the environment setup
+script it installs for external development.
+
+.. code-block:: bash
+
+   mosaic project build kitchen --kind sdk --target qemu
+   mosaic project build kitchen --kind both --target qemu
+   mosaic project rebuild kitchen --kind both --target qemu
+
+Rebuild clears the selected build work directories first. It keeps published
+artifacts and shared caches. A failed or cancelled build leaves the previous
+exports in place. Image and SDK exports can be replaced independently.
+
+Clean only selected targets using repeated --target options. Omitting
+targets cleans the selected configuration. To remove all configurations for
+this project location, use --scope project. Both operations retain
+published artifacts and compatible shared caches.
+
+.. code-block:: bash
+
+   mosaic project clean kitchen --target qemu
+   mosaic project clean kitchen --scope project
+
+Cleaning a subset of targets uses a locally available builder image. Use
+--image to select a custom image or --source to select the locally built
+framework image. The default is the published builder image shown above.
+Project cleanup removes only workspaces belonging to the specified project
+location. Use the explicit --shared-cache option on a selected configuration
+only when other projects can tolerate losing shared downloads and state.

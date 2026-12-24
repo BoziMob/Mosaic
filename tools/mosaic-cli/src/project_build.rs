@@ -1,13 +1,38 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use clap::Args;
-use mosaic_build::{Backend, BuildOptions, DEFAULT_IMAGE};
+use clap::{Args, ValueEnum};
+use mosaic_build::{Backend, BuildKind, BuildOptions, CancellationToken, DEFAULT_IMAGE};
 use mosaic_project::{Profile, Selection};
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(super) enum Kind {
+    Image,
+    Sdk,
+    Both,
+}
+
+impl From<Kind> for BuildKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Image => Self::Image,
+            Kind::Sdk => Self::Sdk,
+            Kind::Both => Self::ImageAndSdk,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(super) enum Scope {
+    Selected,
+    Project,
+}
 
 #[derive(Args)]
 pub(super) struct Build {
     dir: PathBuf,
+    #[arg(long, value_enum, default_value = "image")]
+    kind: Kind,
     #[arg(long)]
     variant: Option<String>,
     #[arg(long, default_value = "dev")]
@@ -25,7 +50,8 @@ pub(super) struct Build {
 }
 
 impl Build {
-    pub(super) fn run(self) -> Result<()> {
+    pub(super) fn run(self, rebuild: bool) -> Result<()> {
+        let kind = self.kind.into();
         let options = BuildOptions {
             project: self.dir,
             selection: Selection {
@@ -37,12 +63,19 @@ impl Build {
             source: self.source,
             image: self.image,
         };
-        Backend::discover()?.build(&options, |event| {
+        let backend = Backend::discover()?;
+        let cancel = CancellationToken::default();
+        let emit = |event| {
             // Each line is an independent event for Studio and other callers.
             if let Ok(json) = serde_json::to_string(&event) {
                 println!("{json}");
             }
-        })
+        };
+        if rebuild {
+            backend.rebuild(&options, kind, &cancel, emit)
+        } else {
+            backend.execute(&options, kind, &cancel, emit)
+        }
     }
 }
 
@@ -53,6 +86,16 @@ pub(super) struct Clean {
     variant: Option<String>,
     #[arg(long, default_value = "dev")]
     profile: Profile,
+    #[arg(long = "target")]
+    targets: Vec<String>,
+    #[arg(long, value_enum, default_value = "selected")]
+    scope: Scope,
+    /// Use this locally available builder image for target cleanup.
+    #[arg(long, conflicts_with = "source")]
+    image: Option<String>,
+    /// Use the locally built framework image for target cleanup.
+    #[arg(long)]
+    source: bool,
     /// Also remove compatible caches shared with other projects.
     #[arg(long)]
     shared_cache: bool,
@@ -63,8 +106,42 @@ impl Clean {
         let selection = Selection {
             variant: self.variant,
             profile: self.profile,
-            targets: vec![],
+            targets: self.targets,
         };
-        Backend::discover()?.clean(&self.dir, &selection, self.shared_cache)
+        let backend = Backend::discover()?;
+        anyhow::ensure!(
+            matches!(self.scope, Scope::Selected) || (self.image.is_none() && !self.source),
+            "--image and --source require selected scope"
+        );
+        if self.shared_cache {
+            anyhow::ensure!(
+                matches!(self.scope, Scope::Selected)
+                    && selection.targets.is_empty()
+                    && self.image.is_none()
+                    && !self.source,
+                "--shared-cache requires selected scope without explicit targets or builder options"
+            );
+            backend.clean(&self.dir, &selection, true)
+        } else {
+            match self.scope {
+                Scope::Selected => {
+                    let options = BuildOptions {
+                        project: self.dir,
+                        selection,
+                        jobs: None,
+                        source: self.source,
+                        image: self.image.unwrap_or_else(|| DEFAULT_IMAGE.into()),
+                    };
+                    backend.clean_selected_with_options(&options, &CancellationToken::default())
+                }
+                Scope::Project => {
+                    anyhow::ensure!(
+                        selection.targets.is_empty(),
+                        "--target requires selected scope"
+                    );
+                    backend.clean_project(&self.dir)
+                }
+            }
+        }
     }
 }

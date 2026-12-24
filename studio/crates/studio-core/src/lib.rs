@@ -1,4 +1,5 @@
 //! UI-independent Studio commands, projects, and background tasks.
+mod build;
 mod configuration;
 mod explorer;
 mod state;
@@ -8,6 +9,10 @@ pub mod terminal;
 mod workflows;
 pub mod workspace;
 
+pub use build::{
+    ActiveBuild, BuildAction, BuildKind, BuildRecord, BuildSettings, BuildState, BuildStatus,
+    Diagnostic,
+};
 pub use configuration::ConfigurationChange;
 pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate};
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
@@ -44,6 +49,13 @@ pub struct Core {
     configuration_redo: Vec<mosaic_project::operations::Undo>,
     configuration_archive: Vec<mosaic_project::operations::Undo>,
     configuration_direction: Option<bool>,
+    build_sender: blocking_channel::Sender<build::Update>,
+    build_events: blocking_channel::Receiver<build::Update>,
+    build_logs_sender: blocking_channel::SyncSender<(u64, String)>,
+    build_logs: blocking_channel::Receiver<(u64, String)>,
+    build_token: Option<mosaic_build::CancellationToken>,
+    build_run: Option<u64>,
+    build_log_request: Option<u64>,
 }
 
 impl Core {
@@ -67,6 +79,8 @@ impl Core {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let task_wake = wake.clone();
         let (workflow_sender, workflow_events) = mpsc::unbounded_channel();
+        let (build_sender, build_events) = blocking_channel::channel();
+        let (build_logs_sender, build_logs) = blocking_channel::sync_channel(256);
         let mut core = Self {
             state: State::default(),
             tasks: tasks::Tasks::new(move || task_wake())?,
@@ -82,10 +96,21 @@ impl Core {
             configuration_redo: Vec::new(),
             configuration_archive: Vec::new(),
             configuration_direction: None,
+            build_sender,
+            build_events,
+            build_logs_sender,
+            build_logs,
+            build_token: None,
+            build_run: None,
+            build_log_request: None,
         };
         core.run_workflow(|path| {
             let store = path.open()?;
-            Ok(Outcome::Loaded(store.preferences()?, store.recents()?))
+            Ok(Outcome::Loaded(
+                store.preferences()?,
+                store.recents()?,
+                store.build_settings()?,
+            ))
         });
         Ok(core)
     }
@@ -107,6 +132,32 @@ impl Core {
             return None;
         }
         match command {
+            Command::ValidateProject if self.state.project.is_some() => {
+                let project = self.state.project.as_ref().expect("project");
+                let path = project.root.join("mosaic-project.json");
+                let selection = Selection {
+                    variant: project.workspace.variant.clone(),
+                    targets: project.workspace.targets.clone(),
+                    profile: project.workspace.profile,
+                };
+                let id = self.state.start_validation();
+                if let Err(error) = self.tasks.validate(id, path.clone(), selection) {
+                    self.state
+                        .finish(id, ValidationResult::Failed { path, error });
+                }
+                None
+            }
+            Command::BuildImage
+            | Command::BuildSdk
+            | Command::BuildImageAndSdk
+            | Command::CleanSelected
+            | Command::CleanProject
+            | Command::RebuildProject
+            | Command::CancelBuild
+            | Command::ForceStopBuild => {
+                self.build_command(command);
+                None
+            }
             Command::OpenProject => Some(self.pick_open(None)),
             Command::CloseProject => {
                 self.close_project();
@@ -124,7 +175,7 @@ impl Core {
                 self.run_workflow(|path| {
                     let store = path.open()?;
                     store.reset_preferences()?;
-                    Ok(Outcome::Preferences(store.preferences()?))
+                    Ok(Outcome::PreferencesReset(store.preferences()?))
                 });
                 None
             }
@@ -158,7 +209,7 @@ impl Core {
             return;
         };
         let path = path.expect("selected path");
-        if let Err(error) = self.tasks.validate(id, path.clone()) {
+        if let Err(error) = self.tasks.validate(id, path.clone(), Selection::default()) {
             self.state
                 .finish(id, ValidationResult::Failed { path, error });
         }
@@ -167,7 +218,22 @@ impl Core {
     /// Apply at most one bounded batch of worker events. Returns the number consumed.
     pub fn drain(&mut self) -> usize {
         let mut count = 0;
-        while count < tasks::DRAIN_LIMIT - 1 {
+        for _ in 0..256 {
+            let Ok((run, line)) = self.build_logs.try_recv() else {
+                break;
+            };
+            self.apply_build_log(run, line);
+            count += 1;
+        }
+        for _ in 0..32 {
+            let Ok(update) = self.build_events.try_recv() else {
+                break;
+            };
+            self.apply_build_update(update);
+            count += 1;
+        }
+        let task_start = count;
+        while count - task_start < tasks::DRAIN_LIMIT - 1 {
             let Some(event) = self.tasks.next_event() else {
                 break;
             };
@@ -193,6 +259,10 @@ impl Core {
 
     /// Invalidate outstanding validation and picker requests.
     pub fn replace_session(&mut self) {
+        if self.state.build.active.is_some() {
+            return;
+        }
+        self.build_log_request = None;
         self.tasks.cancel();
         self.state.replace_session();
         if self.open_picker.take().is_some() {
@@ -209,6 +279,10 @@ impl Core {
 
     /// Starts graceful application shutdown. A subsequent drain completes the save.
     pub fn request_shutdown(&mut self) -> bool {
+        if self.state.build.active.is_some() {
+            // The host must confirm cancellation before requesting shutdown.
+            return false;
+        }
         if self.state.stopping {
             return self.shutdown_ready;
         }
@@ -403,7 +477,16 @@ impl Core {
                     )
                 }
             };
-            Ok(Outcome::Opened(Box::new(project), warning, recents))
+            let history = store
+                .open()
+                .and_then(|store| store.recover_build_history(&project.root))
+                .unwrap_or_default();
+            Ok(Outcome::Opened(
+                Box::new(project),
+                warning,
+                recents,
+                history,
+            ))
         });
     }
 
@@ -443,16 +526,18 @@ impl Core {
         self.state.busy = false;
         let closing = std::mem::take(&mut self.closing_project);
         match result {
-            Ok(Outcome::Loaded(preferences, recents)) => {
+            Ok(Outcome::Loaded(preferences, recents, build_settings)) => {
+                self.state.build.settings = build_settings;
                 self.apply_preferences(preferences);
                 self.state.recents = recents;
             }
-            Ok(Outcome::Opened(project, warning, recents)) => {
+            Ok(Outcome::Opened(project, warning, recents, history)) => {
                 self.configuration_undo.clear();
                 self.configuration_redo.clear();
                 self.configuration_archive.clear();
                 self.replace_session();
                 self.state.project = Some(*project);
+                self.load_build_history(history);
                 self.state.error = warning;
                 if let Some(recents) = recents {
                     self.state.recents = recents;
@@ -466,9 +551,15 @@ impl Core {
             }
             Ok(Outcome::Closed) => {
                 self.state.project = None;
+                self.load_build_history(Vec::new());
                 self.replace_session();
             }
             Ok(Outcome::Preferences(preferences)) => self.apply_preferences(preferences),
+            Ok(Outcome::PreferencesReset(preferences)) => {
+                self.apply_preferences(preferences);
+                self.state.build.settings = Default::default();
+            }
+            Ok(Outcome::BuildSettings(settings)) => self.state.build.settings = settings,
             Ok(Outcome::Recents(recents)) => self.state.recents = recents,
             Ok(Outcome::FilesChanged) => {}
             Ok(Outcome::ConfigurationHistoryDiscarded) => {

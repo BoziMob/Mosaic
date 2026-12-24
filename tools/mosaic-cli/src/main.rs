@@ -78,6 +78,8 @@ enum ManifestAction {
 enum ProjectAction {
     /// Build a project with the local Docker builder
     Build(project_build::Build),
+    /// Clean and rebuild selected targets
+    Rebuild(project_build::Build),
     /// Clean project build storage
     Clean(project_build::Clean),
     /// Run inside the independent Linux builder
@@ -139,7 +141,8 @@ fn main() -> ExitCode {
 fn run(action: Action) -> Result<()> {
     match action {
         Action::Project { command } => match command {
-            ProjectAction::Build(args) => args.run()?,
+            ProjectAction::Build(args) => args.run(false)?,
+            ProjectAction::Rebuild(args) => args.run(true)?,
             ProjectAction::Clean(args) => args.run()?,
             ProjectAction::BuildInternal(args) => args.run()?,
             ProjectAction::New {

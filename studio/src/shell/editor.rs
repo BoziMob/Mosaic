@@ -166,6 +166,34 @@ impl Editor {
             .count()
     }
 
+    pub(super) fn dirty_path(&self) -> Result<Option<PathBuf>, String> {
+        if self.job.is_some() {
+            return Err("Editor operation in progress".into());
+        }
+        let Some((path, source)) = self
+            .sources
+            .iter()
+            .find(|(_, source)| source.document.is_dirty())
+        else {
+            return Ok(None);
+        };
+        if !source.writable || source.conflict.is_some() || source.check_error.is_some() {
+            return Err(format!(
+                "Review the disk change in {} before building",
+                path.display()
+            ));
+        }
+        Ok(Some(path.clone()))
+    }
+
+    pub(super) fn writing(&self) -> bool {
+        self.writing
+    }
+
+    pub(super) fn working(&self) -> bool {
+        self.job.is_some()
+    }
+
     pub(super) fn close_pending(&self) -> bool {
         self.close.is_some()
     }

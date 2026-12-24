@@ -6,6 +6,8 @@ use std::{env, path::PathBuf, process::Command};
 
 #[derive(Args)]
 pub struct BuildInternal {
+    #[arg(long, value_enum, default_value = "image")]
+    kind: crate::project_build::Kind,
     #[arg(long)]
     variant: Option<String>,
     #[arg(long)]
@@ -57,10 +59,16 @@ impl BuildInternal {
             profile,
             self.jobs,
         )?;
-        let args: Vec<_> = configs
-            .iter()
-            .map(|config| format!("mc:{config}:mosaic-image"))
-            .collect();
+        let kind: mosaic_build::BuildKind = self.kind.into();
+        let mut args = Vec::new();
+        for config in &configs {
+            if kind != mosaic_build::BuildKind::Sdk {
+                args.push(format!("mc:{config}:mosaic-image"));
+            }
+            if kind != mosaic_build::BuildKind::Image {
+                args.push(format!("mc:{config}:mosaic-image:do_populate_sdk"));
+            }
+        }
         let status = Command::new("bitbake")
             .current_dir(&build)
             .args(&args)
@@ -68,15 +76,25 @@ impl BuildInternal {
             .context("starting BitBake; source setup-build-env first")?;
         ensure!(status.success(), "BitBake failed with {status}");
         for (target, config) in resolved.targets.iter().zip(configs) {
-            mosaic_yocto::stage_images(
-                &build.join(format!("tmp-{config}/deploy/images")),
-                &export.join(target),
-                profile,
-            )
-            .inspect_err(|_| {
-                eprintln!("MOSAIC_EXPORT_FAILED");
-            })
-            .with_context(|| format!("exporting {target}"))?;
+            let result = (|| -> Result<()> {
+                if kind != mosaic_build::BuildKind::Sdk {
+                    mosaic_yocto::stage_images(
+                        &build.join(format!("tmp-{config}/deploy/images")),
+                        &export.join(target),
+                        profile,
+                    )?;
+                }
+                if kind != mosaic_build::BuildKind::Image {
+                    mosaic_yocto::stage_sdk(
+                        &build.join(format!("tmp-{config}/deploy/sdk")),
+                        &export.join(target).join("sdk"),
+                    )?;
+                }
+                Ok(())
+            })();
+            result
+                .inspect_err(|_| eprintln!("MOSAIC_EXPORT_FAILED"))
+                .with_context(|| format!("exporting {target}"))?;
         }
         Ok(())
     }

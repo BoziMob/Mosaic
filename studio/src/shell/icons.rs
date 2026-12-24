@@ -42,6 +42,28 @@ pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, colo
         ));
     };
     match command {
+        Command::BuildImage
+        | Command::BuildSdk
+        | Command::BuildImageAndSdk
+        | Command::CleanSelected
+        | Command::CleanProject
+        | Command::RebuildProject
+        | Command::CancelBuild
+        | Command::ForceStopBuild => {
+            line(&[(0.18, 0.78), (0.68, 0.28)]);
+            line(&[
+                (0.48, 0.15),
+                (0.85, 0.52),
+                (0.72, 0.65),
+                (0.35, 0.28),
+                (0.48, 0.15),
+            ]);
+        }
+        Command::BuildHistory | Command::BuildArtifacts => {
+            line(&[(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8), (0.2, 0.2)]);
+            line(&[(0.35, 0.4), (0.65, 0.4)]);
+            line(&[(0.35, 0.6), (0.65, 0.6)]);
+        }
         Command::ValidateProject => {
             line(&[
                 (0.2, 0.1),

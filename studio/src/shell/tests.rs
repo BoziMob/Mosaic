@@ -1196,3 +1196,210 @@ fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
         assert_eq!(rows(&output, label), Some(1), "{label}");
     }
 }
+
+#[test]
+fn build_preparation_aborts_on_invalid_draft() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("example");
+    studio
+        .core
+        .create_project(root.clone(), "Example".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+    let path = Path::new("apps/hello-world/mosaic-app.json");
+    let original = fs::read_to_string(root.join(path)).unwrap();
+    super::workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let mut manifest: serde_json::Value = serde_json::from_str(&original).unwrap();
+    manifest["app"]["source_dir"] = "missing-directory".into();
+    studio
+        .forms
+        .edit_for_test(path, serde_json::to_string_pretty(&manifest).unwrap());
+    assert!(studio.build_command(Command::BuildImage));
+    studio.advance_build();
+    drain_work(&mut studio);
+    studio.advance_build();
+    assert!(!studio.build.locked());
+    assert!(studio.core.state().build.active.is_none());
+    assert!(studio.core.state().error.is_some());
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), original);
+}
+
+#[test]
+fn build_history_and_artifacts_are_available_without_docker() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    assert!(studio.build_command(Command::BuildHistory));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    assert!(find_text_position(&output, "No build history yet.").is_some());
+    assert!(studio.build_command(Command::BuildArtifacts));
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    assert!(find_text_position(&output, "Artifacts").is_some());
+}
+
+#[test]
+fn primary_build_uses_new_project_colors_in_both_themes() {
+    fn has_button(shape: &egui::Shape, position: Pos2) -> bool {
+        match shape {
+            egui::Shape::Rect(rect) => rect.rect.contains(position) && rect.fill == ORANGE,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_button(shape, position)),
+            _ => false,
+        }
+    }
+    fn has_white_label(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text == "Build Image" => text
+                .galley
+                .job
+                .sections
+                .iter()
+                .all(|section| section.format.color == egui::Color32::WHITE),
+            egui::Shape::Vec(shapes) => shapes.iter().any(has_white_label),
+            _ => false,
+        }
+    }
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+        ctx.set_visuals(visuals);
+        let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+        let position = text_position(&output, "Build Image");
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| has_button(&shape.shape, position))
+        );
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| has_white_label(&shape.shape))
+        );
+    }
+}
+
+#[test]
+fn details_panel_resizes_by_drag_and_restores_its_height() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("empty");
+    studio
+        .core
+        .create_project(root.clone(), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    for _ in 0..3 {
+        frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    }
+    let height = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .workspace
+        .details_height;
+    let edge = Pos2::new(450.0, 660.0 - height);
+    frame(&ctx, vec![Event::PointerMoved(edge)], |ctx| {
+        studio.workspace(ctx)
+    });
+    frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: edge,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+        |ctx| studio.workspace(ctx),
+    );
+    let destination = edge - egui::vec2(0.0, 65.0);
+    frame(&ctx, vec![Event::PointerMoved(destination)], |ctx| {
+        studio.workspace(ctx)
+    });
+    frame(&ctx, vec![Event::PointerMoved(destination)], |ctx| {
+        studio.workspace(ctx)
+    });
+    frame(
+        &ctx,
+        vec![Event::PointerButton {
+            pos: destination,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+        |ctx| studio.workspace(ctx),
+    );
+    let workspace = &studio.core.state().project.as_ref().unwrap().workspace;
+    assert!(
+        workspace.details_height > height + 45.0,
+        "height {height} -> {}",
+        workspace.details_height
+    );
+    workspace.save(&root).unwrap();
+    let restored = studio_core::Workspace::load(&root).unwrap();
+    assert_eq!(restored.details_height, workspace.details_height);
+}
+
+#[test]
+fn details_tabs_have_balanced_vertical_spacing() {
+    fn geometry(shape: &egui::Shape, text: &mut Option<Rect>, lines: &mut Vec<f32>) {
+        match shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == "Validation" => {
+                *text = Some(Rect::from_min_size(shape.pos, shape.galley.size()));
+            }
+            egui::Shape::LineSegment { points, .. }
+                if (points[0].y - points[1].y).abs() < 0.1
+                    && (points[0].x - points[1].x).abs() > 100.0 =>
+            {
+                lines.push(points[0].y);
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    geometry(shape, text, lines);
+                }
+            }
+            _ => {}
+        }
+    }
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let height = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .workspace
+        .details_height;
+    let top = 660.0 - height;
+    let mut text = None;
+    let mut lines = Vec::new();
+    for shape in &output.shapes {
+        geometry(&shape.shape, &mut text, &mut lines);
+    }
+    let text = text.expect("validation tab");
+    let separator = lines
+        .into_iter()
+        .filter(|y| *y > text.bottom() && *y < text.bottom() + 25.0)
+        .min_by(f32::total_cmp)
+        .expect("tab separator");
+    let above = text.top() - top;
+    let below = separator - text.bottom();
+    assert!((above - below).abs() <= 1.0, "above {above}, below {below}");
+}

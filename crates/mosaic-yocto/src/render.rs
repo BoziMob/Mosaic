@@ -292,6 +292,9 @@ pub(super) fn service(
         .collect::<BTreeSet<_>>();
     if service.qt() {
         build.insert("qtbase");
+        if service.notifications() {
+            build.insert("shell");
+        }
     }
     if service.build_system() == mosaic_manifest::BuildSystem::Python {
         runtime.insert("python3-core");

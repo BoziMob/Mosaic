@@ -1,4 +1,5 @@
 require recipes-core/images/core-image-minimal.bb
+inherit populate_sdk_qt6_base
 
 SUMMARY = "Mosaic product image"
 DESCRIPTION = "Machine-independent Mosaic image with development and production profiles."
@@ -7,6 +8,9 @@ DESCRIPTION = "Machine-independent Mosaic image with development and production 
 IMAGE_BASENAME = "mosaic-image-${MOSAIC_BUILD_PROFILE}"
 
 IMAGE_INSTALL:append = " packagegroup-mosaic packagegroup-mosaic-apps"
+# Supply the notification client and Qt development tools in the SDK only.
+TOOLCHAIN_TARGET_TASK:append = " shell-dev qtbase-dev"
+TOOLCHAIN_HOST_TASK:append = " nativesdk-qtbase-dev nativesdk-qtbase-tools"
 # The minimal image omits the BSP's optional driver package group.
 IMAGE_INSTALL:append:rpi = " kernel-modules"
 SYSTEMD_DEFAULT_TARGET = "graphical.target"

@@ -104,6 +104,10 @@ pub fn infer_manifest(bundle: &Path, existing: Option<&Value>) -> Result<Value, 
     }
     let services_dir = bundle.join("services");
     if services_dir.is_dir() {
+        let notification_client = Regex::new(
+            r"(?i)\bfind_package\s*\(\s*MosaicNotifications(?:\s|\))|\bMosaic::Notifications\b",
+        )
+        .unwrap();
         let mut services = Vec::new();
         let mut entries = fs::read_dir(&services_dir)
             .map_err(fail)?
@@ -151,12 +155,17 @@ pub fn infer_manifest(bundle: &Path, existing: Option<&Value>) -> Result<Value, 
                 .or_else(|_| fs::read_to_string(dir.join("pyproject.toml")))
                 .unwrap_or_default();
             let mut service = json!({"id": id, "source_dir": format!("services/{id}"), "unit": units, "start": "boot", "build_system": system});
-            if evidence.contains("Qt6::") || evidence.contains("find_package(Qt6") {
+            let cmake_notifications = system == "cmake" && notification_client.is_match(&evidence);
+            if evidence.contains("Qt6::")
+                || evidence.contains("find_package(Qt6")
+                || cmake_notifications
+            {
                 service["qt"] = json!(true);
                 service["build_dependencies"] = json!(["qtbase"]);
             }
             if evidence.contains("mosaic-notifications")
                 || evidence.contains("mosaic_notifications")
+                || cmake_notifications
             {
                 service["notifications"] = json!(true);
             }

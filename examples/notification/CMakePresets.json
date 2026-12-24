@@ -1,0 +1,20 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "sdk",
+      "displayName": "Mosaic Linux SDK",
+      "binaryDir": "${sourceDir}/../../build/notification-sdk",
+      "toolchainFile": "$env{OECORE_NATIVE_SYSROOT}/usr/share/cmake/Qt6Toolchain.cmake",
+      "cacheVariables": {
+        "QT_HOST_PATH": "$env{OECORE_NATIVE_SYSROOT}/usr"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "sdk",
+      "configurePreset": "sdk"
+    }
+  ]
+}

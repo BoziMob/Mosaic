@@ -156,7 +156,7 @@ checksum = "{sha}"
             },
             {
                 "id": "other", "source_dir": "qt", "unit": "other.service",
-                "start": "boot", "qt": true, "notifications": true, "build_dependencies": ["qtbase"],
+                "start": "boot", "qt": true, "notifications": true,
             }
         ])
     })?;
@@ -180,7 +180,7 @@ checksum = "{sha}"
         "recipes-services/mosaic-service-example-other/mosaic-service-example-other_1.2.3.bb",
     ))?;
     assert!(qt.contains("inherit qt6-cmake pkgconfig systemd useradd"));
-    assert!(qt.contains("DEPENDS += \"qtbase\""));
+    assert!(qt.contains("DEPENDS += \"qtbase shell\""));
     assert!(qt.contains("RDEPENDS:${PN} += \"shell\""));
     assert!(qt.contains("other.service.d/mosaic-notifications.conf"));
     assert!(!qt.contains("crate://"));
@@ -211,7 +211,7 @@ fn example_telemetry_uses_qt_and_notifications() -> Result<()> {
     generate_layers(&[manifest], &layer, &repository.join("shell/rust"))?;
     let recipe = fs::read_to_string(layer.join("recipes-services/mosaic-service-example-application-telemetry/mosaic-service-example-application-telemetry_0.1.0.bb"))?;
     assert!(recipe.contains("inherit qt6-cmake pkgconfig systemd useradd"));
-    assert!(recipe.contains("DEPENDS += \"qtbase\""));
+    assert!(recipe.contains("DEPENDS += \"qtbase shell\""));
     assert!(recipe.contains("RDEPENDS:${PN} += \"shell\""));
     assert!(recipe.contains("example-application-telemetry.service.d/mosaic-notifications.conf"));
     Ok(())

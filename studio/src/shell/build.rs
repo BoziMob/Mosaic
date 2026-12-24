@@ -2,7 +2,10 @@
 
 use super::Studio;
 use eframe::egui::{self, RichText};
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 use studio_core::{BuildAction, BuildStatus, Command};
 
 pub(super) fn action(command: Command) -> Option<BuildAction> {
@@ -281,7 +284,8 @@ pub(super) struct BuildPanel {
     tab: BuildTab,
     query: String,
     page: usize,
-    cache_key: Option<(Option<i64>, usize, String)>,
+    cache_key: Option<(Option<i64>, u64, String)>,
+    refreshed: Option<Instant>,
     pages: Vec<String>,
 }
 
@@ -350,7 +354,7 @@ impl BuildPanel {
                     }
                 });
             }
-            BuildTab::Raw => self.raw(ui, build.selected_log, &build.log),
+            BuildTab::Raw => self.raw(ui, build.selected_log, build.log_revision, &build.log),
             BuildTab::History | BuildTab::Artifacts => {
                 let mut reveal = None;
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -408,15 +412,28 @@ impl BuildPanel {
         open
     }
 
-    fn raw(&mut self, ui: &mut egui::Ui, id: Option<i64>, log: &str) {
+    fn raw(&mut self, ui: &mut egui::Ui, id: Option<i64>, revision: u64, log: &str) {
         if ui
             .add(egui::TextEdit::singleline(&mut self.query).hint_text("Find in raw logs"))
             .changed()
         {
             self.page = 0;
         }
-        let key = (id, log.len(), self.query.clone());
-        if self.cache_key.as_ref() != Some(&key) {
+        let key = (id, revision, self.query.clone());
+        let same_search = self
+            .cache_key
+            .as_ref()
+            .is_some_and(|(old_id, _, query)| *old_id == id && query == &self.query);
+        let interval = Duration::from_millis(500);
+        let delay = self
+            .refreshed
+            .map(|time| interval.saturating_sub(time.elapsed()))
+            .unwrap_or_default();
+        let changed = self.cache_key.as_ref() != Some(&key);
+        if changed && same_search && !delay.is_zero() {
+            ui.ctx().request_repaint_after(delay);
+        } else if changed {
+            let follow = same_search && self.page + 1 >= self.pages.len();
             self.pages.clear();
             let mut page = String::new();
             let mut count = 0;
@@ -436,7 +453,13 @@ impl BuildPanel {
             if !page.is_empty() {
                 self.pages.push(page);
             }
+            if follow {
+                self.page = self.pages.len().saturating_sub(1);
+            } else if !same_search {
+                self.page = 0;
+            }
             self.cache_key = Some(key);
+            self.refreshed = Some(Instant::now());
         }
         self.page = self.page.min(self.pages.len().saturating_sub(1));
         ui.horizontal(|ui| {

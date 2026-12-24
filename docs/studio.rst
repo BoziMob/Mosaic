@@ -17,6 +17,10 @@ From the Mosaic checkout, use a stable Rust toolchain to start Studio.
 
 On Linux, run Studio in a desktop session with D-Bus and an
 ``xdg-desktop-portal`` file chooser backend for your desktop.
+Studio uses the installed SF Pro interface font on macOS and Fontconfig's
+default sans-serif font on Linux. Install ``fontconfig`` on Linux to enable
+font discovery through ``fc-match``. Studio falls back to its bundled interface
+font when the system font is unavailable.
 
 Create or open a project
 ------------------------

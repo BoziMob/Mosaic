@@ -1,3 +1,4 @@
+mod fonts;
 mod shell;
 
 use eframe::egui;
@@ -20,6 +21,9 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Mosaic Studio",
         options,
-        Box::new(|cc| Ok(Box::new(shell::Studio::new(&cc.egui_ctx, rgba)?))),
+        Box::new(|cc| {
+            fonts::install(&cc.egui_ctx);
+            Ok(Box::new(shell::Studio::new(&cc.egui_ctx, rgba)?))
+        }),
     )
 }

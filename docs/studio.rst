@@ -181,6 +181,9 @@ The missing recipe explanation points to the recipe name and enabled layers.
 The completion notice opens the build history. **Build > Build History**
 shows the recorded targets, profile, variant, revision when available, and
 versions. Open a retained log from its history entry.
+Use **Clear Build Logs** in **Details > Builds** or in the **Build** menu
+to delete the open project's retained logs. Studio asks for confirmation
+and keeps the build history and exported artifacts.
 
 Choose **Build > Build Artifacts** to find the current successful exports and
 reveal their locations. Outputs live under ``build/artifacts/``, grouped by

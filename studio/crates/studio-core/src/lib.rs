@@ -203,6 +203,10 @@ impl Core {
                 });
                 None
             }
+            Command::ClearBuildLogs => {
+                self.clear_build_logs();
+                None
+            }
             _ => self.state.execute(command),
         }
     }
@@ -596,6 +600,10 @@ impl Core {
                 self.state.build.settings = Default::default();
             }
             Ok(Outcome::BuildSettings(settings)) => self.state.build.settings = settings,
+            Ok(Outcome::BuildLogsCleared { history, error }) => {
+                self.load_build_history(history);
+                self.state.error = error;
+            }
             Ok(Outcome::Recents(recents)) => self.state.recents = recents,
             Ok(Outcome::FilesChanged) => {}
             Ok(Outcome::ConfigurationHistoryDiscarded) => {

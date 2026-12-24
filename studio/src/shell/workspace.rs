@@ -1,4 +1,4 @@
-use super::{ORANGE, Studio, icons::paint_icon};
+use super::{ORANGE, Studio, build::BuildPanelAction, icons::paint_icon};
 use eframe::egui::{self, RichText};
 use std::path::Path;
 use studio_core::{Command, Profile, Workspace};
@@ -22,7 +22,7 @@ impl Studio {
         let mut workspace = project.workspace.clone();
         let locked = self.build.locked() || state.build.active.is_some();
         let mut build_action = None;
-        let mut open_log = None;
+        let mut details_action = None;
         let style = ctx.style();
         let toolbar_fill = style
             .visuals
@@ -108,7 +108,7 @@ impl Studio {
                     // selected tab has little content, so the resize edge
                     // matches the visible boundary.
                     ui.set_min_height(ui.available_height());
-                    open_log = self.terminals.show(
+                    details_action = self.terminals.show(
                         ui,
                         &workspace,
                         &mut self.build.panel,
@@ -200,8 +200,10 @@ impl Studio {
             self.core.execute(explorer_command);
             ctx.request_repaint();
         }
-        if let Some(id) = open_log {
-            self.core.open_build_log(id);
+        match details_action {
+            Some(BuildPanelAction::OpenLog(id)) => self.core.open_build_log(id),
+            Some(BuildPanelAction::ClearLogs) => build_action = Some(Command::ClearBuildLogs),
+            None => {}
         }
         self.pending_command = build_action;
     }

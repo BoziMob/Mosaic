@@ -172,6 +172,7 @@ impl Studio {
                         | Command::Redo
                         | Command::FindInProject
                         | Command::ValidateProject
+                        | Command::ClearBuildLogs
                 ))
         {
             return studio_core::Availability::Disabled("Preparing build");
@@ -364,6 +365,7 @@ impl Studio {
                                 Command::RebuildProject,
                                 Command::BuildHistory,
                                 Command::BuildArtifacts,
+                                Command::ClearBuildLogs,
                                 Command::CancelBuild,
                                 Command::ForceStopBuild,
                             ] {

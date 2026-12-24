@@ -72,8 +72,8 @@ impl Terminals {
         workspace: &Workspace,
         builds: &mut BuildPanel,
         core: &studio_core::Core,
-        builder_available: bool,
-    ) -> Option<i64> {
+        operations_available: bool,
+    ) -> Option<super::build::BuildPanelAction> {
         let project = core.state().project.as_ref().expect("open project");
         let validation = core.state().result.as_ref();
         ui.add_space(5.5);
@@ -86,7 +86,7 @@ impl Terminals {
         ui.add_space(1.5);
         ui.separator();
         match self.tab {
-            Tab::Builds => return builds.show(ui, core),
+            Tab::Builds => return builds.show(ui, core, operations_available),
             Tab::Validation => {
                 egui::ScrollArea::vertical()
                     .show(ui, |ui| {
@@ -98,7 +98,7 @@ impl Terminals {
             Tab::Host => self
                 .host
                 .show(ui, "host", true, || Shell::Host(project.root.clone())),
-            Tab::Builder => self.builder.show(ui, "builder", builder_available, || {
+            Tab::Builder => self.builder.show(ui, "builder", operations_available, || {
                 Shell::Builder(
                     project.root.clone(),
                     studio_core::Selection {

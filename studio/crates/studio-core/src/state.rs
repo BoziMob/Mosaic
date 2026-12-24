@@ -25,6 +25,7 @@ pub enum Command {
     RebuildProject,
     BuildHistory,
     BuildArtifacts,
+    ClearBuildLogs,
     Devices,
     LaunchQemu,
     CancelBuild,
@@ -38,7 +39,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
@@ -61,6 +62,7 @@ impl Command {
         Self::RebuildProject,
         Self::BuildHistory,
         Self::BuildArtifacts,
+        Self::ClearBuildLogs,
         Self::Devices,
         Self::LaunchQemu,
         Self::CancelBuild,
@@ -97,6 +99,7 @@ impl Command {
             Self::RebuildProject => "Rebuild Project",
             Self::BuildHistory => "Build History",
             Self::BuildArtifacts => "Build Artifacts",
+            Self::ClearBuildLogs => "Clear Build Logs",
             Self::Devices => "Devices",
             Self::LaunchQemu => "Launch QEMU",
             Self::CancelBuild => "Cancel Build",
@@ -219,8 +222,16 @@ impl State {
             {
                 Availability::Disabled("The project is building")
             }
-            Command::BuildHistory | Command::BuildArtifacts if self.project.is_none() => {
+            Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs
+                if self.project.is_none() =>
+            {
                 Availability::Disabled("No project is open")
+            }
+            Command::ClearBuildLogs if self.busy || self.build.active.is_some() => {
+                Availability::Disabled("Another operation is in progress")
+            }
+            Command::ClearBuildLogs if !self.build.history.iter().any(|record| record.has_log) => {
+                Availability::Disabled("No retained build logs")
             }
             Command::LaunchQemu if self.project.is_none() => {
                 Availability::Disabled("No project is open")
@@ -336,7 +347,7 @@ impl State {
             Command::Documentation => Some(Effect::Documentation),
             Command::Devices => Some(Effect::Devices),
             Command::LaunchQemu => None,
-            Command::BuildHistory | Command::BuildArtifacts => None,
+            Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs => None,
             Command::BuildImage
             | Command::BuildSdk
             | Command::BuildImageAndSdk

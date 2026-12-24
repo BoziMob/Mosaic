@@ -233,6 +233,10 @@ pub(crate) enum Outcome {
     Preferences(Preferences),
     PreferencesReset(Preferences),
     BuildSettings(crate::BuildSettings),
+    BuildLogsCleared {
+        history: Vec<crate::BuildRecord>,
+        error: Option<String>,
+    },
     Recents(Vec<RecentProject>),
     FilesChanged,
     ConfigurationHistoryDiscarded,

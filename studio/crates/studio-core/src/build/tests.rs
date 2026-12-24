@@ -182,6 +182,63 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn clearing_build_logs_preserves_history_artifacts_and_other_projects() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut core = Core::with_store_path(temp.path().join("studio.sqlite"), || {}).unwrap();
+        settle(&mut core);
+
+        let other = temp.path().join("other");
+        core.create_project(other, "Other".into(), Template::HelloWorld);
+        settle(&mut core);
+        core.start_build(Command::BuildImage, successful);
+        settle(&mut core);
+        let other_id = core.state.build.history[0].id;
+        core.execute(Command::CloseProject);
+        settle(&mut core);
+
+        let project = temp.path().join("project");
+        core.create_project(project.clone(), "Example".into(), Template::HelloWorld);
+        settle(&mut core);
+        core.start_build(Command::BuildImage, successful);
+        assert!(!core.availability(Command::ClearBuildLogs).is_enabled());
+        settle(&mut core);
+        core.start_build(Command::BuildImage, successful);
+        settle(&mut core);
+        let mut expected = core.state.build.history.clone();
+        assert!(expected.iter().all(|record| record.has_log));
+
+        // An earlier read of a deleted log must not restore it to the UI.
+        core.open_build_log(expected[1].id);
+        core.execute(Command::ClearBuildLogs);
+        settle(&mut core);
+        assert_eq!(core.state.error, None);
+        assert!(core.state.build.log.is_empty());
+        assert!(core.state.build.diagnostics.is_empty());
+        assert_eq!(core.state.build.selected_log, None);
+        assert!(!core.availability(Command::ClearBuildLogs).is_enabled());
+
+        let store = core.store.open().unwrap();
+        for record in &mut expected {
+            assert!(!store.log_path(record.id).unwrap().exists());
+            record.has_log = false;
+        }
+        assert_eq!(core.state.build.history, expected);
+        assert!(expected[0].artifacts[0].join("output").is_file());
+        assert!(store.read_log(other_id).unwrap().contains("Build complete"));
+
+        core.execute(Command::CloseProject);
+        settle(&mut core);
+        core.open_recent(project.join("mosaic-project.json"));
+        settle(&mut core);
+        assert_eq!(core.state.build.history, expected);
+
+        core.start_build(Command::BuildImage, successful);
+        settle(&mut core);
+        assert!(core.state.build.history[0].has_log);
+        assert!(core.availability(Command::ClearBuildLogs).is_enabled());
+    }
+
+    #[test]
     fn publication_wins_late_cancellation() {
         let temp = tempfile::tempdir().unwrap();
         let mut core = Core::with_store_path(temp.path().join("studio.sqlite"), || {}).unwrap();

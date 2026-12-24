@@ -1282,6 +1282,8 @@ fn build_history_and_artifacts_are_available_without_docker() {
     assert!(studio.build_command(Command::BuildHistory));
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     assert!(find_text_position(&output, "No build history yet.").is_some());
+    assert!(find_text_position(&output, "Clear Build Logs").is_some());
+    assert!(!studio.availability(Command::ClearBuildLogs).is_enabled());
     assert!(studio.build_command(Command::BuildArtifacts));
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     assert!(find_text_position(&output, "Artifacts").is_some());

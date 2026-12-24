@@ -171,8 +171,11 @@ impl Explorer {
             configuration_blocked,
             request: &mut self.request,
         };
-        tree_scroll(session).show(ui, |ui| {
-            ui.push_id(tree.workspace.explorer_view, |ui| tree.show(ui));
+        ui.push_id(tree.workspace.explorer_view, |ui| {
+            tree_scroll(session).show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                tree.show(ui);
+            });
         });
         if let Some(directory) = tree.directory_request
             && self.pending.is_none()
@@ -445,7 +448,7 @@ impl Tree<'_> {
                         }
                         EntryKind::File if !internal => self.file(ui, &child, &name, framework),
                         _ => {
-                            ui.add(egui::Label::new(RichText::new(name).weak()).truncate())
+                            ui.add(egui::Label::new(RichText::new(name).weak()))
                                 .on_hover_text("Read-only path");
                         }
                     }
@@ -466,10 +469,7 @@ impl Tree<'_> {
 
     fn file(&mut self, ui: &mut egui::Ui, path: &Path, label: &str, framework: bool) {
         let selected = !framework && self.workspace.active_tab.as_deref() == Some(path);
-        let response = ui.add_enabled(
-            !self.busy,
-            egui::Button::selectable(selected, label).truncate(),
-        );
+        let response = ui.add_enabled(!self.busy, egui::Button::selectable(selected, label));
         if response.clicked() {
             if framework {
                 self.preview_request = Some(path.to_path_buf());

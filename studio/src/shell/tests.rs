@@ -597,6 +597,81 @@ fn explorer_switches_views_and_opens_a_source_tab() {
     }
 }
 
+#[test]
+fn explorer_scrolls_long_file_rows_in_every_view() {
+    use studio_core::ExplorerView;
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+
+    let source = root.join("apps/hello-world/app");
+    let name = format!("a-{}.cpp", "long-file-name-".repeat(8));
+    std::fs::write(source.join(&name), "").unwrap();
+    for index in 0..48 {
+        std::fs::write(source.join(format!("z{index}.cpp")), "").unwrap();
+    }
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.explorer_width = 80.0;
+    workspace.details_visible = false;
+    workspace.expanded = ["apps", "apps/hello-world", "apps/hello-world/app"]
+        .map(std::path::PathBuf::from)
+        .to_vec();
+
+    let mut user_files_position = None;
+    for view in [
+        ExplorerView::UserFiles,
+        ExplorerView::Project,
+        ExplorerView::FullFilesystem,
+    ] {
+        studio.core.workspace_mut().unwrap().explorer_view = view;
+        let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        let pointer = Pos2::new(70.0, 250.0);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let before = loop {
+            let output = frame(&ctx, vec![Event::PointerMoved(pointer)], &mut draw);
+            if let Some(position) = find_text_position(&output, &name) {
+                break position;
+            }
+            assert!(Instant::now() < deadline, "source file missing in {view:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let mut scroll = vec![
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(-5.0, 0.0),
+                modifiers: Modifiers::NONE,
+            };
+            48
+        ];
+        scroll.push(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, -5.0),
+            modifiers: Modifiers::NONE,
+        });
+        frame(&ctx, scroll, &mut draw);
+        let after = text_position(&frame(&ctx, vec![], &mut draw), &name);
+        assert!(
+            before.x - after.x >= 200.0,
+            "horizontal scrolling in {view:?}"
+        );
+        assert!(after.y < before.y, "vertical scrolling in {view:?}");
+        assert_eq!(studio.core.workspace_mut().unwrap().explorer_width, 80.0);
+        if view == ExplorerView::UserFiles {
+            user_files_position = Some(after);
+        }
+    }
+
+    studio.core.workspace_mut().unwrap().explorer_view = ExplorerView::UserFiles;
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    assert_eq!(find_text_position(&output, &name), user_files_position);
+}
+
 fn draw_editor(studio: &mut Studio, ctx: &egui::Context) {
     studio.editor.update(&mut studio.core);
     if let Some(command) = studio.keyboard(ctx) {

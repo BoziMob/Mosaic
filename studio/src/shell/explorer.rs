@@ -149,11 +149,9 @@ impl Explorer {
             configuration_blocked,
             request: &mut self.request,
         };
-        egui::ScrollArea::vertical()
-            .id_salt(session.with("file-tree"))
-            .show(ui, |ui| {
-                ui.push_id(tree.workspace.explorer_view, |ui| tree.show(ui));
-            });
+        tree_scroll(session).show(ui, |ui| {
+            ui.push_id(tree.workspace.explorer_view, |ui| tree.show(ui));
+        });
         if let Some(directory) = tree.directory_request
             && self.pending.is_none()
             && !busy
@@ -185,6 +183,12 @@ impl Explorer {
         }
         change
     }
+}
+
+fn tree_scroll(session: egui::Id) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .id_salt(session.with("file-tree"))
 }
 
 struct Tree<'a> {
@@ -610,4 +614,47 @@ fn valid_name(name: &str) -> bool {
         && name != ".."
         && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_file_names_keep_the_scrollbar_at_the_panel_edge() {
+        let ctx = egui::Context::default();
+        for pass in 0..4 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(250.0, 160.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::SidePanel::left("explorer")
+                        .exact_width(200.0)
+                        .show(ctx, |ui| {
+                            let right = ui.available_rect_before_wrap().right();
+                            let scroll = tree_scroll(egui::Id::new("test")).show(ui, |ui| {
+                                for _ in 0..40 {
+                                    ui.label("a");
+                                }
+                            });
+                            if pass == 3 {
+                                let bar = ctx
+                                    .read_response(scroll.id.with(1_usize))
+                                    .expect("vertical scrollbar");
+                                assert!(
+                                    (right - bar.rect.right()).abs() < 5.0,
+                                    "panel {right}, scrollbar {:?}",
+                                    bar.rect
+                                );
+                            }
+                        });
+                },
+            );
+        }
+    }
 }

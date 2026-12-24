@@ -52,6 +52,7 @@ pub struct Workspace {
     pub explorer_visible: bool,
     pub details_visible: bool,
     pub targets: Vec<String>,
+    pub variant: Option<String>,
     pub profile: Profile,
 }
 
@@ -68,6 +69,7 @@ impl Default for Workspace {
             explorer_visible: true,
             details_visible: true,
             targets: Vec::new(),
+            variant: None,
             profile: Profile::Dev,
         }
     }

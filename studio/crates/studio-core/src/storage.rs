@@ -32,7 +32,9 @@ pub struct RecentProject {
 
 const MAX_RECENTS: i64 = 30;
 
-pub struct UserStore(Connection);
+pub struct UserStore(Connection, PathBuf);
+
+mod builds;
 
 impl UserStore {
     pub fn open_default() -> Result<Self> {
@@ -62,7 +64,7 @@ impl UserStore {
         let migration = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i32 = migration.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(
-            version <= 1,
+            version <= 2,
             "Studio database version {version} is unsupported"
         );
         if version == 0 {
@@ -76,8 +78,19 @@ impl UserStore {
                  PRAGMA user_version = 1;",
             )?;
         }
+        if version < 2 {
+            migration.execute_batch(
+                "CREATE TABLE builds (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project BLOB NOT NULL,
+                    record TEXT NOT NULL
+                 );
+                 CREATE INDEX builds_project ON builds(project, id);
+                 PRAGMA user_version = 2;",
+            )?;
+        }
         migration.commit()?;
-        Ok(Self(connection))
+        Ok(Self(connection, path.to_owned()))
     }
 
     pub fn preferences(&self) -> Result<Preferences> {

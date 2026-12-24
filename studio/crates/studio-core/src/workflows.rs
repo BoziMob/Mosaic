@@ -16,6 +16,8 @@ pub struct ProjectSession {
     pub version: String,
     pub mosaic_version: String,
     pub targets: Vec<String>,
+    pub variants: Vec<String>,
+    variant_targets: BTreeMap<String, Vec<String>>,
     pub project_text: String,
     pub manifest_text: BTreeMap<PathBuf, String>,
     pub bundles: Vec<Bundle>,
@@ -27,6 +29,12 @@ pub struct ProjectSession {
 impl ProjectSession {
     pub fn file_policy(&self) -> &ProjectFiles {
         &self.files
+    }
+
+    pub fn targets_for_variant(&self, variant: Option<&str>) -> &[String] {
+        variant
+            .and_then(|name| self.variant_targets.get(name))
+            .map_or(&self.targets, Vec::as_slice)
     }
 }
 
@@ -142,7 +150,40 @@ fn load_project(path: &Path, acquire_lock: bool) -> Result<(ProjectSession, Opti
         .collect();
     let files = ProjectFiles::new(root.clone(), framework, configurations, references);
     workspace.tabs.retain(|path| !files.is_internal(path));
-    workspace.sanitize(&root, &resolved.targets);
+    let variant_targets: BTreeMap<String, Vec<String>> = std::fs::read_dir(root.join("variants"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
+            let path = entry.path();
+            if path.extension()? != "json" {
+                return None;
+            }
+            let name = path.file_stem()?.to_str()?.to_owned();
+            let selection = mosaic_project::Selection {
+                variant: Some(name.clone()),
+                ..Default::default()
+            };
+            let targets = mosaic_project::open(&root, &selection).ok()?.targets;
+            Some((name, targets))
+        })
+        .collect();
+    if workspace
+        .variant
+        .as_ref()
+        .is_some_and(|name| !variant_targets.contains_key(name))
+    {
+        workspace.variant = None;
+    }
+    let targets = workspace
+        .variant
+        .as_ref()
+        .and_then(|name| variant_targets.get(name))
+        .unwrap_or(&resolved.targets);
+    workspace.sanitize(&root, targets);
     workspace.sanitize_framework(files.framework_root());
     Ok((
         ProjectSession {
@@ -151,6 +192,8 @@ fn load_project(path: &Path, acquire_lock: bool) -> Result<(ProjectSession, Opti
             version: resolved.project.version,
             mosaic_version: resolved.project.mosaic_version,
             targets: resolved.targets,
+            variants: variant_targets.keys().cloned().collect(),
+            variant_targets,
             project_text: std::fs::read_to_string(root.join("mosaic-project.json"))?,
             manifest_text,
             bundles,
@@ -178,15 +221,18 @@ impl StorePath {
 }
 
 pub(crate) enum Outcome {
-    Loaded(Preferences, Vec<RecentProject>),
+    Loaded(Preferences, Vec<RecentProject>, crate::BuildSettings),
     Opened(
         Box<ProjectSession>,
         Option<String>,
         Option<Vec<RecentProject>>,
+        Vec<crate::BuildRecord>,
     ),
     OpenFailed(String, Option<Vec<RecentProject>>),
     Closed,
     Preferences(Preferences),
+    PreferencesReset(Preferences),
+    BuildSettings(crate::BuildSettings),
     Recents(Vec<RecentProject>),
     FilesChanged,
     ConfigurationHistoryDiscarded,

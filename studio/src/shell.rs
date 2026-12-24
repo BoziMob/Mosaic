@@ -126,6 +126,7 @@ impl Studio {
     }
 
     fn with_core(ctx: &egui::Context, image: image::RgbaImage, core: Core) -> Self {
+        ctx.all_styles_mut(|style| style.spacing.scroll.bar_width = 5.0);
         let size = [image.width() as usize, image.height() as usize];
         let logo = ctx.load_texture(
             "mosaic-logo",

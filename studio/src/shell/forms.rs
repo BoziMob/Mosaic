@@ -1,10 +1,13 @@
 //! Specialized configuration forms and their shared raw JSON drafts.
 
+use super::{Picker, Repaint};
 use eframe::egui;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+    task::{Context, Poll, Waker},
 };
 use studio_core::{ConfigurationChange, ProjectSession};
 
@@ -15,6 +18,7 @@ pub(super) struct Forms {
     session: Option<u64>,
     drafts: BTreeMap<PathBuf, Draft>,
     navigation: Option<PathBuf>,
+    picker: Option<(PathBuf, String, PathBuf, Picker)>,
 }
 
 struct Draft {
@@ -79,6 +83,7 @@ impl Forms {
         if self.session != Some(session) {
             self.session = Some(session);
             self.drafts.clear();
+            self.picker = None;
         }
         self.drafts.retain(|path, draft| {
             if !busy && draft.saving.is_some() {
@@ -129,6 +134,33 @@ impl Forms {
                 None => false,
             }
         });
+    }
+
+    pub(super) fn poll_picker(&mut self, ctx: &egui::Context) {
+        let Some((path, pointer, base, picker)) = &mut self.picker else {
+            return;
+        };
+        let waker = Waker::from(Arc::new(Repaint(ctx.clone())));
+        if let Poll::Ready(selection) = picker.as_mut().poll(&mut Context::from_waker(&waker)) {
+            if let Some(folder) = selection
+                && let Some(draft) = self.drafts.get_mut(path)
+            {
+                match relative_directory(base, folder.path()) {
+                    Some(relative) => {
+                        if let Ok(mut value) = serde_json::from_str::<Value>(&draft.text)
+                            && let Some(field) = value.pointer_mut(pointer)
+                        {
+                            *field = json!(relative);
+                            if let Ok(text) = serde_json::to_string_pretty(&value) {
+                                draft.edit(format!("{text}\n"));
+                            }
+                        }
+                    }
+                    None => draft.error = Some("Select a directory inside this bundle.".into()),
+                }
+            }
+            self.picker = None;
+        }
     }
 
     pub(super) fn take_navigation(&mut self) -> Option<PathBuf> {
@@ -256,6 +288,7 @@ impl Forms {
             match serde_json::from_str::<Value>(&draft.text) {
                 Ok(mut value) if value.is_object() => {
                     let previous = value.clone();
+                    let mut directory = None;
                     if project_form {
                         project_fields(ui, &mut value);
                     } else {
@@ -265,12 +298,26 @@ impl Forms {
                             &mut draft.profiles,
                             project,
                             &mut self.navigation,
+                            &mut directory,
                         );
                     }
                     if value != previous
                         && let Ok(text) = serde_json::to_string_pretty(&value)
                     {
                         draft.edit(format!("{text}\n"));
+                    }
+                    if let Some(pointer) = directory {
+                        let base = project
+                            .root
+                            .join(path)
+                            .parent()
+                            .expect("manifest directory")
+                            .to_owned();
+                        let picker = rfd::AsyncFileDialog::new()
+                            .set_title("Select Source Directory")
+                            .set_directory(&base)
+                            .pick_folder();
+                        self.picker = Some((path.to_owned(), pointer, base, Box::pin(picker)));
                     }
                 }
                 _ => {
@@ -370,6 +417,7 @@ fn manifest_fields(
     profiles: &mut ProfileInputs,
     project: &ProjectSession,
     navigation: &mut Option<PathBuf>,
+    directory: &mut Option<String>,
 ) {
     for field in ["enabled", "include_in_prod"] {
         bool_field(ui, value, field);
@@ -384,7 +432,9 @@ fn manifest_fields(
     }
     if value.get("app").is_some_and(Value::is_object) {
         ui.collapsing("Application", |ui| {
-            object_fields(ui, &mut value["app"], false)
+            if object_fields(ui, &mut value["app"], false) {
+                *directory = Some("/app/source_dir".into());
+            }
         });
     }
     if let Some(services) = value.get_mut("services").and_then(Value::as_array_mut) {
@@ -397,7 +447,9 @@ fn manifest_fields(
             if service.is_object() {
                 ui.push_id(index, |ui| {
                     ui.collapsing(format!("Service ({name})"), |ui| {
-                        object_fields(ui, service, true)
+                        if object_fields(ui, service, true) {
+                            *directory = Some(format!("/services/{index}/source_dir"));
+                        }
                     });
                 });
             } else {
@@ -570,13 +622,17 @@ pub(super) fn profile_fields(ui: &mut egui::Ui, value: &mut Value, inputs: &mut 
     });
 }
 
-fn object_fields(ui: &mut egui::Ui, object: &mut Value, service: bool) {
+fn object_fields(ui: &mut egui::Ui, object: &mut Value, service: bool) -> bool {
     if !object.is_object() {
-        return;
+        return false;
     }
+    let mut pick_directory = false;
     for field in ["source_dir", "executable"] {
         if object.get(field).is_some() {
             string_field(ui, object, field, false);
+            if field == "source_dir" && ui.button("Choose Source Directory…").clicked() {
+                pick_directory = true;
+            }
         }
     }
     if service && let Some(id) = object.get("id").and_then(Value::as_str) {
@@ -618,6 +674,19 @@ fn object_fields(ui: &mut egui::Ui, object: &mut Value, service: bool) {
             list_field(ui, object, "unit");
         }
     }
+    pick_directory
+}
+
+fn relative_directory(base: &Path, selected: &Path) -> Option<String> {
+    let relative = selected.strip_prefix(base).ok()?;
+    if relative.as_os_str().is_empty() {
+        return Some(".".into());
+    }
+    relative
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+        .then(|| relative.to_str().map(str::to_owned))
+        .flatten()
 }
 
 fn string_field(ui: &mut egui::Ui, object: &mut Value, key: &str, optional: bool) {
@@ -681,5 +750,25 @@ fn list_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {
 impl Forms {
     pub(super) fn edit_for_test(&mut self, path: &Path, text: String) {
         self.drafts.get_mut(path).expect("open form").edit(text);
+    }
+}
+
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+
+    #[test]
+    fn source_directory_must_be_inside_the_bundle() {
+        let base = Path::new("/project/apps/demo");
+        assert_eq!(relative_directory(base, base), Some(".".into()));
+        assert_eq!(
+            relative_directory(base, &base.join("services/worker")),
+            Some("services/worker".into())
+        );
+        assert_eq!(
+            relative_directory(base, Path::new("/project/apps/other")),
+            None
+        );
+        assert_eq!(relative_directory(base, &base.join("../other")), None);
     }
 }

@@ -7,6 +7,7 @@ const PROJECT_FILE: &str = "mosaic-project.json";
 
 impl Studio {
     pub(super) fn workspace(&mut self, ctx: &egui::Context) {
+        self.forms.poll_picker(ctx);
         if let Some(project) = self.core.state().project.as_ref() {
             self.forms.sync(
                 project,

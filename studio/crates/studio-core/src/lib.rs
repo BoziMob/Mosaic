@@ -380,13 +380,6 @@ impl Core {
         self.run_file_task(move |files| files.directory(&path, framework))
     }
 
-    pub fn read_framework_preview(
-        &self,
-        path: PathBuf,
-    ) -> blocking_channel::Receiver<Result<String, String>> {
-        self.run_file_task(move |files| files.framework_preview(&path))
-    }
-
     /// Run project file I/O on Studio's bounded worker and repaint on completion.
     pub fn run_file_task<T: Send + 'static>(
         &self,

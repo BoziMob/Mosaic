@@ -304,10 +304,15 @@ impl Editor {
         self.load_error = None;
         self.loading = Some(path.clone());
         self.job = Some(core.run_file_task(move |files| {
-            let result = files
-                .read_path(&path)
+            let framework = path.is_absolute();
+            let resolved = if framework {
+                files.framework_read_path(&path)
+            } else {
+                files.read_path(&path)
+            };
+            let result = resolved
                 .and_then(|absolute| DiskVersion::read(&absolute))
-                .map(|disk| (disk, files.edit_path(&path).is_ok()))
+                .map(|disk| (disk, !framework && files.edit_path(&path).is_ok()))
                 .map_err(|error| format!("{error:#}"))
                 .and_then(|(disk, writable)| {
                     if matches!(disk, DiskVersion::Missing) {

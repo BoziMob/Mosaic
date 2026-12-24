@@ -123,6 +123,7 @@ impl Editor {
             let drafts = self
                 .sources
                 .iter()
+                .filter(|(path, _)| path.is_relative())
                 .map(|(path, source)| (path.clone(), Arc::from(source.document.text())))
                 .collect();
             self.job = Some(core.run_file_task(move |files| {

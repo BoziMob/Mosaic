@@ -363,7 +363,8 @@ fn editor(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.0;
                         for path in &workspace.tabs {
-                            let mut title = document_title(path);
+                            let mut title =
+                                document_title(path, project.file_policy().framework_root());
                             if editor.is_dirty(path) || forms.is_dirty(path) {
                                 title.push_str(" *");
                             }
@@ -502,8 +503,10 @@ fn editor_tab(
     (tab, close.on_hover_text(close_label))
 }
 
-fn document_title(path: &Path) -> String {
-    if path == Path::new(PROJECT_FILE) {
+fn document_title(path: &Path, framework: Option<&Path>) -> String {
+    if let Some(relative) = framework.and_then(|root| path.strip_prefix(root).ok()) {
+        format!("Framework/{}", relative.display())
+    } else if path == Path::new(PROJECT_FILE) {
         "Project Settings".into()
     } else if path
         .file_name()

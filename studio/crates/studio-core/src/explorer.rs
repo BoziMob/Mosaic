@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::{OsStr, OsString},
     fs,
-    io::{ErrorKind, Read},
+    io::ErrorKind,
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -271,28 +271,19 @@ impl ProjectFiles {
         Ok(entries)
     }
 
-    pub(crate) fn framework_preview(&self, path: &Path) -> Result<String> {
-        const LIMIT: u64 = 64 * 1024;
-        let (path, kind) = inspect(self.explorer_root(true)?, path, false)?;
+    /// Resolve an absolute editor tab within the current framework installation.
+    pub fn framework_read_path(&self, path: &Path) -> Result<PathBuf> {
+        let root = self.explorer_root(true)?;
+        let relative = path
+            .strip_prefix(root)
+            .context("Path is outside the framework")?;
+        let (path, kind) = inspect(root, relative, false)?;
         ensure!(
             kind == Some(EntryKind::File),
             "{} must be a regular file",
             path.display()
         );
-        let mut text = String::new();
-        fs::File::open(&path)?
-            .take(LIMIT + 1)
-            .read_to_string(&mut text)
-            .with_context(|| format!("Reading text from {}", path.display()))?;
-        ensure!(
-            text.len() as u64 <= LIMIT,
-            "This file exceeds the 64 KiB preview limit"
-        );
-        ensure!(
-            !text.contains('\0'),
-            "This file cannot be previewed as text"
-        );
-        Ok(text)
+        Ok(path)
     }
 
     fn explorer_root(&self, framework: bool) -> Result<&Path> {
@@ -412,19 +403,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn framework_preview_and_file_operations_stay_beneath_their_roots() {
+    fn framework_reads_and_file_operations_stay_beneath_their_roots() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let framework = root.join("Framework");
         fs::create_dir(&framework).unwrap();
         fs::write(framework.join("README"), "Mosaic").unwrap();
+        fs::write(root.join("README"), "Project").unwrap();
         std::os::unix::fs::symlink(&framework, root.join("alias")).unwrap();
-        let files = ProjectFiles::new(root.clone(), Some(framework), vec![], vec![]);
+        let files = ProjectFiles::new(root.clone(), Some(framework.clone()), vec![], vec![]);
+        let framework_file = framework.join("README");
         assert_eq!(
-            files.framework_preview(Path::new("README")).unwrap(),
-            "Mosaic"
+            files.framework_read_path(&framework_file).unwrap(),
+            framework_file
         );
-        assert!(files.framework_preview(Path::new("../README")).is_err());
+        assert!(
+            files
+                .framework_read_path(&framework.join("../README"))
+                .is_err()
+        );
+        assert!(files.framework_read_path(&root.join("README")).is_err());
+        assert!(files.edit_path(&framework_file).is_err());
         assert!(files.edit_path(Path::new("Framework/README")).is_err());
         assert!(files.edit_path(Path::new("alias/README")).is_err());
         assert!(

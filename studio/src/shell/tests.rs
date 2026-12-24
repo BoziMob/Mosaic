@@ -752,6 +752,79 @@ fn editor_frame_until(
 }
 
 #[test]
+fn framework_files_open_in_read_only_editor_tabs() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let name = "Cargo.toml";
+    let framework_file = studio
+        .core
+        .state()
+        .project
+        .as_ref()
+        .unwrap()
+        .file_policy()
+        .framework_root()
+        .unwrap()
+        .join(name);
+    let original = std::fs::read_to_string(&framework_file).unwrap();
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.explorer_view = studio_core::ExplorerView::FullFilesystem;
+    workspace.framework_expanded.push(std::path::PathBuf::new());
+    workspace.details_visible = false;
+
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, name).is_some()
+    });
+    click(&ctx, text_position(&output, name), |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Read only").is_some()
+    });
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().tabs.as_slice(),
+        std::slice::from_ref(&framework_file)
+    );
+    let id = editor::source_id(studio.core.state().session, &framework_file);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![key(Key::A, Modifiers::COMMAND), Event::Text("draft".into())],
+        |ctx| {
+            draw_editor(&mut studio, ctx);
+        },
+    );
+    assert!(!studio.editor.is_dirty(&framework_file));
+    assert!(!studio.availability(Command::SaveFile).is_enabled());
+    assert_eq!(std::fs::read_to_string(&framework_file).unwrap(), original);
+
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    studio.editor.update(&mut studio.core);
+    studio.core.open_recent(root.join("mosaic-project.json"));
+    finish_work(&mut studio);
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(framework_file.as_path())
+    );
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Read only").is_some()
+    });
+    text_position(&output, "Framework/Cargo.toml");
+    frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+    assert!(!studio.editor.close_pending());
+}
+
+#[test]
 fn source_edits_guard_close_and_check_disk_before_saving() {
     use std::{fs, path::Path};
     let ctx = egui::Context::default();

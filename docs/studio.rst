@@ -69,7 +69,7 @@ rejected.
 
 Use the Explorer view selector to switch to **User files** for project-owned
 files or **Full filesystem** to include workspace and build paths and browse
-the framework installation. Framework text files open in a read-only preview.
+the framework installation. Framework text files open in read-only editor tabs.
 Use **Refresh Explorer** to reload directory listings after changes outside
 Studio. In a narrow Explorer, find it in the **…** menu. The same menu offers
 file and folder creation in filesystem views when the project permits it.
@@ -111,7 +111,7 @@ Edit source files
 -----------------
 
 Select a project file in the Explorer to open it in a tab. Source tabs
-support plain-text UTF-8 files up to 1 MiB. Framework previews are read-only.
+support plain-text UTF-8 files up to 1 MiB.
 Project Settings and bundle manifests use forms with optional raw JSON. Use **File > Save File** or
 **Cmd+S** on macOS and **Ctrl+S** on Linux to save the active draft. The
 **Edit** menu provides undo and redo. Use **File > Close Tab**, **Cmd+W**

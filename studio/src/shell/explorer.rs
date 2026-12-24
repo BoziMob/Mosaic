@@ -24,7 +24,6 @@ pub(super) struct Explorer {
     directories: HashMap<Directory, Entries>,
     pending: Option<(Directory, Receiver<Entries>)>,
     prompt: Option<Prompt>,
-    preview: Option<Preview>,
     request: Option<Request>,
 }
 
@@ -166,7 +165,6 @@ impl Explorer {
             directories: &self.directories,
             prompt: &mut self.prompt,
             directory_request: None,
-            preview_request: None,
             busy,
             configuration_blocked,
             request: &mut self.request,
@@ -183,19 +181,6 @@ impl Explorer {
         {
             let pending = core.read_directory(directory.path.clone(), directory.framework);
             self.pending = Some((directory, pending));
-        }
-        if let Some(path) = tree.preview_request {
-            let pending = core.read_framework_preview(path.clone());
-            self.preview = Some(Preview {
-                path,
-                pending,
-                text: None,
-            });
-        }
-        if let Some(preview) = &mut self.preview
-            && preview.show(ui.ctx())
-        {
-            self.preview = None;
         }
         let prompt = self.prompt.as_mut()?;
         let (close, change) = prompt.show(ui.ctx(), busy);
@@ -254,7 +239,6 @@ struct Tree<'a> {
     directories: &'a HashMap<Directory, Entries>,
     prompt: &'a mut Option<Prompt>,
     directory_request: Option<Directory>,
-    preview_request: Option<PathBuf>,
     busy: bool,
     configuration_blocked: bool,
     request: &'a mut Option<Request>,
@@ -468,14 +452,20 @@ impl Tree<'_> {
     }
 
     fn file(&mut self, ui: &mut egui::Ui, path: &Path, label: &str, framework: bool) {
-        let selected = !framework && self.workspace.active_tab.as_deref() == Some(path);
+        let framework_path;
+        let tab = if framework {
+            let Some(root) = self.project.file_policy().framework_root() else {
+                return;
+            };
+            framework_path = root.join(path);
+            framework_path.as_path()
+        } else {
+            path
+        };
+        let selected = self.workspace.active_tab.as_deref() == Some(tab);
         let response = ui.add_enabled(!self.busy, egui::Button::selectable(selected, label));
         if response.clicked() {
-            if framework {
-                self.preview_request = Some(path.to_path_buf());
-            } else {
-                open_tab(self.workspace, path);
-            }
+            open_tab(self.workspace, tab);
         }
         if !framework {
             self.context_menu(&response, path, false);
@@ -553,40 +543,6 @@ fn receive<T>(pending: &Receiver<Result<T, String>>) -> Option<Result<T, String>
         Ok(result) => Some(result),
         Err(TryRecvError::Empty) => None,
         Err(TryRecvError::Disconnected) => Some(Err("The file worker stopped".into())),
-    }
-}
-
-struct Preview {
-    path: PathBuf,
-    pending: Receiver<Result<String, String>>,
-    text: Option<Result<String, String>>,
-}
-
-impl Preview {
-    fn show(&mut self, ctx: &egui::Context) -> bool {
-        if self.text.is_none() {
-            self.text = receive(&self.pending);
-        }
-        let modal = egui::Modal::new(egui::Id::new("framework-preview")).show(ctx, |ui| {
-            ui.set_width(500.0_f32.min(ctx.content_rect().width() * 0.8));
-            ui.heading(file_name(&self.path));
-            ui.weak(format!("Framework (read-only) ({})", self.path.display()));
-            egui::ScrollArea::both()
-                .max_height(ctx.content_rect().height() * 0.6)
-                .show(ui, |ui| match &self.text {
-                    Some(Ok(text)) => {
-                        ui.add(egui::Label::new(RichText::new(text).monospace()).selectable(true));
-                    }
-                    Some(Err(error)) => {
-                        ui.label(error);
-                    }
-                    None => {
-                        ui.spinner();
-                    }
-                });
-            ui.button("Close").clicked()
-        });
-        modal.inner || modal.should_close()
     }
 }
 

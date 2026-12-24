@@ -80,6 +80,7 @@ impl Studio {
                         ui.add_enabled_ui(writable, |ui| {
                             let label = ui.label("Theme");
                             egui::ComboBox::from_id_salt("settings-theme")
+            .icon(super::icons::combo_icon)
                                 .selected_text(theme_name(theme))
                                 .show_ui(ui, |ui| {
                                     for option in [Theme::System, Theme::Light, Theme::Dark] {

@@ -570,6 +570,13 @@ impl Studio {
                 ui.add_space(6.0);
                 ui.label(AUTHORS);
                 ui.hyperlink_to("bozi.no", "https://bozi.no");
+                icons::collapsing(ui, "Lucide icons license", |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            ui.label(icons::LICENSE);
+                        });
+                });
             });
     }
 

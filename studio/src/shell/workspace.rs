@@ -1,4 +1,9 @@
-use super::{ORANGE, Studio, build::BuildPanelAction, icons::paint_icon, terminal::DetailsAction};
+use super::{
+    ORANGE, Studio,
+    build::BuildPanelAction,
+    icons::{self, paint_icon},
+    terminal::DetailsAction,
+};
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
 use studio_core::{Command, Profile, Workspace};
@@ -290,10 +295,7 @@ impl Studio {
             .atom_ui(ui);
         if let Some(rect) = button.rect(dots) {
             let color = ui.style().interact(&button.response).text_color();
-            for x in [-4.0, 0.0, 4.0] {
-                ui.painter()
-                    .circle_filled(rect.center() + egui::vec2(x, 0.0), 1.25, color);
-            }
+            icons::paint(ui, rect, icons::Icon::Ellipsis, color);
         }
         let overflow = button.response;
         overflow.widget_info(|| {
@@ -422,9 +424,12 @@ fn build_configuration(
     let row = button.truncate().frame_when_inactive(false).atom_ui(ui);
     paint_chevron(ui, &row);
     if let Some(rect) = row.rect(target) {
-        let stroke = egui::Stroke::new(1.25_f32, ui.style().interact(&row.response).text_color());
-        ui.painter().circle_stroke(rect.center(), 5.0, stroke);
-        ui.painter().circle_filled(rect.center(), 1.5, stroke.color);
+        icons::paint(
+            ui,
+            rect,
+            icons::Icon::Target,
+            ui.style().interact(&row.response).text_color(),
+        );
     }
     let menu_height = ui.spacing().combo_height;
     egui::Popup::menu(&row.response)
@@ -479,16 +484,12 @@ fn dropdown_button(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Respons
 
 fn paint_chevron(ui: &egui::Ui, row: &egui::AtomLayoutResponse) {
     if let Some(rect) = row.rect(egui::Id::new("chevron")) {
-        let center = rect.center();
-        let stroke = egui::Stroke::new(1.25_f32, ui.style().interact(&row.response).text_color());
-        ui.painter().add(egui::Shape::line(
-            vec![
-                center + egui::vec2(-3.0, -1.0),
-                center + egui::vec2(0.0, 2.0),
-                center + egui::vec2(3.0, -1.0),
-            ],
-            stroke,
-        ));
+        icons::paint(
+            ui,
+            rect,
+            icons::Icon::ChevronDown,
+            ui.style().interact(&row.response).text_color(),
+        );
     }
 }
 
@@ -654,7 +655,6 @@ fn editor_tab(
     let painter = ui.painter();
     let title_galley =
         painter.layout_no_wrap(title.into(), font.clone(), egui::Color32::PLACEHOLDER);
-    let cross_galley = painter.layout_no_wrap("×".into(), font, egui::Color32::PLACEHOLDER);
     let height = ui
         .spacing()
         .interact_size
@@ -700,11 +700,11 @@ fn editor_tab(
                 egui::Stroke::new(1.0_f32, title_color),
             );
         }
-        let cross_pos = close_rect.center() - cross_galley.size() * 0.5;
         painter.galley(title_pos, title_galley, title_color);
-        painter.galley(
-            cross_pos,
-            cross_galley,
+        icons::paint(
+            ui,
+            egui::Rect::from_center_size(close_rect.center(), egui::Vec2::splat(14.0)),
+            icons::Icon::X,
             ui.style().interact(&close).text_color(),
         );
     }

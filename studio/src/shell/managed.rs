@@ -173,6 +173,7 @@ impl Managed {
                         ""
                     };
                     egui::ComboBox::from_id_salt("target-layer")
+            .icon(super::icons::combo_icon)
                         .selected_text(if selected.is_empty() {
                             "Choose layer"
                         } else {
@@ -291,6 +292,7 @@ fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
 
 fn choices(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) {
     egui::ComboBox::from_id_salt("template")
+        .icon(super::icons::combo_icon)
         .selected_text(options[*selected])
         .show_ui(ui, |ui| {
             for (index, option) in options.iter().enumerate() {

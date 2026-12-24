@@ -132,6 +132,21 @@ impl Core {
             return None;
         }
         match command {
+            Command::ValidateProject if self.state.project.is_some() => {
+                let project = self.state.project.as_ref().expect("project");
+                let path = project.root.join("mosaic-project.json");
+                let selection = Selection {
+                    variant: project.workspace.variant.clone(),
+                    targets: project.workspace.targets.clone(),
+                    profile: project.workspace.profile,
+                };
+                let id = self.state.start_validation();
+                if let Err(error) = self.tasks.validate(id, path.clone(), selection) {
+                    self.state
+                        .finish(id, ValidationResult::Failed { path, error });
+                }
+                None
+            }
             Command::BuildImage
             | Command::BuildSdk
             | Command::BuildImageAndSdk

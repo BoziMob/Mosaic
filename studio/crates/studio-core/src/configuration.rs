@@ -311,5 +311,14 @@ pub(crate) fn reconcile_workspace(
         .and_then(map)
         .filter(|path| workspace.tabs.contains(path))
         .or_else(|| workspace.tabs.first().cloned());
+    if workspace
+        .variant
+        .as_ref()
+        .is_some_and(|name| !next.variants.contains(name))
+    {
+        workspace.variant = None;
+    }
+    let targets = next.targets_for_variant(workspace.variant.as_deref());
+    workspace.sanitize(&next.root, targets);
     next.workspace = workspace;
 }

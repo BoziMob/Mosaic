@@ -348,31 +348,39 @@ fn editor(
     let mut activate = None;
     let mut close = None;
     if !workspace.tabs.is_empty() {
-        egui::ScrollArea::horizontal()
-            .id_salt(session.with("tabs"))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    for path in &workspace.tabs {
-                        let mut title = document_title(path);
-                        if editor.is_dirty(path) || forms.is_dirty(path) {
-                            title.push_str(" *");
+        ui.scope(|ui| {
+            ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                bar_width: 4.0,
+                bar_inner_margin: 2.0,
+                dormant_handle_opacity: 0.6,
+                ..egui::style::ScrollStyle::solid()
+            };
+            egui::ScrollArea::horizontal()
+                .id_salt(session.with("tabs"))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        for path in &workspace.tabs {
+                            let mut title = document_title(path);
+                            if editor.is_dirty(path) || forms.is_dirty(path) {
+                                title.push_str(" *");
+                            }
+                            let (tab, cross) = editor_tab(
+                                ui,
+                                session.with(("tab", path)),
+                                &title,
+                                workspace.active_tab.as_ref() == Some(path),
+                            );
+                            if tab.clicked() {
+                                activate = Some(path.clone());
+                            }
+                            if cross.clicked() {
+                                close = Some(path.clone());
+                            }
                         }
-                        let (tab, cross) = editor_tab(
-                            ui,
-                            session.with(("tab", path)),
-                            &title,
-                            workspace.active_tab.as_ref() == Some(path),
-                        );
-                        if tab.clicked() {
-                            activate = Some(path.clone());
-                        }
-                        if cross.clicked() {
-                            close = Some(path.clone());
-                        }
-                    }
+                    });
                 });
-            });
+        });
         ui.separator();
     }
     let activated = activate.is_some() || workspace.active_tab != project.workspace.active_tab;

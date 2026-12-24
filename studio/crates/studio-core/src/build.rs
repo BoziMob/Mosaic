@@ -156,7 +156,7 @@ fn diagnostics(log: &str) -> Vec<Diagnostic> {
         .collect()
 }
 
-fn profile_name(profile: Profile) -> &'static str {
+pub(crate) fn profile_name(profile: Profile) -> &'static str {
     match profile {
         Profile::Dev => "dev",
         Profile::Prod => "prod",
@@ -202,28 +202,40 @@ fn command_for(options: &BuildOptions, action: BuildAction) -> String {
     }
 }
 
+pub(crate) fn artifact_directory(
+    root: &Path,
+    variant: Option<&str>,
+    target: &str,
+    profile: &str,
+) -> PathBuf {
+    let artifacts = root.join("build/artifacts");
+    let namespace = match variant {
+        Some(name) => artifacts.join("variants").join(name),
+        None => artifacts.join("base"),
+    };
+    namespace.join(target).join(profile)
+}
+
 fn artifacts(
     root: &Path,
     selection: &Selection,
     action: BuildAction,
     targets: &[String],
 ) -> Vec<PathBuf> {
-    let namespace = match &selection.variant {
-        Some(name) => PathBuf::from("build/artifacts/variants").join(name),
-        None => PathBuf::from("build/artifacts/base"),
-    };
+    let variant = selection.variant.as_deref();
     let profile = profile_name(selection.profile);
     let mut paths = Vec::new();
     for target in targets {
         if !matches!(action, BuildAction::Sdk) {
-            paths.push(root.join(&namespace).join(target).join(profile));
+            paths.push(artifact_directory(root, variant, target, profile));
         }
         if matches!(action, BuildAction::Sdk | BuildAction::ImageAndSdk) {
-            paths.push(
-                root.join(&namespace)
-                    .join(target)
-                    .join(format!("{profile}-sdk")),
-            );
+            paths.push(artifact_directory(
+                root,
+                variant,
+                target,
+                &format!("{profile}-sdk"),
+            ));
         }
     }
     paths

@@ -1041,3 +1041,48 @@ fn external_layer_import_is_visible_and_inert() {
     assert!(!studio.managed.pending());
     assert!(!studio.core.state().busy);
 }
+
+#[test]
+fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
+    fn rows(output: &egui::FullOutput, label: &str) -> Option<usize> {
+        fn find(shape: &egui::Shape, label: &str) -> Option<usize> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.galley.rows.len())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, label)),
+                _ => None,
+            }
+        }
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| find(&shape.shape, label))
+    }
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio.core.create_project(
+        dir.path().join("example"),
+        "Example".into(),
+        Template::Empty,
+    );
+    finish_work(&mut studio);
+    studio.core.workspace_mut().unwrap().explorer_width = 120.0;
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Project actions"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    for label in [
+        "New Bundle…",
+        "Generate Existing Manifest…",
+        "Create Custom Layer…",
+        "Add Custom Target…",
+        "Import External Layer…",
+        "Undo Managed Change",
+        "Redo Managed Change",
+        "Discard Managed History…",
+    ] {
+        assert_eq!(rows(&output, label), Some(1), "{label}");
+    }
+}

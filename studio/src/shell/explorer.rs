@@ -81,6 +81,7 @@ impl Explorer {
             if workspace.explorer_view == ExplorerView::Project {
                 ui.add_enabled_ui(!busy && !configuration_blocked, |ui| {
                     ui.menu_button("Project actions", |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         for (label, request) in [
                             ("New Bundle…", Request::CreateBundle),
                             ("Generate Existing Manifest…", Request::Adopt),

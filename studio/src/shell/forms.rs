@@ -30,6 +30,7 @@ struct Draft {
     profiles: ProfileInputs,
     saving: Option<String>,
     error: Option<String>,
+    focus: Option<String>,
 }
 
 impl Draft {
@@ -43,6 +44,7 @@ impl Draft {
             profiles: ProfileInputs::default(),
             saving: None,
             error: None,
+            focus: None,
         }
     }
 
@@ -90,6 +92,7 @@ impl Forms {
                 if let Some(error) = error {
                     draft.saving = None;
                     draft.error = Some(error.into());
+                    draft.focus = validation_field(error);
                 } else if let Some(disk) = if path == Path::new(PROJECT) {
                     Some(&project.project_text)
                 } else {
@@ -290,7 +293,7 @@ impl Forms {
                     let previous = value.clone();
                     let mut directory = None;
                     if project_form {
-                        project_fields(ui, &mut value);
+                        project_fields(ui, &mut value, &mut draft.focus);
                     } else {
                         manifest_fields(
                             ui,
@@ -299,6 +302,7 @@ impl Forms {
                             project,
                             &mut self.navigation,
                             &mut directory,
+                            &mut draft.focus,
                         );
                     }
                     if value != previous
@@ -376,7 +380,7 @@ fn label(key: &str) -> &'static str {
     }
 }
 
-fn project_fields(ui: &mut egui::Ui, value: &mut Value) {
+fn project_fields(ui: &mut egui::Ui, value: &mut Value, focus: &mut Option<String>) {
     for key in [
         "name",
         "version",
@@ -385,7 +389,7 @@ fn project_fields(ui: &mut egui::Ui, value: &mut Value) {
         "author",
         "license",
     ] {
-        string_field(ui, value, key, true);
+        focused_field(ui, value, key, true, key, focus);
     }
     for key in ["targets", "layers", "bundles"] {
         ui.collapsing(
@@ -418,6 +422,7 @@ fn manifest_fields(
     project: &ProjectSession,
     navigation: &mut Option<PathBuf>,
     directory: &mut Option<String>,
+    focus: &mut Option<String>,
 ) {
     for field in ["enabled", "include_in_prod"] {
         bool_field(ui, value, field);
@@ -428,14 +433,21 @@ fn manifest_fields(
         ui.weak("Use Rename Bundle to change the ID and update references.");
     }
     for field in ["name", "version", "license", "license_file"] {
-        string_field(ui, value, field, false);
+        focused_field(ui, value, field, false, field, focus);
     }
     if value.get("app").is_some_and(Value::is_object) {
-        ui.collapsing("Application", |ui| {
-            if object_fields(ui, &mut value["app"], false) {
-                *directory = Some("/app/source_dir".into());
-            }
-        });
+        egui::CollapsingHeader::new("Application")
+            .open(
+                focus
+                    .as_deref()
+                    .is_some_and(|field| field.starts_with("app."))
+                    .then_some(true),
+            )
+            .show(ui, |ui| {
+                if object_fields(ui, &mut value["app"], None, focus) {
+                    *directory = Some("/app/source_dir".into());
+                }
+            });
     }
     if let Some(services) = value.get_mut("services").and_then(Value::as_array_mut) {
         for (index, service) in services.iter_mut().enumerate() {
@@ -446,11 +458,19 @@ fn manifest_fields(
                 .to_owned();
             if service.is_object() {
                 ui.push_id(index, |ui| {
-                    ui.collapsing(format!("Service ({name})"), |ui| {
-                        if object_fields(ui, service, true) {
-                            *directory = Some(format!("/services/{index}/source_dir"));
-                        }
-                    });
+                    let prefix = format!("services[{index}].");
+                    egui::CollapsingHeader::new(format!("Service ({name})"))
+                        .open(
+                            focus
+                                .as_deref()
+                                .is_some_and(|field| field.starts_with(&prefix))
+                                .then_some(true),
+                        )
+                        .show(ui, |ui| {
+                            if object_fields(ui, service, Some(index), focus) {
+                                *directory = Some(format!("/services/{index}/source_dir"));
+                            }
+                        });
                 });
             } else {
                 ui.colored_label(
@@ -622,14 +642,29 @@ pub(super) fn profile_fields(ui: &mut egui::Ui, value: &mut Value, inputs: &mut 
     });
 }
 
-fn object_fields(ui: &mut egui::Ui, object: &mut Value, service: bool) -> bool {
+fn object_fields(
+    ui: &mut egui::Ui,
+    object: &mut Value,
+    service_index: Option<usize>,
+    focus: &mut Option<String>,
+) -> bool {
+    let service = service_index.is_some();
     if !object.is_object() {
         return false;
     }
     let mut pick_directory = false;
     for field in ["source_dir", "executable"] {
         if object.get(field).is_some() {
-            string_field(ui, object, field, false);
+            let prefix = service_index
+                .map_or_else(|| "app".to_owned(), |index| format!("services[{index}]"));
+            focused_field(
+                ui,
+                object,
+                field,
+                false,
+                &format!("{prefix}.{field}"),
+                focus,
+            );
             if field == "source_dir" && ui.button("Choose Source Directory…").clicked() {
                 pick_directory = true;
             }
@@ -689,7 +724,50 @@ fn relative_directory(base: &Path, selected: &Path) -> Option<String> {
         .flatten()
 }
 
-fn string_field(ui: &mut egui::Ui, object: &mut Value, key: &str, optional: bool) {
+fn validation_field(error: &str) -> Option<String> {
+    if error.contains("source_dir") {
+        if let Some(start) = error.find("services[")
+            && let Some(end) = error[start..].find(']')
+        {
+            return Some(format!("{}.source_dir", &error[start..=start + end]));
+        }
+        return Some("app.source_dir".into());
+    }
+    [
+        "name",
+        "version",
+        "organization",
+        "description",
+        "author",
+        "license",
+    ]
+    .into_iter()
+    .find(|field| error.contains(field))
+    .map(str::to_owned)
+}
+
+fn focused_field(
+    ui: &mut egui::Ui,
+    object: &mut Value,
+    key: &str,
+    optional: bool,
+    field: &str,
+    focus: &mut Option<String>,
+) {
+    let response = string_field(ui, object, key, optional);
+    if focus.as_deref() == Some(field) {
+        response.request_focus();
+        response.scroll_to_me(Some(egui::Align::Center));
+        *focus = None;
+    }
+}
+
+fn string_field(
+    ui: &mut egui::Ui,
+    object: &mut Value,
+    key: &str,
+    optional: bool,
+) -> egui::Response {
     let mut text = object
         .get(key)
         .and_then(Value::as_str)
@@ -697,14 +775,17 @@ fn string_field(ui: &mut egui::Ui, object: &mut Value, key: &str, optional: bool
         .to_owned();
     ui.horizontal(|ui| {
         ui.label(label(key));
-        if ui.text_edit_singleline(&mut text).changed() {
+        let response = ui.text_edit_singleline(&mut text);
+        if response.changed() {
             object[key] = if optional && text.is_empty() {
                 Value::Null
             } else {
                 json!(text)
             };
         }
-    });
+        response
+    })
+    .inner
 }
 
 fn bool_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {
@@ -756,6 +837,26 @@ impl Forms {
 #[cfg(test)]
 mod directory_tests {
     use super::*;
+
+    #[test]
+    fn validation_errors_identify_fields() {
+        assert_eq!(
+            validation_field("manifest.app.source_dir: missing"),
+            Some("app.source_dir".into())
+        );
+        assert_eq!(
+            validation_field("manifest.services[2].source_dir: missing"),
+            Some("services[2].source_dir".into())
+        );
+        assert_eq!(
+            validation_field("invalid project version"),
+            Some("version".into())
+        );
+        assert_eq!(
+            validation_field("name must not be empty"),
+            Some("name".into())
+        );
+    }
 
     #[test]
     fn source_directory_must_be_inside_the_bundle() {

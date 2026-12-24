@@ -972,6 +972,13 @@ fn configuration_form_shares_draft_and_preserves_invalid_save() {
     assert!(studio.core.state().error.is_some());
     assert_eq!(fs::read_to_string(root.join(path)).unwrap(), original);
     assert!(studio.forms.is_dirty(path));
+    for _ in 0..3 {
+        frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    }
+    assert!(
+        ctx.memory(|memory| memory.focused()).is_some(),
+        "invalid source directory should receive focus"
+    );
     assert!(studio.editor_command(Command::Undo));
     assert!(!studio.forms.is_dirty(path));
     assert!(studio.editor_command(Command::Redo));

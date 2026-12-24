@@ -347,6 +347,7 @@ fn editor(
 ) {
     let project = core.state().project.as_ref().expect("open project");
     let advanced = core.state().advanced;
+    let reveal_active_tab = std::mem::take(&mut editor.reveal_active_tab);
     let mut activate = None;
     let mut close = None;
     if !workspace.tabs.is_empty() {
@@ -368,12 +369,12 @@ fn editor(
                             if editor.is_dirty(path) || forms.is_dirty(path) {
                                 title.push_str(" *");
                             }
-                            let (tab, cross) = editor_tab(
-                                ui,
-                                session.with(("tab", path)),
-                                &title,
-                                workspace.active_tab.as_ref() == Some(path),
-                            );
+                            let selected = workspace.active_tab.as_ref() == Some(path);
+                            let (tab, cross) =
+                                editor_tab(ui, session.with(("tab", path)), &title, selected);
+                            if selected && reveal_active_tab {
+                                tab.scroll_to_me(None);
+                            }
                             if tab.clicked() {
                                 activate = Some(path.clone());
                             }
@@ -386,7 +387,9 @@ fn editor(
         });
         ui.separator();
     }
-    let activated = activate.is_some() || workspace.active_tab != project.workspace.active_tab;
+    let activated = reveal_active_tab
+        || activate.is_some()
+        || workspace.active_tab != project.workspace.active_tab;
     if let Some(path) = activate {
         workspace.active_tab = Some(path);
     }

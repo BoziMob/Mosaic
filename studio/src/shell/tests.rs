@@ -877,6 +877,67 @@ fn framework_files_open_in_read_only_editor_tabs() {
 }
 
 #[test]
+fn control_tab_cycles_editor_tabs_and_reveals_the_active_tab() {
+    use std::{fs, path::PathBuf};
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let tabs = ["first", "second", "third"].map(|name| {
+        let stem = format!("{name}-").repeat(16);
+        PathBuf::from(format!("{stem}.rs"))
+    });
+    for path in &tabs {
+        fs::write(root.join(path), "source").unwrap();
+    }
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace::open_tab(workspace, &tabs[0]);
+    assert_eq!(shortcut(&studio, &ctx, Key::Tab, Modifiers::CTRL), None);
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.tabs = tabs.to_vec();
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "source").is_some()
+    });
+    let last_title = tabs[2].to_str().unwrap();
+    assert!(find_text_position(&output, last_title).is_none());
+
+    let id = editor::source_id(studio.core.state().session, &tabs[0]);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(&ctx, vec![Event::Text("draft".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(studio.editor.is_dirty(&tabs[0]));
+
+    for (modifiers, expected) in [
+        (Modifiers::CTRL.plus(Modifiers::SHIFT), &tabs[2]),
+        (Modifiers::CTRL.plus(Modifiers::COMMAND), &tabs[0]),
+        (Modifiers::CTRL, &tabs[1]),
+        (Modifiers::NONE, &tabs[1]),
+        (Modifiers::MAC_CMD.plus(Modifiers::COMMAND), &tabs[1]),
+    ] {
+        frame(&ctx, vec![key(Key::Tab, modifiers)], |ctx| {
+            draw_editor(&mut studio, ctx)
+        });
+        assert_eq!(
+            studio.core.workspace_mut().unwrap().active_tab.as_ref(),
+            Some(expected)
+        );
+        if expected == &tabs[2] {
+            editor_frame_until(&mut studio, &ctx, |_, output| {
+                find_text_position(output, last_title)
+                    .is_some_and(|pos| (262.0..940.0).contains(&pos.x))
+            });
+        }
+    }
+    assert!(studio.editor.is_dirty(&tabs[0]));
+    assert_eq!(studio.core.workspace_mut().unwrap().tabs, tabs);
+}
+
+#[test]
 fn source_context_menu_uses_editor_history_and_clipboard() {
     use egui::{OutputCommand, PointerButton, ViewportCommand, ViewportId};
     use std::{fs, path::Path};

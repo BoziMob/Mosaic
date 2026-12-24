@@ -122,6 +122,9 @@ Project Settings and bundle manifests use forms with optional raw JSON. Use **Fi
 **Edit** menu provides undo and redo. Use **File > Close Tab**, **Cmd+W**
 on macOS or **Ctrl+W** on Linux to close the active tab. Studio asks before
 closing a tab, project or window that contains unsaved changes.
+Press **Ctrl+Tab** for the next tab or **Ctrl+Shift+Tab** for the previous
+tab. Both shortcuts wrap around the tab strip and are available in the
+**View** menu.
 Right-click in a source editor to find **Undo**, **Redo**, **Cut**, **Copy**,
 **Paste**, and **Select All**. Read-only tabs support copying and selecting text.
 

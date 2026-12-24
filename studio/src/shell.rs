@@ -21,9 +21,15 @@ mod shutdown;
 mod terminal;
 mod workspace;
 
-const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 9] = [
+const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 11] = [
     (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
     (Command::CloseTab, egui::Modifiers::COMMAND, egui::Key::W),
+    (Command::NextTab, egui::Modifiers::CTRL, egui::Key::Tab),
+    (
+        Command::PreviousTab,
+        egui::Modifiers::CTRL.plus(egui::Modifiers::SHIFT),
+        egui::Key::Tab,
+    ),
     (
         Command::CommandPalette,
         egui::Modifiers {
@@ -167,6 +173,8 @@ impl Studio {
                     Command::LaunchQemu
                         | Command::CloseProject
                         | Command::CloseTab
+                        | Command::NextTab
+                        | Command::PreviousTab
                         | Command::SaveFile
                         | Command::Undo
                         | Command::Redo
@@ -343,6 +351,8 @@ impl Studio {
                         ui.menu_button("View", |ui| {
                             for command in [
                                 Command::CommandPalette,
+                                Command::NextTab,
+                                Command::PreviousTab,
                                 Command::ToggleTheme,
                                 Command::ToggleProjectExplorer,
                                 Command::ToggleDetails,
@@ -561,6 +571,7 @@ impl Studio {
                     } = event
                         && *event_key == key
                         && actual.matches_exact(modifiers)
+                        && (key != egui::Key::Tab || !actual.mac_cmd)
                     {
                         found = true;
                         return false;
@@ -573,6 +584,10 @@ impl Studio {
             }
             None
         });
+        if matches!(command, Some(Command::NextTab | Command::PreviousTab)) {
+            // egui registers Tab for focus traversal before the app handles shortcuts.
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        }
         command.filter(|command| self.availability(*command).is_enabled())
     }
 

@@ -31,6 +31,7 @@ pub(super) struct Editor {
     error: Option<String>,
     next_check: Option<Instant>,
     focus: bool,
+    pub(super) reveal_active_tab: bool,
     jump: Option<(PathBuf, usize, usize)>,
     search: Option<search::Search>,
     close: Option<CloseTarget>,
@@ -633,6 +634,25 @@ fn source_context_menu(
 
 impl Studio {
     pub(super) fn editor_command(&mut self, command: Command) -> bool {
+        if matches!(command, Command::NextTab | Command::PreviousTab) {
+            if let Some(workspace) = self.core.workspace_mut()
+                && workspace.tabs.len() > 1
+            {
+                let count = workspace.tabs.len();
+                let current = workspace
+                    .tabs
+                    .iter()
+                    .position(|path| Some(path) == workspace.active_tab.as_ref());
+                let next = if command == Command::PreviousTab {
+                    current.map_or(count - 1, |index| (index + count - 1) % count)
+                } else {
+                    current.map_or(0, |index| (index + 1) % count)
+                };
+                workspace.active_tab = Some(workspace.tabs[next].clone());
+                self.editor.reveal_active_tab = true;
+            }
+            return true;
+        }
         if command == Command::FindInProject {
             self.editor
                 .search

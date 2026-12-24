@@ -8,6 +8,8 @@ pub enum Command {
     OpenProject,
     CloseProject,
     CloseTab,
+    NextTab,
+    PreviousTab,
     SaveFile,
     Undo,
     Redo,
@@ -39,12 +41,14 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 35] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
         Self::CloseProject,
         Self::CloseTab,
+        Self::NextTab,
+        Self::PreviousTab,
         Self::SaveFile,
         Self::Undo,
         Self::Redo,
@@ -82,6 +86,8 @@ impl Command {
             Self::OpenProject => "Open Project",
             Self::CloseProject => "Close Project",
             Self::CloseTab => "Close Tab",
+            Self::NextTab => "Next Tab",
+            Self::PreviousTab => "Previous Tab",
             Self::SaveFile => "Save File",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
@@ -217,7 +223,12 @@ impl State {
                 Availability::Enabled
             }
             _ if self.stopping => Availability::Disabled("Studio is shutting down"),
-            Command::CloseTab | Command::SaveFile | Command::Undo | Command::Redo
+            Command::CloseTab
+            | Command::NextTab
+            | Command::PreviousTab
+            | Command::SaveFile
+            | Command::Undo
+            | Command::Redo
                 if self.build.active.is_some() =>
             {
                 Availability::Disabled("The project is building")
@@ -289,6 +300,8 @@ impl State {
             Command::CloseProject
             | Command::ToggleProjectExplorer
             | Command::CloseTab
+            | Command::NextTab
+            | Command::PreviousTab
             | Command::SaveFile
             | Command::Undo
             | Command::Redo
@@ -296,6 +309,17 @@ impl State {
                 if self.project.is_none() =>
             {
                 Availability::Disabled("No project is open")
+            }
+            Command::NextTab | Command::PreviousTab if self.busy => {
+                Availability::Disabled("Workspace operation in progress")
+            }
+            Command::NextTab | Command::PreviousTab
+                if self
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.workspace.tabs.len() < 2) =>
+            {
+                Availability::Disabled("Fewer than two tabs are open")
             }
             Command::NewProject
             | Command::NewExample
@@ -362,6 +386,8 @@ impl State {
             | Command::ResetPreferences
             | Command::ToggleTheme => None,
             Command::CloseTab
+            | Command::NextTab
+            | Command::PreviousTab
             | Command::SaveFile
             | Command::Undo
             | Command::Redo

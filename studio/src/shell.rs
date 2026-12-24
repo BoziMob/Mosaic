@@ -23,11 +23,7 @@ mod workspace;
 
 const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 9] = [
     (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
-    (
-        Command::CloseProject,
-        egui::Modifiers::COMMAND,
-        egui::Key::W,
-    ),
+    (Command::CloseTab, egui::Modifiers::COMMAND, egui::Key::W),
     (
         Command::CommandPalette,
         egui::Modifiers {

@@ -260,6 +260,35 @@ fn shortcut_and_modal_respect_availability() {
 }
 
 #[test]
+fn close_shortcut_targets_the_active_tab() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    workspace::open_tab(
+        studio.core.workspace_mut().unwrap(),
+        std::path::Path::new("mosaic-project.json"),
+    );
+    let command = shortcut(&studio, &ctx, Key::W, Modifiers::COMMAND).unwrap();
+    assert_eq!(command, Command::CloseTab);
+    assert!(studio.editor_command(command));
+    assert!(
+        studio
+            .core
+            .state()
+            .project
+            .as_ref()
+            .unwrap()
+            .workspace
+            .tabs
+            .is_empty()
+    );
+    assert_eq!(shortcut(&studio, &ctx, Key::W, Modifiers::COMMAND), None);
+}
+
+#[test]
 fn keyboard_palette_selects_only_available_commands() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);

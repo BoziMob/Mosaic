@@ -90,8 +90,8 @@ The build configuration picker on the right of the project toolbar shows
 the active profile and target selection. Open it to choose **Development**
 or **Production** and to check individual targets or select **All targets**.
 
-Choose **File > Close Project** or press **Cmd+W** on macOS or **Ctrl+W** on
-Linux to save the local workspace and return to Welcome. Quitting Studio
+Choose **File > Close Project** to save the local workspace and return to
+Welcome. Quitting Studio
 also saves the workspace. After an unexpected exit, Studio uses the last
 successfully saved layout. When you reopen the project, Studio restores
 open tabs, the active tab, the explorer view and expanded tree entries,
@@ -114,8 +114,9 @@ Select a project file in the Explorer to open it in a tab. Source tabs
 support plain-text UTF-8 files up to 1 MiB. Framework previews are read-only.
 Project Settings and bundle manifests use forms with optional raw JSON. Use **File > Save File** or
 **Cmd+S** on macOS and **Ctrl+S** on Linux to save the active draft. The
-**Edit** menu provides undo and redo. Studio asks before closing a tab,
-project or window that contains unsaved changes.
+**Edit** menu provides undo and redo. Use **File > Close Tab**, **Cmd+W**
+on macOS or **Ctrl+W** on Linux to close the active tab. Studio asks before
+closing a tab, project or window that contains unsaved changes.
 
 If a file changes on disk, Studio shows the conflict in its tab. Reload the
 disk version to discard the draft, or explicitly overwrite with the draft.

@@ -4,6 +4,8 @@ use std::path::Path;
 use studio_core::{Command, Profile, Workspace};
 
 const PROJECT_FILE: &str = "mosaic-project.json";
+// Dominant orange in the Mosaic logo.
+const LOGO_ORANGE: egui::Color32 = egui::Color32::from_rgb(255, 109, 0);
 
 impl Studio {
     pub(super) fn workspace(&mut self, ctx: &egui::Context) {
@@ -64,7 +66,27 @@ impl Studio {
                             }
                         });
                         let command = Command::BuildImage;
-                        if self.command_button(ui, command, "Build Image") {
+                        let availability = self.availability(command);
+                        let button = if availability.is_enabled() {
+                            egui::Button::new(
+                                RichText::new("Build Image")
+                                    .strong()
+                                    .color(egui::Color32::BLACK),
+                            )
+                            .fill(LOGO_ORANGE)
+                        } else {
+                            egui::Button::new("Build Image")
+                        };
+                        let mut response = ui.add_enabled(availability.is_enabled(), button);
+                        if let studio_core::Availability::Disabled(reason) = availability {
+                            response = response.on_disabled_hover_text(reason);
+                        } else if let Some(preview) = self
+                            .core
+                            .preview_build_command(studio_core::BuildAction::Image)
+                        {
+                            response = response.on_hover_text(preview);
+                        }
+                        if response.clicked() {
                             build_action = Some(command);
                         }
                         build_configuration(ui, project, &mut workspace);

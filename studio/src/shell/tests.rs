@@ -1242,3 +1242,51 @@ fn build_history_and_artifacts_are_available_without_docker() {
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     assert!(find_text_position(&output, "Artifacts").is_some());
 }
+
+#[test]
+fn primary_build_uses_logo_orange_and_dark_text_in_both_themes() {
+    fn has_button(shape: &egui::Shape, position: Pos2) -> bool {
+        match shape {
+            egui::Shape::Rect(rect) => {
+                rect.rect.contains(position) && rect.fill == egui::Color32::from_rgb(255, 109, 0)
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_button(shape, position)),
+            _ => false,
+        }
+    }
+    fn has_dark_label(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text == "Build Image" => text
+                .galley
+                .job
+                .sections
+                .iter()
+                .all(|section| section.format.color == egui::Color32::BLACK),
+            egui::Shape::Vec(shapes) => shapes.iter().any(has_dark_label),
+            _ => false,
+        }
+    }
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("empty"), "Empty".into(), Template::Empty);
+    finish_work(&mut studio);
+    for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+        ctx.set_visuals(visuals);
+        let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+        let position = text_position(&output, "Build Image");
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| has_button(&shape.shape, position))
+        );
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| has_dark_label(&shape.shape))
+        );
+    }
+}

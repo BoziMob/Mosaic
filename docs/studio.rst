@@ -197,6 +197,23 @@ Docker engine with Compose if Studio reports it unavailable.
 Each log retains up to 8 MiB. When a log exceeds that limit, Studio keeps
 the beginning and recent end and marks the omitted middle lines.
 
+Export and use an SDK
+---------------------
+
+Select the desired profile, variant and target in the build configuration.
+Choose **Build SDK** to export only the SDK, or **Build Image and SDK** to
+export both. After success, use **Build > Build Artifacts** to locate the
+``<profile>-sdk`` directory under the selected target. The base project uses
+``build/artifacts/base/<target>/<profile>-sdk/``. A named variant uses
+``build/artifacts/variants/<name>/<target>/<profile>-sdk/``.
+
+Copy the complete directory to a compatible Linux host and install the
+toolchain there. Studio does not install or manage SDKs. A macOS Studio
+instance can export the SDK through Docker, but the Linux installer and
+compiler must run on a compatible Linux host. See :doc:`projects` for the
+installation commands and :doc:`notifications` for the CMake IDE preset and
+target verification.
+
 Use the terminals
 -----------------
 

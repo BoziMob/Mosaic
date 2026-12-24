@@ -258,18 +258,46 @@ caches will need to fetch and rebuild missing content.
 Build kinds and rebuilds
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-Image is the default build kind. Use --kind sdk to generate an SDK or
---kind both to generate an image and SDK in one multiconfig invocation.
-The SDK installer and companion files are exported alongside the image directory
-under <target>/<profile>-sdk/. SDK generation does not install the SDK.
-Run the installer on a compatible Linux host and use the environment setup
-script it installs for external development.
+Image is the default build kind. Use ``--kind sdk`` to generate an SDK or
+``--kind both`` to generate an image and SDK in one multiconfig invocation.
+For example, after preparing the framework source as described above, run
+from the parent of ``kitchen``.
 
 .. code-block:: bash
 
-   mosaic project build kitchen --kind sdk --target qemu
-   mosaic project build kitchen --kind both --target qemu
-   mosaic project rebuild kitchen --kind both --target qemu
+   mosaic project build kitchen --source --kind sdk --target qemu
+   mosaic project build kitchen --source --kind both --target qemu
+   mosaic project rebuild kitchen --source --kind both --target qemu
+
+Wait for a successful exit. For the default profile and variant the installer
+and companion files are in
+``kitchen/build/artifacts/base/qemu/dev-sdk/``. Other targets, profiles and
+variants use the same grouping described above. Copy the entire SDK directory
+to a compatible Linux host. The SDK runs on the host architecture for which
+it was built. The target architecture can be different. macOS can export the
+SDK using Docker, but cannot run the Linux installer or cross compiler natively.
+
+On the Linux host, inspect the installer name and choose an installation path.
+The following assumes the export contains one installer and the destination
+is new. The installer prompts before installing.
+
+.. code-block:: bash
+
+   SDK_EXPORT=/path/to/kitchen/build/artifacts/base/qemu/dev-sdk
+   set -- "$SDK_EXPORT"/*.sh
+   test "$#" -eq 1 && test -f "$1" && sh "$1" -d "$HOME/mosaic-sdk/qemu-dev"
+
+In a fresh Bash shell, source the installed environment script before using
+the compiler or CMake. Use the actual script name if more than one is present.
+
+.. code-block:: bash
+
+   source "$HOME/mosaic-sdk/qemu-dev"/environment-setup-*
+   printf '%s\n' "$OECORE_NATIVE_SYSROOT" "$SDKTARGETSYSROOT"
+
+See :doc:`notifications` for a standalone C++ example and target verification.
+The generated SDK is specific to the selected project configuration. Rebuild
+and reinstall it after changing dependencies or switching target or profile.
 
 Rebuild clears the selected build work directories first. It keeps published
 artifacts and shared caches. A failed or cancelled build leaves the previous

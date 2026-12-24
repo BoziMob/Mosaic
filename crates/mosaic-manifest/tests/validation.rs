@@ -696,3 +696,32 @@ fn inference_preserves_renamed_service_ids() {
         "telemetry"
     );
 }
+
+#[test]
+fn inference_detects_cmake_notification_clients() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("services/worker");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(
+        source.join("worker.service"),
+        "[Service]\nExecStart=/usr/bin/worker\n",
+    )
+    .unwrap();
+    for cmake in [
+        "find_package( MosaicNotifications REQUIRED )",
+        "target_link_libraries(worker PRIVATE Mosaic::Notifications)",
+    ] {
+        fs::write(source.join("CMakeLists.txt"), cmake).unwrap();
+        let data = mosaic_manifest::infer_manifest(temp.path(), None).unwrap();
+        assert_eq!(data["services"][0]["qt"], true);
+        assert_eq!(data["services"][0]["notifications"], true);
+        assert_eq!(data["services"][0]["build_dependencies"], json!(["qtbase"]));
+        let mut existing = data;
+        existing["services"][0]["build_dependencies"] = json!(["zlib"]);
+        let updated = mosaic_manifest::infer_manifest(temp.path(), Some(&existing)).unwrap();
+        assert_eq!(
+            updated["services"][0]["build_dependencies"],
+            json!(["zlib", "qtbase"])
+        );
+    }
+}

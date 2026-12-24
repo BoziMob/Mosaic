@@ -7,7 +7,7 @@ use std::{
 };
 use studio_core::{
     BundleSource, Core, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectSession,
-    Workspace,
+    Workspace, is_finder_metadata,
 };
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -415,8 +415,11 @@ impl Tree<'_> {
                 for entry in entries {
                     let child = path.join(&entry.name);
                     let internal = !framework && self.project.file_policy().is_internal(&child);
+                    let finder_metadata =
+                        entry.kind == EntryKind::File && is_finder_metadata(&child);
                     let view = self.workspace.explorer_view;
-                    if (internal && view != ExplorerView::FullFilesystem)
+                    if (finder_metadata && (framework || internal))
+                        || (internal && view != ExplorerView::FullFilesystem)
                         || (view == ExplorerView::Project
                             && self.project.manifest_text.contains_key(&child))
                     {
@@ -429,6 +432,11 @@ impl Tree<'_> {
                             self.branch(ui, &name, &child, framework, !internal, |tree, ui| {
                                 tree.children(ui, &child, framework);
                             });
+                        }
+                        EntryKind::File if finder_metadata => {
+                            let response =
+                                ui.add(egui::Label::new(name).sense(egui::Sense::click()));
+                            self.context_menu(&response, &child, false);
                         }
                         EntryKind::File if !internal => self.file(ui, &child, &name, framework),
                         _ => {
@@ -475,15 +483,19 @@ impl Tree<'_> {
     fn context_menu(&mut self, response: &egui::Response, path: &Path, directory: bool) {
         let files = self.project.file_policy();
         let create = directory && files.can_create_in(path);
-        let change = files.can_move(path, &self.workspace.tabs);
-        if create || change {
+        let can_rename = files.can_move(path, &self.workspace.tabs);
+        let can_delete = can_rename
+            || (!directory
+                && is_finder_metadata(path)
+                && files.can_delete_file(path, &self.workspace.tabs));
+        if create || can_rename || can_delete {
             response.context_menu(|ui| {
                 ui.add_enabled_ui(!self.busy, |ui| {
                     if create {
                         creation_menu(ui, path, self.prompt);
                     }
                     if ui
-                        .add_enabled(change, egui::Button::new("Rename…"))
+                        .add_enabled(can_rename, egui::Button::new("Rename…"))
                         .clicked()
                     {
                         *self.prompt = Some(Prompt::Rename {
@@ -497,7 +509,10 @@ impl Tree<'_> {
                     } else {
                         "Delete File…"
                     };
-                    if ui.add_enabled(change, egui::Button::new(delete)).clicked() {
+                    if ui
+                        .add_enabled(can_delete, egui::Button::new(delete))
+                        .clicked()
+                    {
                         *self.prompt = Some(Prompt::Delete {
                             path: path.to_owned(),
                             directory,

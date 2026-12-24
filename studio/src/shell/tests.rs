@@ -651,6 +651,49 @@ fn explorer_switches_views_and_opens_a_source_tab() {
 }
 
 #[test]
+fn explorer_deletes_project_finder_metadata() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let metadata = Path::new("apps/.DS_Store");
+    fs::create_dir_all(root.join("apps")).unwrap();
+    fs::write(root.join(metadata), [0, 1, 2]).unwrap();
+
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.explorer_view = studio_core::ExplorerView::UserFiles;
+    workspace.expanded.push("apps".into());
+    workspace::open_tab(workspace, metadata);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+    studio.core.open_recent(root.join("mosaic-project.json"));
+    finish_work(&mut studio);
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, ".DS_Store").is_some()
+    });
+    let row = text_position(&output, ".DS_Store");
+    click(&ctx, row, |ctx| draw_editor(&mut studio, ctx));
+    assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
+    let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
+    pointer_click(&ctx, row, egui::PointerButton::Secondary, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Delete File…"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Delete File?");
+    click(&ctx, text_position(&output, "Delete"), &mut draw);
+    finish_work(&mut studio);
+    assert!(!root.join(metadata).exists());
+}
+
+#[test]
 fn explorer_scrolls_long_file_rows_in_every_view() {
     use studio_core::ExplorerView;
 

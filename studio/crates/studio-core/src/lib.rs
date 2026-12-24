@@ -21,6 +21,7 @@ pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, Valida
 
 pub use explorer::{
     Bundle, BundleSource, EntryKind, ExplorerEntry, ExplorerView, FileChange, ProjectFiles,
+    is_finder_metadata,
 };
 pub use mosaic_project::{Profile, Selection, Template};
 pub use qemu::QemuState;

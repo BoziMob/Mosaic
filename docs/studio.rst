@@ -85,6 +85,7 @@ Use the context menu on a file or folder to rename it, delete a file or
 empty folder, or create a file or folder. Close any open tabs under a path
 before renaming or deleting it. Studio protects bundle manifests, bundle
 directories, and paths referenced by bundle manifests from these operations.
+Use **Delete File…** to remove project-local ``.DS_Store`` files.
 
 Show or hide the tree with the Explorer icon at the left edge or
 **View > Toggle Project Explorer**. Use **Details** in the status bar to

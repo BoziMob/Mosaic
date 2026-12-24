@@ -154,14 +154,18 @@ impl ProjectFiles {
     }
 
     pub fn can_move(&self, path: &Path, tabs: &[PathBuf]) -> bool {
-        self.move_restriction(path, tabs).is_ok()
+        self.move_restriction(path, tabs, false).is_ok()
     }
 
-    fn move_restriction(&self, path: &Path, tabs: &[PathBuf]) -> Result<()> {
+    pub fn can_delete_file(&self, path: &Path, tabs: &[PathBuf]) -> bool {
+        self.move_restriction(path, tabs, true).is_ok()
+    }
+
+    fn move_restriction(&self, path: &Path, tabs: &[PathBuf], deleting: bool) -> Result<()> {
         self.check_source(path)?;
         ensure!(
             !path.as_os_str().is_empty()
-                && !bundle_boundary(path)
+                && (!bundle_boundary(path) || (deleting && is_finder_metadata(path)))
                 && !starts_with(Path::new("build/artifacts"), path)
                 && !starts_with(Path::new("variants"), path)
                 && self
@@ -204,7 +208,7 @@ impl ProjectFiles {
                     path.parent() == to.parent(),
                     "Rename within the same directory"
                 );
-                let (from, _) = self.movable_path(&path, tabs)?;
+                let (from, _) = self.movable_path(&path, tabs, false)?;
                 let to = self.destination(&to)?;
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
@@ -216,7 +220,7 @@ impl ProjectFiles {
                 fs::rename(from, to)
             }
             FileChange::Delete(path) => {
-                let (resolved, kind) = self.movable_path(&path, tabs)?;
+                let (resolved, kind) = self.movable_path(&path, tabs, true)?;
                 if kind == EntryKind::Directory {
                     fs::remove_dir(resolved).context("Only empty folders can be deleted")?;
                     Ok(())
@@ -228,11 +232,22 @@ impl ProjectFiles {
         result.context("Changing project files")
     }
 
-    fn movable_path(&self, path: &Path, tabs: &[PathBuf]) -> Result<(PathBuf, EntryKind)> {
-        self.move_restriction(path, tabs)?;
+    fn movable_path(
+        &self,
+        path: &Path,
+        tabs: &[PathBuf],
+        deleting: bool,
+    ) -> Result<(PathBuf, EntryKind)> {
+        self.move_restriction(path, tabs, deleting)?;
         let (resolved, kind) = inspect(&self.root, path, false)?;
-        self.move_restriction(resolved.strip_prefix(&self.root)?, tabs)?;
+        let relative = resolved.strip_prefix(&self.root)?;
+        self.move_restriction(relative, tabs, deleting)?;
         let kind = kind.expect("inspection requires an existing path");
+        ensure!(
+            !bundle_boundary(relative) || kind == EntryKind::File,
+            "{} must be a regular file",
+            path.display()
+        );
         ensure!(
             kind != EntryKind::Other,
             "{} is not a regular file or folder",
@@ -309,6 +324,10 @@ fn project_configuration(path: &Path) -> bool {
 
 fn bundle_boundary(path: &Path) -> bool {
     starts_with(path, Path::new("apps")) && path.components().count() <= 2
+}
+
+pub fn is_finder_metadata(path: &Path) -> bool {
+    path.file_name() == Some(OsStr::new(".DS_Store"))
 }
 
 fn same_name(first: &OsStr, second: &OsStr) -> bool {
@@ -401,6 +420,29 @@ fn entry_kind(kind: fs::FileType) -> EntryKind {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finder_metadata_can_be_deleted_without_relaxing_bundle_protection() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let metadata = Path::new("apps/.DS_Store");
+        fs::create_dir_all(root.join(metadata)).unwrap();
+        let files = ProjectFiles::new(root.clone(), None, vec![], vec![]);
+        assert!(
+            files
+                .change(FileChange::Delete(metadata.into()), &[])
+                .is_err()
+        );
+        fs::remove_dir(root.join(metadata)).unwrap();
+        fs::write(root.join(metadata), b"finder metadata").unwrap();
+        assert!(files.can_delete_file(metadata, &[]));
+        assert!(!files.can_move(metadata, &[]));
+        assert!(!files.can_delete_file(Path::new("apps/hello-world"), &[]));
+        files
+            .change(FileChange::Delete(metadata.into()), &[])
+            .unwrap();
+        assert!(!root.join(metadata).exists());
+    }
 
     #[test]
     fn framework_reads_and_file_operations_stay_beneath_their_roots() {

@@ -1,6 +1,6 @@
 //! Project-local workspace state and exclusive Studio access.
 
-use crate::{EntryKind, ExplorerView, explorer::inspect};
+use crate::{EntryKind, ExplorerView, explorer::inspect, is_finder_metadata};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{BufReader, Write};
@@ -124,6 +124,9 @@ impl Workspace {
         };
         let mut seen = HashSet::new();
         self.tabs.retain(|path| {
+            if is_finder_metadata(path) {
+                return false;
+            }
             let exists = if path.is_absolute() {
                 framework.is_some_and(|root| {
                     path.strip_prefix(root).is_ok_and(|relative| {

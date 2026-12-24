@@ -1,4 +1,8 @@
-use super::{managed::Request, workspace::open_tab};
+use super::{
+    icons::{self, Icon},
+    managed::Request,
+    workspace::open_tab,
+};
 use eframe::egui::{self, RichText};
 use std::{
     collections::HashMap,
@@ -70,7 +74,9 @@ impl Explorer {
                 let refresh_enabled = self.pending.is_none() && !busy;
                 let more = ui.add_enabled(
                     compact || project_view || can_create,
-                    egui::Button::new("…").min_size(egui::vec2(18.0, 0.0)),
+                    |ui: &mut egui::Ui| {
+                        icons::icon_button(ui, Icon::Ellipsis, egui::vec2(18.0, 0.0))
+                    },
                 );
                 more.widget_info(|| {
                     egui::WidgetInfo::labeled(
@@ -105,10 +111,9 @@ impl Explorer {
                 });
                 more.on_hover_text("More Explorer actions");
                 if !compact {
-                    let refresh = ui.add_enabled(
-                        refresh_enabled,
-                        egui::Button::new("↻").min_size(egui::vec2(18.0, 0.0)),
-                    );
+                    let refresh = ui.add_enabled(refresh_enabled, |ui: &mut egui::Ui| {
+                        icons::icon_button(ui, Icon::RefreshCw, egui::vec2(18.0, 0.0))
+                    });
                     refresh.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::Button,
@@ -123,6 +128,7 @@ impl Explorer {
 
                 let name = view_name(view);
                 let selector = egui::ComboBox::from_id_salt(session.with("explorer-view"))
+                    .icon(icons::combo_icon)
                     .selected_text(if compact { "View" } else { name })
                     .width(ui.available_width())
                     .truncate()
@@ -379,6 +385,7 @@ impl Tree<'_> {
         };
         let open = expanded.iter().any(|expanded| expanded == path);
         let header = egui::CollapsingHeader::new(label)
+            .icon(icons::disclosure)
             .id_salt((path, framework, label))
             .default_open(open)
             .show(ui, |ui| body(self, ui));

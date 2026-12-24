@@ -209,6 +209,7 @@ impl Studio {
                         ui.add_space(8.0);
                         let template = ui.label("Template");
                         egui::ComboBox::from_id_salt("project-template")
+                            .icon(super::icons::combo_icon)
                             .selected_text(if creation.example {
                                 "Hello World"
                             } else {
@@ -317,11 +318,10 @@ fn recent_row(ui: &mut egui::Ui, recent: &RecentProject, enabled: bool) -> Optio
         }
         let mut icon_rect = remove_rect;
         icon_rect.max.x -= f32::from(row.frame.inner_margin.right);
-        ui.painter().text(
-            icon_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "×",
-            egui::TextStyle::Body.resolve(ui.style()),
+        super::icons::paint(
+            ui,
+            egui::Rect::from_center_size(icon_rect.center(), egui::Vec2::splat(14.0)),
+            super::icons::Icon::X,
             ui.style().interact(&remove).text_color(),
         );
 

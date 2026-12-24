@@ -60,6 +60,37 @@ fn find_text_position(output: &egui::FullOutput, text: &str) -> Option<Pos2> {
         .find_map(|shape| find(&shape.shape, text))
 }
 
+fn icon_positions(output: &egui::FullOutput, ctx: &egui::Context, name: &str) -> Vec<Pos2> {
+    let id = egui::Id::new(("lucide-texture", name));
+    let Some(texture) = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) else {
+        return Vec::new();
+    };
+    output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Mesh(mesh) if mesh.texture_id == texture.id() => {
+                Some(mesh.calc_bounds().center())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn icon_position(output: &egui::FullOutput, ctx: &egui::Context, name: &str) -> Pos2 {
+    icon_positions(output, ctx, name)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("Icon not found: {name}"))
+}
+
+fn explorer_more(output: &egui::FullOutput, ctx: &egui::Context) -> Pos2 {
+    icon_positions(output, ctx, "ellipsis")
+        .into_iter()
+        .find(|pos| pos.x < 300.0)
+        .expect("Explorer actions icon")
+}
+
 fn click(ctx: &egui::Context, pos: Pos2, draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
     pointer_click(ctx, pos, egui::PointerButton::Primary, draw)
 }
@@ -578,7 +609,11 @@ fn project_workspace_restores_tabs_expansion_and_layout_controls() {
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
     let settings_tab = text_position(&output, "Project Settings");
-    let settings_close = text_position(&output, "×");
+    let settings_close = icon_positions(&output, &ctx, "x")
+        .into_iter()
+        .filter(|pos| pos.x > settings_tab.x && (pos.y - settings_tab.y).abs() < 2.0)
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .expect("Settings close icon");
     click(&ctx, settings_tab, &mut draw);
     assert_eq!(
         studio.core.workspace_mut().unwrap().active_tab.as_deref(),
@@ -1406,17 +1441,19 @@ fn file_menu_icons_have_space_before_the_command_labels() {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("Missing command label {label}"));
-        let mut strokes = output
+        let mut icons = output
             .shapes
             .iter()
             .filter_map(|shape| match &shape.shape {
-                egui::Shape::Path(path) => Some(path.visual_bounding_rect()),
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.calc_bounds())
+                }
                 _ => None,
             })
-            .filter(|stroke| stroke.y_range().intersects(text.y_range()));
-        assert!(strokes.clone().next().is_some(), "Missing icon for {label}");
+            .filter(|icon| icon.y_range().intersects(text.y_range()));
+        assert!(icons.clone().next().is_some(), "Missing icon for {label}");
         assert!(
-            strokes.all(|stroke| stroke.right() < text.left()),
+            icons.all(|icon| icon.right() < text.left()),
             "Icon overlaps {label}"
         );
     }
@@ -1438,7 +1475,7 @@ fn welcome_removes_one_recent_project_and_keeps_its_files() {
     let mut action = None;
     let mut draw = |ctx: &egui::Context| action = studio.welcome(ctx);
     let output = frame(&ctx, vec![], &mut draw);
-    let remove = text_position(&output, "×");
+    let remove = icon_position(&output, &ctx, "x");
     let name_bounds = output
         .shapes
         .iter()
@@ -1566,7 +1603,7 @@ fn external_layer_import_is_visible_and_inert() {
     finish_work(&mut studio);
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, text_position(&output, "…"), &mut draw);
+    click(&ctx, explorer_more(&output, &ctx), &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     click(
         &ctx,
@@ -1647,7 +1684,7 @@ fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
     studio.core.workspace_mut().unwrap().explorer_width = 80.0;
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, text_position(&output, "…"), &mut draw);
+    click(&ctx, explorer_more(&output, &ctx), &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     for label in [
         "Refresh Explorer",
@@ -1778,7 +1815,7 @@ fn details_minimize_button_collapses_and_restores_the_selected_tab() {
     });
     let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
     text_position(&output, "Start Shell");
-    let minimize = text_position(&output, "−");
+    let minimize = icon_position(&output, &ctx, "minus");
     let host = text_position(&output, "Host Terminal");
     assert!(minimize.x > 910.0);
     assert!((minimize.y - host.y).abs() < 2.0);
@@ -1787,7 +1824,7 @@ fn details_minimize_button_collapses_and_restores_the_selected_tab() {
     click(&ctx, minimize, |ctx| draw(&mut studio, ctx));
     assert!(!studio.core.workspace_mut().unwrap().details_visible);
     let output = frame(&ctx, vec![], |ctx| draw(&mut studio, ctx));
-    assert!(find_text_position(&output, "−").is_none());
+    assert!(icon_positions(&output, &ctx, "minus").is_empty());
     assert!(find_text_position(&output, "Start Shell").is_none());
 
     click(&ctx, text_position(&output, "Details"), |ctx| {

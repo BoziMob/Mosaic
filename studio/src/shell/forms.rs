@@ -399,7 +399,8 @@ fn project_fields(ui: &mut egui::Ui, value: &mut Value, focus: &mut Option<Strin
         focused_field(ui, value, key, true, key, focus);
     }
     for key in ["targets", "layers", "bundles"] {
-        ui.collapsing(
+        super::icons::collapsing(
+            ui,
             match key {
                 "targets" => "Targets",
                 "layers" => "Custom layers",
@@ -444,6 +445,7 @@ fn manifest_fields(
     }
     if value.get("app").is_some_and(Value::is_object) {
         egui::CollapsingHeader::new("Application")
+            .icon(super::icons::disclosure)
             .open(
                 focus
                     .as_deref()
@@ -467,6 +469,7 @@ fn manifest_fields(
                 ui.push_id(index, |ui| {
                     let prefix = format!("services[{index}].");
                     egui::CollapsingHeader::new(format!("Service ({name})"))
+                        .icon(super::icons::disclosure)
                         .open(
                             focus
                                 .as_deref()
@@ -488,7 +491,7 @@ fn manifest_fields(
         }
     }
     {
-        ui.collapsing("Shared services", |ui| {
+        super::icons::collapsing(ui, "Shared services", |ui| {
             let mut refs = value
                 .get("service_refs")
                 .and_then(Value::as_array)
@@ -541,10 +544,10 @@ pub(super) struct ProfileInputs {
 
 // Profiles are optional in the manifest. Only create them when a setting is added.
 pub(super) fn profile_fields(ui: &mut egui::Ui, value: &mut Value, inputs: &mut ProfileInputs) {
-    ui.collapsing("Profiles", |ui| {
+    super::icons::collapsing(ui, "Profiles", |ui| {
         for profile in ["dev", "prod"] {
             ui.push_id(profile, |ui| {
-                ui.collapsing(profile, |ui| {
+                super::icons::collapsing(ui, profile, |ui| {
                     let mut settings = value
                         .get("profiles")
                         .and_then(|profiles| profiles.get(profile))
@@ -689,6 +692,7 @@ fn object_fields(
         if let Some(current) = object.get(field).and_then(Value::as_str) {
             let mut selected = current.to_owned();
             egui::ComboBox::from_id_salt(field)
+                .icon(super::icons::combo_icon)
                 .selected_text(&selected)
                 .show_ui(ui, |ui| {
                     for option in options {
@@ -705,7 +709,7 @@ fn object_fields(
     }
     for field in ["arguments", "build_dependencies", "runtime_dependencies"] {
         if !service || field != "arguments" {
-            ui.collapsing(label(field), |ui| list_field(ui, object, field));
+            super::icons::collapsing(ui, label(field), |ui| list_field(ui, object, field));
         }
     }
     if object.get("unit").is_some() {

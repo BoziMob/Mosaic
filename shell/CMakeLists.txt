@@ -58,12 +58,25 @@ target_link_libraries(shell-core PUBLIC Qt6::Core)
 target_compile_options(shell-core PRIVATE -Wall -Wextra)
 
 qt_add_library(shell-ui STATIC
+    src/ui/LucideIcon.cpp src/ui/LucideIcon.h
     src/ui/TopBar.cpp src/ui/TopBar.h
     src/ui/ApplicationPresentationState.h
     src/ui/NotificationCard.cpp src/ui/NotificationCard.h
     src/ui/ShellWindow.cpp src/ui/ShellWindow.h
     src/ui/LauncherPage.cpp src/ui/LauncherPage.h
     src/ui/ApplicationListWidget.cpp src/ui/ApplicationListWidget.h)
+qt_add_resources(shell-ui mosaic-lucide
+    PREFIX "/lucide"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/lucide"
+    FILES
+        assets/lucide/wifi.png
+        assets/lucide/wifi-off.png
+        assets/lucide/battery.png
+        assets/lucide/battery-low.png
+        assets/lucide/battery-medium.png
+        assets/lucide/battery-full.png
+        assets/lucide/circle-help.png
+        assets/lucide/zap.png)
 target_include_directories(shell-ui PUBLIC src/ui)
 target_link_libraries(shell-ui PUBLIC Qt6::Widgets)
 target_compile_options(shell-ui PRIVATE -Wall -Wextra)

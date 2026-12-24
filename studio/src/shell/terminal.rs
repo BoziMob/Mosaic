@@ -90,13 +90,18 @@ impl Terminals {
                 egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
                 egui::Layout::right_to_left(egui::Align::Min),
                 |ui| {
-                    let button = egui::Button::new("−")
-                        .min_size(egui::vec2(24.0, 0.0))
-                        .frame_when_inactive(false);
-                    let response = ui.add_enabled(
-                        core.availability(Command::ToggleDetails).is_enabled(),
-                        button,
-                    );
+                    let response = ui
+                        .add_enabled_ui(
+                            core.availability(Command::ToggleDetails).is_enabled(),
+                            |ui| {
+                                super::icons::icon_button(
+                                    ui,
+                                    super::icons::Icon::Minus,
+                                    egui::vec2(24.0, 0.0),
+                                )
+                            },
+                        )
+                        .inner;
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::Button,

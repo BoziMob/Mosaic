@@ -37,6 +37,7 @@ fn setup_preserves_the_callers_environment_in_bash_and_zsh() {
             .current_dir(temp.path())
             .env("TEST_ROOT", &root)
             .env_remove("MOSAIC_PREBUILT_CLI")
+            .env_remove("BB_ENV_PASSTHROUGH_ADDITIONS")
             .args([
                 "-c",
                 r#"
@@ -45,7 +46,7 @@ cargo() {
     test "$*" = "build --locked --manifest-path $TEST_ROOT/Cargo.toml --target-dir $TEST_ROOT/target -p mosaic-cli" || return 10
     test "$FAIL_CARGO" = no || return 11
     mkdir -p "$TEST_ROOT/target/debug" || return
-    printf '#!/bin/sh\nexit 0\n' > "$TEST_ROOT/target/debug/mosaic" || return
+    printf '%s\n' '#!/bin/sh' 'echo mosaic-cli 1.2.3' > "$TEST_ROOT/target/debug/mosaic" || return
     chmod +x "$TEST_ROOT/target/debug/mosaic"
 }
 FAIL_CARGO=yes
@@ -54,6 +55,8 @@ test ! -d "$TEST_ROOT/build" || exit 13
 FAIL_CARGO=no
 source "$TEST_ROOT/setup-build-env" || exit $?
 source "$TEST_ROOT/setup-build-env" || exit $?
+test "$MOSAIC_DISTRO_VERSION" = 1.2.3 || exit 19
+test "$BB_ENV_PASSTHROUGH_ADDITIONS" = MOSAIC_DISTRO_VERSION || exit 20
 printf '%s\n' "$MOSAIC_ROOT" "$PWD" "$(command -v mosaic)" "$PATH"
 "#,
             ])
@@ -115,7 +118,7 @@ test "$PATH" = "$saved_path"
 }
 
 mod independent {
-    use std::{fs, path::PathBuf, process::Command};
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
     #[test]
     fn independent_setup_does_not_run_git() {
@@ -137,6 +140,9 @@ mod independent {
             root.join("setup-build-env"),
         )
         .unwrap();
+        let cli = root.join("mosaic");
+        fs::write(&cli, "#!/bin/sh\necho mosaic-cli 1.2.3\n").unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
         let status = Command::new("bash")
             .args([
                 "-c",
@@ -147,7 +153,7 @@ mod independent {
             .env("MOSAIC_INDEPENDENT", "1")
             .env("MOSAIC_BUILD_DIR", root.join("separate-build"))
             .env("EXPECTED_BUILD", root.join("separate-build"))
-            .env("MOSAIC_PREBUILT_CLI", std::env::current_exe().unwrap())
+            .env("MOSAIC_PREBUILT_CLI", cli)
             .status()
             .unwrap();
         assert!(status.success());

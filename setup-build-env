@@ -23,7 +23,7 @@ fi
 _mosaic_setup_build() {
     local mosaic_script=$1
     local mosaic_root
-    local mosaic_bin
+    local mosaic_bin mosaic_cli mosaic_version
     local TEMPLATECONF
 
     mosaic_root=$(cd -- "$(dirname -- "$mosaic_script")" && pwd -P) || return 1
@@ -33,12 +33,26 @@ _mosaic_setup_build() {
             printf '%s\n' 'Builder is missing the Mosaic CLI. Run: docker compose build' >&2
             return 1
         fi
-        mosaic_bin=$(dirname -- "$MOSAIC_PREBUILT_CLI") || return 1
+        mosaic_cli=$MOSAIC_PREBUILT_CLI
+        mosaic_bin=$(dirname -- "$mosaic_cli") || return 1
     else
         mosaic_bin="$mosaic_root/target/debug"
         cargo build --locked --manifest-path "$mosaic_root/Cargo.toml" \
             --target-dir "$mosaic_root/target" -p mosaic-cli || return 1
+        mosaic_cli="$mosaic_bin/mosaic"
     fi
+
+    mosaic_version=$("$mosaic_cli" --version) || return 1
+    case "$mosaic_version" in
+        "mosaic-cli "?*) export MOSAIC_DISTRO_VERSION=${mosaic_version#mosaic-cli } ;;
+        *) printf '%s\n' "Could not read the Mosaic CLI version." >&2; return 1 ;;
+    esac
+    case " ${BB_ENV_PASSTHROUGH_ADDITIONS:-} " in
+        *" MOSAIC_DISTRO_VERSION "*) ;;
+        *) BB_ENV_PASSTHROUGH_ADDITIONS="${BB_ENV_PASSTHROUGH_ADDITIONS:+$BB_ENV_PASSTHROUGH_ADDITIONS }MOSAIC_DISTRO_VERSION" ;;
+    esac
+
+    export BB_ENV_PASSTHROUGH_ADDITIONS
 
     # Git retains the revisions pinned by the parent repository
     if [ "${MOSAIC_INDEPENDENT:-}" != 1 ]; then

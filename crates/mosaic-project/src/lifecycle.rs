@@ -107,14 +107,15 @@ pub fn upgrade(root: &Path) -> Result<()> {
         .and_then(|v| v.as_str())
         .context("missing mosaic_version")?
         .to_owned();
-    if release != RELEASE
-        && !(matches!(release.as_str(), "0.1.0" | "0.1.0-rc.1")
-            && RELEASE == "0.2.0"
-            && value["schema_version"] == 1)
-    {
-        bail!(
-            "no supported upgrade from Mosaic {release} to {RELEASE}; use the matching Mosaic installation"
-        );
+    if release != RELEASE {
+        let current = semver::Version::parse(RELEASE).context("invalid Mosaic release version")?;
+        let previous = semver::Version::parse(&release).context("invalid project release pin")?;
+        // Schema 1 projects support forward upgrades within the same major series.
+        if previous.major != current.major || previous >= current || value["schema_version"] != 1 {
+            bail!(
+                "no supported upgrade from Mosaic {release} to {RELEASE}; use the matching Mosaic installation"
+            );
+        }
     }
     open_with_release(root, &Selection::default(), &release)?;
     let variants = root.join("variants");

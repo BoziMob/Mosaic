@@ -371,8 +371,8 @@ output, or drag to select text for copying.
 The host shell opens in the project directory and uses ``$SHELL`` or
 ``/bin/sh``. It works without Docker. The builder shell requires a local Docker
 engine with Compose, prepared Mosaic sources and a compatible builder image
-already in the local image store. It uses ``ghcr.io/bozimob/mosaic-builder:0.2.0``
-by default. Set ``MOSAIC_BUILDER_IMAGE`` before starting Studio or set the
+already in the local image store. It uses ``ghcr.io/bozimob/mosaic-builder`` tagged with
+the installed Mosaic version by default. Set ``MOSAIC_BUILDER_IMAGE`` before starting Studio or set the
 image in the project's local Compose override to use another compatible image.
 
 The builder mounts the project read-only at ``/project`` and sources

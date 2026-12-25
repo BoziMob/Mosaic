@@ -4,6 +4,14 @@ mod shell;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
+        println!("{} {}", env!("CARGO_PKG_NAME"), shell::VERSION);
+        return Ok(());
+    }
+
     let image = shell::logo_image();
     let rgba = image.to_rgba8();
     let icon = egui::IconData {

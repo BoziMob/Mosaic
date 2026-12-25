@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Mosaic Studio
+Comment=Manage Mosaic projects and build embedded images with Mosaic Studio from BoziMob Engineering
+Exec=mosaic-studio
+Icon=mosaic-studio
+Terminal=false
+Categories=Development;

@@ -1,0 +1,62 @@
+name: Studio packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and smoke test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev
+
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Compile release executables
+        run: cargo +stable build --locked --release -p mosaic-cli -p mosaic-studio
+
+      - name: Assemble release
+        run: bash studio/package-release.sh target/release dist
+
+      - name: Extract Linux package and check onboarding
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/mosaic-package"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/mosaic-package"
+          python3 studio/smoke-package.py "$RUNNER_TEMP"/mosaic-package/mosaic-studio-*
+
+      - name: Mount macOS package and check copied app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mount="$RUNNER_TEMP/mosaic-dmg"
+          hdiutil attach dist/*.dmg -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/Mosaic Studio.app" "$RUNNER_TEMP/Mosaic Studio.app"
+          python3 studio/smoke-package.py "$RUNNER_TEMP/Mosaic Studio.app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mosaic-studio-${{ runner.os }}-${{ runner.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

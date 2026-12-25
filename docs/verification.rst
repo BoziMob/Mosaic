@@ -1,6 +1,62 @@
 Verification
 ============
 
+Studio release candidates
+-------------------------
+
+A successful package workflow establishes archive assembly and CLI onboarding
+on the CI runner. It does not establish a clean desktop installation or a
+working embedded image. Packages are unsigned development candidates. Signing,
+notarization, automatic updates and automatic publication are not implemented.
+See :doc:`studio` for package and Git installation instructions.
+
+Run the lightweight check against an extracted Linux package directory or a
+copied macOS application. It needs Python 3 and Git, but no Docker, Rust
+compiler or Yocto build.
+
+.. code-block:: bash
+
+   python3 studio/smoke-package.py /path/to/extracted-package
+   # On macOS:
+   python3 studio/smoke-package.py "/Applications/Mosaic Studio.app"
+
+The check verifies packaged release identities and schemas, framework discovery
+from an unrelated directory, empty and Hello World project creation,
+development and production validation, a fresh Git clone without local state,
+and rejection of a mismatched release without changing its project file.
+Temporary projects are removed when the check finishes.
+
+Before promoting a candidate, record the release, commit, host OS and
+architecture, target, exact command or UI steps, expected outcome, actual
+outcome and an evidence link. Mark every untested scenario explicitly. Repeat
+these checks on clean macOS and Linux hosts.
+
+#. Install the package, confirm the Studio name, version and website, and
+   create an empty project with Docker stopped. Open the minimal example and
+   edit, save, validate and reopen it. Repeat from a fresh project clone.
+#. Try a project pinned to another release. Verify rejection and that declining
+   an upgrade changes no project files. Verify an accepted, supported upgrade
+   separately with a disposable copy.
+#. Add an application and a service, exclude and re-enable their bundle, repair
+   an invalid path, rename and undo, then reopen. Confirm relative references
+   and saved files survive. Test invalid saves and external changes without
+   losing the previous file.
+#. Follow Studio's builder guidance to build QEMU development and every target
+   you intend to claim. Inspect exports and boot each claimed image. Force a
+   failure, search its logs and confirm previous exports survive. Cancel a
+   build and close during another, checking cleanup and editing recovery.
+#. Export an SDK and compile an example on a compatible Linux host. Verify a
+   notification on the target. Exporting on macOS is not evidence of native
+   macOS SDK execution.
+#. Reopen build history, inspect retained logs and reset preferences while
+   preserving artifacts. Check real device discovery and disabled placeholder
+   controls. Have a new developer complete Hello World without coaching and
+   record any missing guidance.
+
+GUI launch, clean-host dependencies, image builds and boots, SDK execution,
+device discovery and the hardware acceptance checks below require separate
+evidence. The automated onboarding smoke check does not cover them.
+
 Image dependencies
 ------------------
 

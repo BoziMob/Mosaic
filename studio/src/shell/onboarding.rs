@@ -71,6 +71,7 @@ impl Studio {
                                         RichText::new("Welcome to Mosaic Studio").size(24.0),
                                     );
                                     ui.weak(AUTHORS);
+                                    ui.weak(format!("Version {VERSION}"));
                                 });
                             });
                             ui.add_space(14.0);

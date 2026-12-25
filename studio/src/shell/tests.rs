@@ -1408,6 +1408,41 @@ fn settings_search_shows_matching_controls() {
 }
 
 #[test]
+fn welcome_and_about_show_release_branding_and_website() {
+    let ctx = egui::Context::default();
+    let (studio, _dir) = test_studio(&ctx);
+    let version = format!("Version {VERSION}");
+    let welcome = frame(&ctx, vec![], |ctx| {
+        studio.welcome(ctx);
+    });
+    text_position(&welcome, "Welcome to Mosaic Studio");
+    text_position(&welcome, &version);
+    text_position(&welcome, "BoziMob Engineering");
+
+    let about = |ctx: &egui::Context| {
+        egui::CentralPanel::default().show(ctx, |ui| studio.about_content(ui));
+    };
+    let rendered = frame(&ctx, vec![], about);
+    text_position(&rendered, "Mosaic Studio");
+    text_position(&rendered, &version);
+    text_position(&rendered, "BoziMob Engineering");
+    for output in [&welcome, &rendered] {
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| shape.shape.texture_id() == studio.logo.id()),
+            "Mosaic logo is missing"
+        );
+    }
+    let website = text_position(&rendered, "bozi.no");
+    let clicked = click(&ctx, website, about);
+    assert!(clicked.platform_output.commands.iter().any(|command| {
+        matches!(command, egui::OutputCommand::OpenUrl(url) if url.url == "https://bozi.no")
+    }));
+}
+
+#[test]
 fn welcome_offers_to_locate_a_recent_project_after_it_moves() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);

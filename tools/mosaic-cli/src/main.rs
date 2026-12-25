@@ -270,17 +270,10 @@ fn run(action: Action) -> Result<()> {
 }
 
 fn mosaic_root() -> Result<PathBuf> {
-    if let Some(root) = env::var_os("MOSAIC_ROOT") {
-        return Ok(root.into());
+    match mosaic_build::framework_root()? {
+        Some(root) => Ok(root),
+        None => env::current_dir().context("locating the Mosaic checkout"),
     }
-    let cwd = env::current_dir().context("locating the Mosaic checkout")?;
-    let executable = env::current_exe().ok();
-    Ok(cwd
-        .ancestors()
-        .chain(executable.as_deref().into_iter().flat_map(Path::ancestors))
-        .find(|path| path.join("setup-build-env").is_file() && path.join("Cargo.toml").is_file())
-        .unwrap_or(&cwd)
-        .to_path_buf())
 }
 
 fn load_apps(root: &Path, apps_dir: Option<&Path>) -> Result<Vec<mosaic_manifest::Manifest>> {

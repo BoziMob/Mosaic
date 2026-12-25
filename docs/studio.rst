@@ -6,14 +6,90 @@ independent Mosaic projects. You can use these workflows on macOS and Linux
 without Docker. See :doc:`projects` for the project format and command-line
 build workflow.
 
-Start Studio
-------------
+Install a package
+-----------------
 
-From the Mosaic checkout, use a stable Rust toolchain to start Studio.
+Studio and the ``mosaic`` CLI ship together with the matching framework.
+Packages are produced by the manually dispatched **Studio packages** GitHub
+Actions workflow. Workflow artifacts are development candidates, not published
+or signed releases. Choose the artifact for your host OS and CPU architecture.
+The Linux archive is built on Ubuntu 24.04 and requires a compatible glibc
+system. It is not a universal Linux binary. The macOS artifact is built on
+macOS 15. Other OS versions and architectures need separate verification.
+
+On macOS, mount the ``mosaic-studio-<version>-macos-<arch>.dmg`` and copy
+**Mosaic Studio.app** to Applications before opening it. The application is
+unsigned and not notarized. Only approve it in macOS Privacy & Security if you
+trust its source. Do not disable system security checks globally. To use its
+CLI in a terminal with this PATH.
 
 .. code-block:: bash
 
-   cargo run --locked -p mosaic-studio
+   export PATH="/Applications/Mosaic Studio.app/Contents/MacOS:$PATH"
+   mosaic --version
+
+On Linux, extract ``mosaic-studio-<version>-linux-<arch>.tar.gz`` to a writable
+location and keep the complete extracted directory together. Start
+``bin/mosaic-studio`` and add that directory's ``bin`` to your terminal PATH.
+For example, after changing into the extracted directory.
+
+.. code-block:: bash
+
+   export PATH="$PWD/bin:$PATH"
+   mosaic --version
+   mosaic-studio
+
+Do not copy the executables out of their package. Studio and CLI locate their
+framework alongside them. Projects belong outside the installation and pin
+its exact release. Updating a package does not upgrade existing projects.
+See :doc:`projects` for explicit project upgrades and :doc:`verification` for
+release checks and unverified scenarios.
+
+Install from Git
+----------------
+
+For source development, install Git and stable Rust, then check out the
+release tag or exact commit you intend to use. Initialize the pinned
+submodules before building an image or assembling a complete package.
+
+.. code-block:: bash
+
+   git clone https://github.com/bozimob/Mosaic.git
+   cd Mosaic
+   git checkout "<release-tag-or-commit>"
+   git submodule update --init --recursive
+
+On Ubuntu 24.04, install the desktop development dependencies before compiling.
+
+.. code-block:: bash
+
+   sudo apt-get install build-essential pkg-config libwayland-dev libxkbcommon-dev
+
+On macOS, install the Xcode command line tools. From the checkout, compile and
+launch with stable Rust.
+
+.. code-block:: bash
+
+   cargo build --locked --release -p mosaic-cli -p mosaic-studio
+   export PATH="$PWD/target/release:$PATH"
+   mosaic --version
+   mosaic-studio
+
+Keep the checkout in place when running these binaries. To assemble the same
+package layout used by CI from already built release executables.
+
+.. code-block:: bash
+
+   bash studio/package-release.sh target/release dist
+
+The packaging script requires Git and tar, plus ``hdiutil``, ``sips`` and
+``iconutil`` on macOS. The onboarding smoke check also requires Python 3.
+It packages pinned framework sources and generated JSON schemas, without
+running Docker or Yocto. There is no automatic framework update or release
+publication step.
+
+Desktop requirements
+--------------------
 
 On Linux, run Studio in a desktop session with D-Bus and an
 ``xdg-desktop-portal`` file chooser backend for your desktop.

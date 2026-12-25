@@ -531,6 +531,13 @@ impl Studio {
                             ui.label(icons::LICENSE);
                         });
                 });
+                icons::collapsing(ui, "Syntax grammar licenses", |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            ui.label(studio_editor::grammar_notices());
+                        });
+                });
             });
     }
 

@@ -206,7 +206,11 @@ Edit source files
 -----------------
 
 Select a project file in the Explorer to open it in a tab. Source tabs
-support plain-text UTF-8 files up to 1 MiB.
+support plain-text UTF-8 files up to 1 MiB. Studio highlights recognized file
+types automatically, including BitBake recipes and configuration, systemd
+units, QML, CMake, C, C++, Rust, Python, JSON, and shell scripts. Files with
+unrecognized types or lines longer than 16 KiB display as plain text.
+
 Project Settings and bundle manifests use forms with optional raw JSON. Use **File > Save File** or
 **Cmd+S** on macOS and **Ctrl+S** on Linux to save the active draft. The
 **Edit** menu provides undo and redo. Use **File > Close Tab**, **Cmd+W**

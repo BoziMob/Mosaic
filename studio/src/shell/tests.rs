@@ -1070,6 +1070,69 @@ fn editor_frame_until(
 }
 
 #[test]
+fn source_highlighting_updates_after_editing() {
+    use std::path::Path;
+
+    fn highlighted(
+        output: &egui::FullOutput,
+        source: &str,
+        keyword: &str,
+        plain: egui::Color32,
+    ) -> bool {
+        fn find(shape: &egui::Shape, source: &str, keyword: &str, plain: egui::Color32) -> bool {
+            match shape {
+                egui::Shape::Text(shape) if shape.galley.job.text == source => {
+                    let job = &shape.galley.job;
+                    job.sections.iter().any(|section| {
+                        job.text[section.byte_range.clone()].contains(keyword)
+                            && section.format.color != plain
+                    })
+                }
+                egui::Shape::Vec(shapes) => shapes
+                    .iter()
+                    .any(|shape| find(shape, source, keyword, plain)),
+                _ => false,
+            }
+        }
+        output
+            .shapes
+            .iter()
+            .any(|shape| find(&shape.shape, source, keyword, plain))
+    }
+
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = Path::new("source.rs");
+    let original = "fn main() { let x = 1; }";
+    let edited = "fn main() { return 42; }";
+    std::fs::write(root.join(path), original).unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    let plain = ctx.style().visuals.text_color();
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        highlighted(output, original, "let", plain)
+    });
+
+    let id = editor::source_id(studio.core.state().session, path);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![key(Key::A, Modifiers::COMMAND), Event::Text(edited.into())],
+        |ctx| {
+            draw_editor(&mut studio, ctx);
+        },
+    );
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        highlighted(output, edited, "return", plain)
+    });
+    assert!(studio.editor.is_dirty(path));
+}
+
+#[test]
 fn framework_files_open_in_read_only_editor_tabs() {
     let ctx = egui::Context::default();
     ctx.style_mut(|style| style.animation_time = 0.0);

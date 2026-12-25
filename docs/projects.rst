@@ -96,8 +96,16 @@ In Studio, project settings edit the metadata and hardware lists. Create a
 local layer to register its directory automatically, then add a target by
 selecting that layer and supplying the Yocto machine name. Studio writes a
 multiconfig that selects the supplied machine. Edit the generated configuration
-in the layer for advanced hardware settings. External layer registration is
-not available in Studio.
+in the layer for advanced hardware settings.
+
+For a third-party BSP, check out the layer inside the project, for example
+at ``layers/meta-vendor``. A Git submodule lets the project record the layer's
+exact commit. Initialize the submodule before opening or building the project.
+In **Project Settings**, add the layer directory under **Custom layers** and
+add its machine name under **Targets** if the layer provides a matching
+``conf/machine/<target>.conf``. Register any required layers that the
+framework does not already provide. Keep product-specific overrides in a
+project-owned layer. Studio uses the checked-out directories on disk.
 
 Bundles and recovery
 ~~~~~~~~~~~~~~~~~~~~

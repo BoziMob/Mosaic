@@ -132,9 +132,10 @@ of a row to remove the entry and keep the project files.
 Use the workspace
 -----------------
 
-The Explorer opens in **Project** view. Expand **Bundles**, then a bundle,
-to see its manifest, application, and services. Select source files to open
-editor tabs. Excluded bundles remain available for editing.
+The Explorer opens in **Project** view. **Bundles** appears above registered
+Yocto layers. Expand **Bundles**, then a bundle, to see its manifest,
+application, and services. Select source files to open editor tabs. Excluded
+bundles remain available for editing.
 **Project Settings** and each **Manifest** open in specialized editing tabs.
 In **Project Settings**, **Project version** is your product's version.
 **Mosaic release** shows the framework version pinned by the project and

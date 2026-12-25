@@ -2195,6 +2195,12 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
         serde_json::json!(["layers/meta-board"])
     );
 
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let settings = text_position(&output, "Project Settings");
+    let no_bundles = text_position(&output, "No bundles");
+    let layer = text_position(&output, "meta-board");
+    assert!(settings.y < no_bundles.y && no_bundles.y < layer.y);
+
     for label in ["meta-board", "conf", "layer.conf"] {
         let output = editor_frame_until(&mut studio, &ctx, |_, output| {
             find_text_position(output, label).is_some()
@@ -2207,6 +2213,19 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
         studio.core.workspace_mut().unwrap().active_tab.as_deref(),
         Some(std::path::Path::new("layers/meta-board/conf/layer.conf"))
     );
+
+    studio
+        .core
+        .change_configuration(studio_core::ConfigurationChange::CreateBundle {
+            id: "example-app".into(),
+            template: studio_core::BundleTemplate::Draft,
+        });
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let settings = text_position(&output, "Project Settings");
+    let bundles = text_position(&output, "Bundles");
+    let layer = text_position(&output, "meta-board");
+    assert!(settings.y < bundles.y && bundles.y < layer.y);
 }
 
 #[test]

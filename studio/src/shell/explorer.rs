@@ -296,6 +296,7 @@ impl Tree<'_> {
                 "Project Settings",
                 false,
             );
+            self.show_bundles(ui);
             for layer in &self.project.layers {
                 let path = Path::new(layer);
                 if !self.project.file_policy().is_internal(path) {
@@ -305,68 +306,6 @@ impl Tree<'_> {
                     .on_hover_text(layer);
                 }
             }
-            if self.project.bundles.is_empty() {
-                ui.weak("No bundles");
-                return;
-            }
-            self.branch(
-                ui,
-                "Bundles",
-                Path::new("apps"),
-                false,
-                false,
-                |tree, ui| {
-                    for bundle in &tree.project.bundles {
-                        let excluded = !bundle.selected
-                            || (tree.workspace.profile == studio_core::Profile::Prod
-                                && !bundle.include_in_prod);
-                        let label = if excluded {
-                            format!("{} (excluded)", bundle.name)
-                        } else {
-                            bundle.name.clone()
-                        };
-                        let directory = bundle.manifest.parent().expect("bundle has a directory");
-                        let response =
-                            tree.branch(ui, &label, directory, false, false, |tree, ui| {
-                                tree.file(ui, &bundle.manifest, "Manifest", false);
-                                if let Some(application) = &bundle.application {
-                                    tree.source(ui, "Application", application);
-                                }
-                                for service in &bundle.services {
-                                    let response = tree.source(ui, "Service", service);
-                                    tree.managed_menu(
-                                        &response,
-                                        &[
-                                            (
-                                                "Rename Service…",
-                                                Request::RenameService(
-                                                    bundle.id.clone(),
-                                                    service.name.clone(),
-                                                ),
-                                            ),
-                                            (
-                                                "Remove Service…",
-                                                Request::RemoveService(
-                                                    bundle.id.clone(),
-                                                    service.name.clone(),
-                                                ),
-                                            ),
-                                        ],
-                                    );
-                                }
-                            });
-                        tree.managed_menu(
-                            &response,
-                            &[
-                                ("Add Service…", Request::AddService(bundle.id.clone())),
-                                ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
-                                ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
-                                ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
-                            ],
-                        );
-                    }
-                },
-            );
         } else {
             self.children(ui, Path::new(""), false);
             if self.workspace.explorer_view == ExplorerView::FullFilesystem {
@@ -388,6 +327,70 @@ impl Tree<'_> {
                 }
             }
         }
+    }
+
+    fn show_bundles(&mut self, ui: &mut egui::Ui) {
+        if self.project.bundles.is_empty() {
+            ui.weak("No bundles");
+            return;
+        }
+        self.branch(
+            ui,
+            "Bundles",
+            Path::new("apps"),
+            false,
+            false,
+            |tree, ui| {
+                for bundle in &tree.project.bundles {
+                    let excluded = !bundle.selected
+                        || (tree.workspace.profile == studio_core::Profile::Prod
+                            && !bundle.include_in_prod);
+                    let label = if excluded {
+                        format!("{} (excluded)", bundle.name)
+                    } else {
+                        bundle.name.clone()
+                    };
+                    let directory = bundle.manifest.parent().expect("bundle has a directory");
+                    let response = tree.branch(ui, &label, directory, false, false, |tree, ui| {
+                        tree.file(ui, &bundle.manifest, "Manifest", false);
+                        if let Some(application) = &bundle.application {
+                            tree.source(ui, "Application", application);
+                        }
+                        for service in &bundle.services {
+                            let response = tree.source(ui, "Service", service);
+                            tree.managed_menu(
+                                &response,
+                                &[
+                                    (
+                                        "Rename Service…",
+                                        Request::RenameService(
+                                            bundle.id.clone(),
+                                            service.name.clone(),
+                                        ),
+                                    ),
+                                    (
+                                        "Remove Service…",
+                                        Request::RemoveService(
+                                            bundle.id.clone(),
+                                            service.name.clone(),
+                                        ),
+                                    ),
+                                ],
+                            );
+                        }
+                    });
+                    tree.managed_menu(
+                        &response,
+                        &[
+                            ("Add Service…", Request::AddService(bundle.id.clone())),
+                            ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
+                            ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
+                            ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
+                        ],
+                    );
+                }
+            },
+        );
     }
 
     fn source(&mut self, ui: &mut egui::Ui, kind: &str, source: &BundleSource) -> egui::Response {

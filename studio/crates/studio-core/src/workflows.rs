@@ -1,6 +1,6 @@
 use crate::{
     Bundle, BundleSource, ProjectFiles, Workspace,
-    storage::{Preferences, RecentProject, UserStore},
+    storage::{Preferences, RecentProject, Shortcut, UserStore},
     workspace::ProjectLock,
 };
 use anyhow::{Context, Result, ensure};
@@ -240,7 +240,13 @@ impl StorePath {
 }
 
 pub(crate) enum Outcome {
-    Loaded(Preferences, Vec<RecentProject>, crate::BuildSettings),
+    Loaded(
+        Preferences,
+        Vec<RecentProject>,
+        crate::BuildSettings,
+        BTreeMap<String, Vec<Shortcut>>,
+        Option<String>,
+    ),
     Opened(
         Box<ProjectSession>,
         Option<String>,
@@ -255,6 +261,8 @@ pub(crate) enum Outcome {
     Closed,
     Preferences(Preferences),
     PreferencesReset(Preferences),
+    ShortcutOverrides(BTreeMap<String, Vec<Shortcut>>),
+    ShortcutConflict(BTreeMap<String, Vec<Shortcut>>),
     BuildSettings(crate::BuildSettings),
     BuildLogsCleared {
         history: Vec<crate::BuildRecord>,

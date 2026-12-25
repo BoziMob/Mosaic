@@ -103,6 +103,8 @@ pub(crate) fn logo_image() -> image::DynamicImage {
 
 pub(crate) struct Studio {
     core: Core,
+    #[cfg(target_os = "macos")]
+    native_menu: Option<menu::macos::NativeMenu>,
     logo: egui::TextureHandle,
     picker: Option<(ProjectPicker, Picker)>,
     open_after_close: Option<PathBuf>,
@@ -130,7 +132,13 @@ impl Studio {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let wake = ctx.clone();
         let core = Core::new(move || wake.request_repaint())?;
-        Ok(Self::with_core(ctx, image, core))
+        let studio = Self::with_core(ctx, image, core);
+        #[cfg(target_os = "macos")]
+        let studio = Self {
+            native_menu: menu::macos::NativeMenu::install(ctx),
+            ..studio
+        };
+        Ok(studio)
     }
 
     fn with_core(ctx: &egui::Context, image: image::RgbaImage, core: Core) -> Self {
@@ -143,6 +151,8 @@ impl Studio {
         );
         Self {
             core,
+            #[cfg(target_os = "macos")]
+            native_menu: None,
             logo,
             picker: None,
             open_after_close: None,
@@ -361,6 +371,10 @@ impl Studio {
     }
 
     fn menu(&self, ctx: &egui::Context) -> Option<Command> {
+        #[cfg(target_os = "macos")]
+        if self.native_menu.is_some() {
+            return None;
+        }
         let mut chosen = None;
         egui::TopBottomPanel::top("menu")
             .show_separator_line(false)
@@ -535,8 +549,8 @@ impl Studio {
         }
     }
 
-    fn keyboard(&self, ctx: &egui::Context) -> Option<Command> {
-        if self.quit != shutdown::Quit::Idle
+    fn commands_blocked(&self) -> bool {
+        self.quit != shutdown::Quit::Idle
             || self.editor.close_pending()
             || self.editor.search_open()
             || self.about
@@ -546,13 +560,26 @@ impl Studio {
             || self.settings.is_some()
             || self.devices.is_open()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
-        {
+    }
+
+    fn local_text_focus(&self, ctx: &egui::Context) -> bool {
+        ctx.memory(|memory| memory.focused())
+            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+            && !self.editor.text_focused(ctx, &self.core)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn native_command_enabled(&self, ctx: &egui::Context, command: Command) -> bool {
+        !self.commands_blocked()
+            && self.availability(command).is_enabled()
+            && !(matches!(command, Command::Undo | Command::Redo) && self.local_text_focus(ctx))
+    }
+
+    fn keyboard(&self, ctx: &egui::Context) -> Option<Command> {
+        if self.commands_blocked() {
             return None;
         }
-        let local_text_focus = ctx
-            .memory(|memory| memory.focused())
-            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
-            && !self.editor.text_focused(ctx, &self.core);
+        let local_text_focus = self.local_text_focus(ctx);
         let command = ctx.input_mut(|input| {
             for (command, modifiers, key) in SHORTCUTS {
                 if local_text_focus
@@ -625,7 +652,18 @@ impl eframe::App for Studio {
         self.core.drain();
         self.editor.update(&mut self.core);
         self.advance_build();
-        self.handle_close_request(ctx);
+        #[cfg(target_os = "macos")]
+        let actions = self
+            .native_menu
+            .as_ref()
+            .map_or_else(Vec::new, menu::macos::NativeMenu::take_actions);
+        #[cfg(target_os = "macos")]
+        let quit_from_menu = actions
+            .iter()
+            .any(|action| matches!(action, menu::macos::Action::Quit));
+        #[cfg(not(target_os = "macos"))]
+        let quit_from_menu = false;
+        self.handle_close_request(ctx, quit_from_menu);
         self.finish_project_switch();
         self.core
             .set_system_dark(ctx.system_theme() == Some(egui::Theme::Dark));
@@ -657,6 +695,15 @@ impl eframe::App for Studio {
             visuals.indent_has_left_vline = false;
             ctx.set_visuals(visuals);
             self.applied_theme = Some(theme);
+        }
+        #[cfg(target_os = "macos")]
+        for action in actions {
+            if let menu::macos::Action::Command(command) = action
+                && !quit_from_menu
+                && self.native_command_enabled(ctx, command)
+            {
+                self.dispatch(command, ctx, frame);
+            }
         }
         if let Some(command) = self.keyboard(ctx) {
             self.dispatch(command, ctx, frame);
@@ -713,6 +760,10 @@ impl eframe::App for Studio {
         }
         self.editor_dialogs(ctx);
         self.quit_recovery(ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.native_menu {
+            menu.refresh(|command| self.native_command_enabled(ctx, command));
+        }
     }
 
     fn persist_egui_memory(&self) -> bool {

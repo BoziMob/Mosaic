@@ -63,3 +63,6 @@ pub(super) const MENUS: &[(&str, &[Entry])] = &[
     ("Tools", &[item(Devices)]),
     ("Help", &[item(Documentation), item(About)]),
 ];
+
+#[cfg(target_os = "macos")]
+pub(super) mod macos;

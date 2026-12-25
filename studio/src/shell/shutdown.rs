@@ -12,8 +12,8 @@ pub(super) enum Quit {
 }
 
 impl Studio {
-    pub(super) fn handle_close_request(&mut self, ctx: &egui::Context) {
-        let requested = ctx.input(|input| input.viewport().close_requested());
+    pub(super) fn handle_close_request(&mut self, ctx: &egui::Context, quit_from_menu: bool) {
+        let requested = quit_from_menu || ctx.input(|input| input.viewport().close_requested());
         match self.quit {
             Quit::Idle
                 if requested && (self.core.build_close_confirmation() || self.build.locked()) =>

@@ -1390,11 +1390,23 @@ fn source_context_menu_uses_editor_history_and_clipboard() {
     let path = Path::new("source.rs");
     fs::write(root.join(path), "éclair").unwrap();
     workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
-    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+    editor_frame_until(&mut studio, &ctx, |_, output| {
         find_text_position(output, "éclair").is_some()
     });
-    let position = text_position(&output, "éclair");
     let menu = |studio: &mut Studio, label| {
+        let session = studio.core.state().session;
+        let path = studio
+            .core
+            .workspace_mut()
+            .unwrap()
+            .active_tab
+            .as_deref()
+            .unwrap();
+        let position = ctx
+            .read_response(editor::source_id(session, path))
+            .expect("active source editor")
+            .rect
+            .center();
         let mut draw = |ctx: &egui::Context| draw_editor(studio, ctx);
         pointer_click(&ctx, position, PointerButton::Secondary, &mut draw);
         let output = frame(&ctx, vec![], &mut draw);

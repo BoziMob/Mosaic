@@ -293,6 +293,12 @@ fn validation_tab_can_validate_the_current_project() {
     finish_work(&mut studio);
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     let validate = text_position(&output, "Validate Project");
+    let heading = text_position(&output, "Project Validation");
+    assert!(validate.x > 800.0, "button should be at the right edge");
+    assert!(
+        (validate.y - heading.y).abs() < 8.0,
+        "button should share the header row"
+    );
     click(&ctx, validate, |ctx| studio.workspace(ctx));
     assert_eq!(
         studio.pending_command.take(),

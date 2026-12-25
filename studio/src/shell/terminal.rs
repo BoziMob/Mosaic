@@ -136,9 +136,9 @@ impl Terminals {
             }
             Tab::Validation => {
                 let mut validate = false;
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.horizontal(|ui| {
                     ui.heading("Project Validation");
-                    ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         validate = ui
                             .add_enabled(
                                 operations_available
@@ -146,11 +146,15 @@ impl Terminals {
                                 egui::Button::new("Validate Project"),
                             )
                             .clicked();
-                        if let Some(TaskStatus::Running { progress, .. }) = &core.state().task {
-                            ui.spinner();
-                            ui.label(progress);
-                        }
                     });
+                });
+                if let Some(TaskStatus::Running { progress, .. }) = &core.state().task {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(progress);
+                    });
+                }
+                egui::ScrollArea::vertical().show(ui, |ui| {
                     if validation.is_some() || core.state().task.is_none() {
                         validation_result(ui, validation);
                     }

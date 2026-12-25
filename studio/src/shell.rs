@@ -252,10 +252,6 @@ impl Studio {
         if command == Command::Cancel {
             self.picker = None;
         }
-        if command == Command::ValidateProject && self.core.state().project.is_some() {
-            self.terminals.show_validation();
-            self.show_details();
-        }
         match self.core.execute(command) {
             Some(Effect::PickProject { request }) => {
                 let title = if command == Command::ValidateProject {
@@ -491,7 +487,11 @@ impl Studio {
                     }
                 } else if self.build.locked() {
                     ui.spinner();
-                    ui.label("Saving drafts before build");
+                    ui.label(if self.build.preparing_validation() {
+                        "Preparing project validation"
+                    } else {
+                        "Saving drafts before build"
+                    });
                     if ui.button("Cancel preparation").clicked() {
                         chosen = Some(Command::CancelBuild);
                     }

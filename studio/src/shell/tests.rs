@@ -13,6 +13,12 @@ pub(super) fn test_studio(ctx: &egui::Context) -> (Studio, tempfile::TempDir) {
 
 pub(super) fn finish_work(studio: &mut Studio) {
     drain_work(studio);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while matches!(studio.core.state().task, Some(TaskStatus::Running { .. })) {
+        studio.core.drain();
+        assert!(Instant::now() < deadline, "Studio validation timed out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(studio.core.state().error, None);
 }
 
@@ -224,6 +230,91 @@ fn file_menu_uses_shared_availability() {
             .availability(Command::ValidateProject)
             .is_enabled()
     );
+}
+
+#[test]
+fn validating_an_open_project_reveals_details_and_uses_the_current_project() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    click(&ctx, text_position(&output, "Host Terminal"), |ctx| {
+        studio.workspace(ctx)
+    });
+    studio.core.execute(Command::ToggleDetails);
+    assert!(!studio.core.workspace_mut().unwrap().details_visible);
+
+    let (output, _) = menu_frame(&studio, &ctx, vec![]);
+    let mut chosen = None;
+    let mut draw = |ctx: &egui::Context| chosen = studio.menu(ctx);
+    click(&ctx, text_position(&output, "File"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Validate Project…"), &mut draw);
+    assert_eq!(chosen, Some(Command::ValidateProject));
+    assert!(studio.build_command(chosen.unwrap()));
+    assert!(studio.core.workspace_mut().unwrap().details_visible);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Project Validation");
+    let output = frame(&ctx, vec![], |ctx| {
+        studio.status(ctx);
+    });
+    text_position(&output, "Preparing project validation");
+
+    studio.advance_build();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while studio.core.state().result.is_none() {
+        studio.core.drain();
+        assert!(Instant::now() < deadline, "validation did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        matches!(
+            &studio.core.state().result,
+            Some(ValidationResult::Valid { path, .. }) if *path == root.canonicalize().unwrap().join("mosaic-project.json")
+        ),
+        "unexpected result: {:?}",
+        studio.core.state().result
+    );
+    assert!(studio.picker.is_none());
+}
+
+#[test]
+fn validation_tab_can_validate_the_current_project() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let validate = text_position(&output, "Validate Project");
+    let heading = text_position(&output, "Project Validation");
+    assert!(validate.x > 800.0, "button should be at the right edge");
+    assert!(
+        (validate.y - heading.y).abs() < 8.0,
+        "button should share the header row"
+    );
+    click(&ctx, validate, |ctx| studio.workspace(ctx));
+    assert_eq!(
+        studio.pending_command.take(),
+        Some(Command::ValidateProject)
+    );
+    assert!(studio.build_command(Command::ValidateProject));
+    studio.advance_build();
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Validating project");
+    click(&ctx, text_position(&output, "Validate Project"), |ctx| {
+        studio.workspace(ctx)
+    });
+    assert_eq!(studio.pending_command.take(), None);
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Valid project");
 }
 
 #[test]

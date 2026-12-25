@@ -142,18 +142,7 @@ impl Core {
         }
         match command {
             Command::ValidateProject if self.state.project.is_some() => {
-                let project = self.state.project.as_ref().expect("project");
-                let path = project.root.join("mosaic-project.json");
-                let selection = Selection {
-                    variant: project.workspace.variant.clone(),
-                    targets: project.workspace.targets.clone(),
-                    profile: project.workspace.profile,
-                };
-                let id = self.state.start_validation();
-                if let Err(error) = self.tasks.validate(id, path.clone(), selection) {
-                    self.state
-                        .finish(id, ValidationResult::Failed { path, error });
-                }
+                self.validate_current_project();
                 None
             }
             Command::BuildImage
@@ -472,6 +461,21 @@ impl Core {
         Effect::PickProject { request }
     }
 
+    fn validate_current_project(&mut self) {
+        let project = self.state.project.as_ref().expect("project");
+        let path = project.root.join("mosaic-project.json");
+        let selection = Selection {
+            variant: project.workspace.variant.clone(),
+            targets: project.workspace.targets.clone(),
+            profile: project.workspace.profile,
+        };
+        let id = self.state.start_validation();
+        if let Err(error) = self.tasks.validate(id, path.clone(), selection) {
+            self.state
+                .finish(id, ValidationResult::Failed { path, error });
+        }
+    }
+
     fn open_project(
         &mut self,
         path: PathBuf,
@@ -581,6 +585,7 @@ impl Core {
                 self.configuration_archive.clear();
                 self.replace_session();
                 self.state.project = Some(*project);
+                self.validate_current_project();
                 self.load_build_history(history);
                 self.state.error = warning;
                 if let Some(recents) = recents {

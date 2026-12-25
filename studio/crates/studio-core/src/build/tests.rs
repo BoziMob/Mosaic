@@ -50,7 +50,7 @@ mod lifecycle_tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             core.drain();
-            if !core.state.busy {
+            if !core.state.busy && core.state.task.is_none() {
                 return;
             }
             assert!(Instant::now() < deadline, "worker did not finish");

@@ -46,7 +46,7 @@ fn upgrade_only_changes_supported_pin_and_preserves_data() {
     fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
     assert!(open(&root, &Selection::default()).is_err());
     upgrade(&root).unwrap();
-    value["mosaic_version"] = "0.1.0".into();
+    value["mosaic_version"] = mosaic_project::RELEASE.into();
     assert_eq!(
         value,
         serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap()

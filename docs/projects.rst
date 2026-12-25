@@ -168,11 +168,14 @@ Run the following command to upgrade explicitly.
 
    mosaic project upgrade kitchen
 
-The supported migration is schema 1 with release pin ``0.1.0-rc.1`` to
-``0.1.0``. This is a compatibility path for that pin. A project already
-using the current release is validated without rewriting it. Unsupported
-pins require the matching Mosaic installation. Upgrade validates the project
-and variants before replacing the project file.
+Schema 1 projects can upgrade from an older release in the same major
+version after project and variant validation. Projects already using the
+current release are validated without rewriting their pins. Install the
+matching Mosaic release to open a project with a newer or unsupported pin.
+
+Mosaic keeps its release version in the root Cargo workspace manifest.
+Studio, the CLI, and the default builder tag use that release. The standard
+build setup also passes the CLI version through to the Yocto distro.
 
 Build a project with Docker
 ---------------------------
@@ -206,7 +209,8 @@ for the entire invocation.
    ls kitchen/build/artifacts/base/qemu/dev/
 
 To use a published builder, omit ``--source``. The default image reference is
-``ghcr.io/bozimob/mosaic-builder:0.1.0``. Use ``--image`` to specify a
+``ghcr.io/bozimob/mosaic-builder`` with the installed Mosaic version as its tag.
+Use ``--image`` to specify a
 trusted alternative for the matching release. The registry must contain the image
 for the requested platform. If the pull fails, check registry access or use
 ``--source``. If Docker is missing, follow the

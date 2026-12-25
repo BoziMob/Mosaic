@@ -112,7 +112,17 @@ fn mismatch_requires_explicit_supported_upgrade() {
             .success()
     );
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
-    value["mosaic_version"] = "0.1.0-rc.1".into();
+    value["mosaic_version"] = "0.9999.0".into();
+    let bytes = serde_json::to_vec(&value).unwrap();
+    std::fs::write(&file, &bytes).unwrap();
+    assert!(
+        !mosaic(&["project", "upgrade", "example"], root)
+            .status
+            .success()
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+
+    value["mosaic_version"] = "0.1.0".into();
     std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
     assert!(
         mosaic(&["project", "upgrade", "example"], root)

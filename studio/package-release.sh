@@ -70,9 +70,6 @@ if [ ! -f "$framework/yocto/sources/openembedded-core/oe-init-build-env" ] ||
     fail "The archive is missing the pinned BitBake or OpenEmbedded Core sources."
 fi
 
-grep -Fxq "    image: \${MOSAIC_BUILDER_IMAGE:-ghcr.io/bozimob/mosaic-builder:$version}" \
-    "$framework/compose.project.yml" || fail "Builder image tag does not match release $version."
-
 printf '%s\n' "$version" > "$framework/MOSAIC_RELEASE"
 install -m 755 "$binaries/mosaic" "$binaries/mosaic-studio" "$executables/"
 mkdir -p "$framework/schemas"

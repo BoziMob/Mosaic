@@ -1,6 +1,5 @@
 services:
   builder:
-    image: ${MOSAIC_BUILDER_IMAGE:-ghcr.io/bozimob/mosaic-builder:0.1.0}
     build:
       context: .
     platform: ${BUILD_PLATFORM:-linux/amd64}

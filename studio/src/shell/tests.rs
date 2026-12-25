@@ -1791,19 +1791,32 @@ fn settings_record_and_reassign_shortcuts() {
 }
 
 #[test]
-fn settings_search_and_close_work_without_a_project() {
+fn settings_sections_search_and_close_work_without_a_project() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
     studio.open_settings(None);
     let output = frame(&ctx, vec![], |ctx| studio.settings_page(ctx));
     text_position(&output, "Settings");
-    text_position(&output, "Appearance");
+    text_position(&output, "Theme");
+    assert!(find_text_position(&output, "Reset All Shortcuts").is_none());
     let output = frame(&ctx, vec![Event::Text("keyboard".into())], |ctx| {
         studio.settings_page(ctx)
     });
     text_position(&output, "Keyboard Shortcuts");
     text_position(&output, "Reset All Shortcuts");
-    assert!(find_text_position(&output, "Appearance").is_none());
+    assert!(find_text_position(&output, "Theme").is_none());
+
+    let output = click(&ctx, text_position(&output, "Build"), |ctx| {
+        studio.settings_page(ctx)
+    });
+    text_position(&output, "Parallel jobs");
+    assert!(find_text_position(&output, "Reset All Shortcuts").is_none());
+
+    let output = click(&ctx, text_position(&output, "Keyboard Shortcuts"), |ctx| {
+        studio.settings_page(ctx)
+    });
+    text_position(&output, "Reset All Shortcuts");
+    assert!(find_text_position(&output, "Parallel jobs").is_none());
     let output = frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
         let command = studio.keyboard(ctx).unwrap();
         assert_eq!(command, Command::CloseTab);
@@ -1812,6 +1825,30 @@ fn settings_search_and_close_work_without_a_project() {
     });
     text_position(&output, "Welcome to Mosaic Studio");
     assert!(studio.settings.is_none());
+}
+
+#[test]
+fn narrow_settings_uses_a_section_dropdown() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    studio.open_settings(None);
+    let mut draw = |ctx: &egui::Context| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let mut pane = ui.available_rect_before_wrap();
+            pane.set_width(340.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+                studio.settings(ui);
+            });
+        });
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Theme");
+    assert!(find_text_position(&output, "Keyboard Shortcuts").is_none());
+    click(&ctx, text_position(&output, "Appearance"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let output = click(&ctx, text_position(&output, "Keyboard Shortcuts"), draw);
+    text_position(&output, "Reset All Shortcuts");
+    assert!(find_text_position(&output, "Theme").is_none());
 }
 
 #[test]

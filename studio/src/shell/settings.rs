@@ -10,8 +10,85 @@ pub(super) struct Settings {
     query: String,
     confirmation: Option<Command>,
     focused: bool,
+    section: Section,
     build: Option<BuildSettings>,
     shortcuts: shortcuts::Editor,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum Section {
+    #[default]
+    Appearance,
+    General,
+    KeyboardShortcuts,
+    Build,
+    Editor,
+    Devices,
+    About,
+}
+
+impl Section {
+    const ALL: [Self; 7] = [
+        Self::Appearance,
+        Self::General,
+        Self::KeyboardShortcuts,
+        Self::Build,
+        Self::Editor,
+        Self::Devices,
+        Self::About,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::General => "General",
+            Self::KeyboardShortcuts => "Keyboard Shortcuts",
+            Self::Build => "Build",
+            Self::Editor => "Editor",
+            Self::Devices => "Devices",
+            Self::About => "About",
+        }
+    }
+}
+
+impl Settings {
+    fn section_picker(&mut self, ui: &mut egui::Ui) {
+        let searching = !self.query.trim().is_empty();
+        let title = if searching {
+            "Search results"
+        } else {
+            self.section.title()
+        };
+        let sections = |ui: &mut egui::Ui| {
+            for section in Section::ALL {
+                if ui
+                    .selectable_label(!searching && self.section == section, section.title())
+                    .clicked()
+                {
+                    self.section = section;
+                    self.query.clear();
+                }
+            }
+        };
+        if ui.available_width() < 400.0 {
+            egui::ComboBox::from_id_salt("settings-section")
+                .icon(super::icons::combo_icon)
+                .selected_text(title)
+                .show_ui(ui, sections);
+        } else {
+            egui::SidePanel::left(ui.id().with("settings-sections"))
+                .exact_width(150.0)
+                .resizable(false)
+                .show_inside(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.with_layout(
+                            egui::Layout::top_down_justified(egui::Align::Min),
+                            sections,
+                        );
+                    });
+                });
+        }
+    }
 }
 
 impl Studio {
@@ -20,6 +97,7 @@ impl Studio {
         settings.active = true;
         settings.focused = false;
         if let Some(command) = confirmation {
+            settings.section = Section::General;
             settings.query.clear();
             settings.confirmation = Some(command);
         }
@@ -59,9 +137,6 @@ impl Studio {
         let mut chosen = None;
         let mut theme = self.core.state().theme;
         let mut advanced = self.core.state().advanced;
-        let build = settings
-            .build
-            .get_or_insert_with(|| self.core.state().build.settings.clone());
         let mut save_build = None;
         let response = form_text_edit(
             ui,
@@ -73,8 +148,6 @@ impl Studio {
             response.request_focus();
             settings.focused = true;
         }
-        let query = settings.query.trim().to_lowercase();
-        let matches = |keywords: &str| query.split_whitespace().all(|word| keywords.contains(word));
         if let Some(command) = settings.confirmation {
             let message = if command == Command::ResetPreferences {
                 "Restore default appearance, advanced mode, build settings and keyboard shortcuts?"
@@ -101,15 +174,30 @@ impl Studio {
             });
         }
         ui.separator();
+        settings.section_picker(ui);
+        let query = settings.query.trim().to_lowercase();
+        let section = query.is_empty().then_some(settings.section);
+        let visible = |candidate, keywords: &str| {
+            section.map_or_else(
+                || query.split_whitespace().all(|word| keywords.contains(word)),
+                |selected| selected == candidate,
+            )
+        };
         let writable = self
             .core
             .availability(Command::ResetPreferences)
             .is_enabled();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt(("settings-content", section))
+            .auto_shrink([false, false]);
+        if response.changed() {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(10, 4))
+            .show(ui, |ui| scroll.show(ui, |ui| {
                 let mut matched = false;
-                if matches("appearance theme system light dark") {
+                if visible(Section::Appearance, "appearance theme system light dark") {
                     matched = true;
                     ui.heading("Appearance");
                     ui.add_enabled_ui(writable, |ui| {
@@ -125,7 +213,7 @@ impl Studio {
                     });
                     ui.add_space(10.0);
                 }
-                if matches("general advanced mode preferences reset recent projects clear storage") {
+                if visible(Section::General, "general advanced mode preferences reset recent projects clear storage") {
                     matched = true;
                     ui.heading("General");
                     ui.add_enabled(writable, egui::Checkbox::new(&mut advanced, "Advanced mode"));
@@ -141,15 +229,20 @@ impl Studio {
                     });
                     ui.add_space(10.0);
                 }
-                matched |= settings.shortcuts.show(ui, &mut self.core, &query, writable);
-                if matches("about mosaic studio version release bozimob engineering website") {
+                if section.is_none_or(|selected| selected == Section::KeyboardShortcuts) {
+                    matched |= settings.shortcuts.show(ui, &mut self.core, &query, writable);
+                }
+                if visible(Section::About, "about mosaic studio version release bozimob engineering website") {
                     matched = true;
                     ui.heading("About");
                     self.about_content(ui);
                 }
-                if matches("build jobs parallelism docker image source published builder storage log retention history") {
+                if visible(Section::Build, "build jobs parallelism docker image source published builder storage log retention history") {
                     matched = true;
                     ui.heading("Build");
+                    let build = settings
+                        .build
+                        .get_or_insert_with(|| self.core.state().build.settings.clone());
                     ui.add_enabled_ui(writable, |ui| {
                         let mut jobs = build.jobs.unwrap_or(0);
                         ui.horizontal(|ui| {
@@ -177,12 +270,12 @@ impl Studio {
                     ui.add_space(10.0);
                 }
                 for (section, message) in [
-                    ("Editor", "Source tabs use a monospaced font and manual saving."),
-                    ("Devices", "Use Tools → Devices to discover Mosaic devices and launch QEMU."),
+                    (Section::Editor, "Source tabs use a monospaced font and manual saving."),
+                    (Section::Devices, "Use Tools → Devices to discover Mosaic devices and launch QEMU."),
                 ] {
-                    if matches(&format!("{} {}", section.to_lowercase(), message.to_lowercase())) {
+                    if visible(section, &format!("{} {}", section.title(), message).to_lowercase()) {
                         matched = true;
-                        ui.heading(section);
+                        ui.heading(section.title());
                         ui.weak(message);
                         ui.add_space(10.0);
                     }
@@ -190,7 +283,7 @@ impl Studio {
                 if !matched {
                     ui.weak("No matching settings.");
                 }
-            });
+            }));
         if theme != self.core.state().theme {
             self.core.set_theme(theme);
         }

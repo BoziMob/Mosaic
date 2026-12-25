@@ -273,8 +273,9 @@ press **Enter** to run it.
 Preferences
 -----------
 
-Choose **View > Settings**. In the Settings tab, search preferences,
-choose the appearance, or change the global advanced-mode preference.
+Choose **View > Settings**. Select a section in the Settings sidebar,
+or use **Search settings** to find preferences across sections.
+In narrow panes, choose a section from the dropdown.
 
 In **Keyboard Shortcuts**, search by command name or shortcut. Choose **Add**
 to bind an unassigned command or add an alternate shortcut. Choose **Edit**

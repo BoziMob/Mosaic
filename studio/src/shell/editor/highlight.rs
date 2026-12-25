@@ -1,12 +1,12 @@
+use eframe::egui;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
     sync::{
         Arc,
-        mpsc::{Receiver, TryRecvError},
+        mpsc::{self, Receiver, TryRecvError},
     },
 };
-use studio_core::Core;
 use studio_editor::Token;
 
 type Current<'a> = (u64, &'a Path, &'a str);
@@ -75,7 +75,13 @@ impl Highlight {
             .map(|snapshot| snapshot.spans.as_slice())
     }
 
-    pub(super) fn schedule(&mut self, core: &Core, session: u64, path: &Path, text: &str) -> bool {
+    pub(super) fn schedule(
+        &mut self,
+        ctx: &egui::Context,
+        session: u64,
+        path: &Path,
+        text: &str,
+    ) -> bool {
         if self.job.is_some() || self.spans(session, path, text).is_some() {
             return false;
         }
@@ -87,7 +93,18 @@ impl Highlight {
         };
         let path = snapshot.path.clone();
         let text = snapshot.text.clone();
-        let result = core.run_file_task(move |_| Ok(studio_editor::highlight(&text, &path)));
+        let ctx = ctx.clone();
+        let (send, result) = mpsc::channel();
+        // Keep CPU-heavy grammar loading and parsing off the file worker.
+        // A failed spawn or panic leaves a plain fallback for this snapshot.
+        let _ = std::thread::Builder::new()
+            .name("source-highlight".into())
+            .spawn(move || {
+                let spans = std::panic::catch_unwind(|| studio_editor::highlight(&text, &path))
+                    .map_err(|_| "Highlight worker failed".to_owned());
+                let _ = send.send(spans);
+                ctx.request_repaint();
+            });
         self.job = Some(Pending { snapshot, result });
         true
     }

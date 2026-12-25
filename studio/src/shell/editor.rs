@@ -558,7 +558,7 @@ impl Editor {
         if !core.state().shutting_down()
             && self
                 .highlight
-                .schedule(core, session, path, source.document.text())
+                .schedule(ui.ctx(), session, path, source.document.text())
         {
             ui.ctx().request_repaint();
         }

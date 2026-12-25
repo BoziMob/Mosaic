@@ -140,8 +140,8 @@ const MAX_LINE_BYTES: usize = 16 * 1024;
 /// Unsupported files, oversized drafts, and parser errors remain plain text.
 /// Ranges are contiguous UTF-8 byte offsets into the unchanged input.
 pub fn highlight(text: &str, path: &Path) -> Vec<(Range<usize>, Token)> {
-    // Long lines can monopolize the shared worker and produce hundreds of thousands
-    // of spans. Keep the whole source plain to preserve multiline grammar state.
+    // Long lines can delay highlighting and produce hundreds of thousands of spans.
+    // Keep the whole source plain to preserve multiline grammar state.
     if text.is_empty()
         || text.len() > crate::MAX_TEXT_BYTES
         || text.split('\n').any(|line| line.len() > MAX_LINE_BYTES)

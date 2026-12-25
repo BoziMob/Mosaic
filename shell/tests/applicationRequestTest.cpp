@@ -106,19 +106,9 @@ class ApplicationRequestTest : public QObject
                 return nullptr;
         }
 
-        static void policyData()
-        {
-                QTest::addColumn<bool>("background");
-                QTest::newRow("terminate") << false;
-                QTest::newRow("background") << true;
-        }
-
 private slots:
-        void failedLaunchRecovery_data() { policyData(); }
-
         void failedLaunchRecovery()
         {
-                QFETCH(bool, background);
                 QTemporaryDir directory;
                 QVERIFY(directory.isValid());
                 const QString privateChild = directory.filePath("retry-child");
@@ -137,10 +127,7 @@ private slots:
                 const auto metadataA = catalog.findById("a");
                 QVERIFY(metadataA.has_value());
                 QVERIFY(QFile::rename(privateChild, hiddenChild));
-                ApplicationController controller(
-                        catalog,
-                        background ? ApplicationController::Policy::Background
-                                   : ApplicationController::Policy::Terminate);
+                ApplicationController controller(catalog);
                 ApplicationProcessRunner runner(controller);
                 ShellWindow window(catalog);
                 connectRequests(window, controller);
@@ -173,9 +160,7 @@ private slots:
                 QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyA), 3000);
                 QCOMPARE(controller.applicationState("a")->state, State::Running);
                 QVERIFY(controller.applicationState("a")->runId > failedRun);
-                QCOMPARE(
-                        controller.applicationState("b")->state,
-                        background ? State::Running : State::Idle);
+                QCOMPARE(controller.applicationState("b")->state, State::Idle);
                 QCOMPARE(starts.count(), 3);
                 QCOMPARE(errors.count(), 1);
                 QVERIFY(error->isHidden());
@@ -190,11 +175,8 @@ private slots:
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state, State::Idle, 3000);
         }
 
-        void crashRecovery_data() { policyData(); }
-
         void crashRecovery()
         {
-                QFETCH(bool, background);
                 QTemporaryDir directory;
                 QVERIFY(directory.isValid());
                 const QString readyA = directory.filePath("a.ready");
@@ -211,10 +193,7 @@ private slots:
                         "b"));
                 ApplicationCatalog catalog(directory.path());
                 QCOMPARE(catalog.rowCount(), 2);
-                ApplicationController controller(
-                        catalog,
-                        background ? ApplicationController::Policy::Background
-                                   : ApplicationController::Policy::Terminate);
+                ApplicationController controller(catalog);
                 ApplicationProcessRunner runner(controller);
                 ShellWindow window(catalog);
                 connectRequests(window, controller);
@@ -230,9 +209,7 @@ private slots:
                 QTest::keyClick(list, Qt::Key_Down);
                 QTest::keyClick(list, Qt::Key_Return);
                 QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyB), 3000);
-                QPointer<QProcess> processB = runningProcess(runner, readyB);
-                QVERIFY(processB);
-                const auto pidB = processB->processId();
+                QVERIFY(runningProcess(runner, readyB));
                 QTest::keyClick(list, Qt::Key_Up);
                 QTest::keyClick(list, Qt::Key_Return);
                 QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyA), 3000);
@@ -247,13 +224,7 @@ private slots:
                 QVERIFY(error->isVisible());
                 QVERIFY(error->accessibleDescription().contains("Application crashed"));
                 QCOMPARE(starts.count(), 2);
-                if (background) {
-                        QVERIFY(processB);
-                        QCOMPARE(processB->processId(), pidB);
-                        QCOMPARE(controller.applicationState("b")->state, State::Running);
-                } else {
-                        QCOMPARE(controller.applicationState("b")->state, State::Idle);
-                }
+                QCOMPARE(controller.applicationState("b")->state, State::Idle);
 
                 QVERIFY(QFile::remove(readyA));
                 QTest::keyClick(list, Qt::Key_Return);
@@ -263,10 +234,6 @@ private slots:
                 QVERIFY(controller.applicationState("a")->runId > failedRun);
                 QCOMPARE(starts.count(), 3);
                 QCOMPARE(errors.count(), 1);
-                if (background) {
-                        QVERIFY(processB);
-                        QCOMPARE(processB->processId(), pidB);
-                }
                 QTest::keyClick(list, Qt::Key_Delete);
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("a")->state, State::Idle, 3000);
                 QTest::keyClick(list, Qt::Key_Down);
@@ -274,14 +241,11 @@ private slots:
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state, State::Idle, 3000);
         }
 
-        void switchingRemainsResponsive_data() { policyData(); }
-
         void switchingRemainsResponsive()
         {
 #ifndef Q_OS_UNIX
                 QSKIP("The fixture ignores SIGTERM to exercise the asynchronous kill timeout");
 #endif
-                QFETCH(bool, background);
                 QTemporaryDir directory;
                 QVERIFY(directory.isValid());
                 const QString readyA = directory.filePath("a.ready");
@@ -304,10 +268,7 @@ private slots:
                         "c"));
                 ApplicationCatalog catalog(directory.path());
                 QCOMPARE(catalog.rowCount(), 3);
-                ApplicationController controller(
-                        catalog,
-                        background ? ApplicationController::Policy::Background
-                                   : ApplicationController::Policy::Terminate);
+                ApplicationController controller(catalog);
                 ApplicationProcessRunner runner(controller);
                 ShellWindow window(catalog);
                 connectRequests(window, controller);
@@ -320,7 +281,7 @@ private slots:
                         &window,
                         [&](const ApplicationInfo &application, quint64) {
                                 started.append(application.id);
-                                if (!background && application.id != "a" && processA
+                                if (application.id != "a" && processA
                                     && processA->state() != QProcess::NotRunning)
                                         overlappingStart = true;
                         });
@@ -333,8 +294,6 @@ private slots:
                 QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyA), 3000);
                 processA = runningProcess(runner, readyA);
                 QVERIFY(processA);
-                const auto runA = controller.applicationState("a")->runId;
-                const auto pidA = processA->processId();
                 int ticksWhileStopping = 0;
                 QTimer heartbeat;
                 connect(&heartbeat, &QTimer::timeout, &window, [&] {
@@ -348,32 +307,8 @@ private slots:
                 QTest::keyClick(list, Qt::Key_Down);
                 QTest::keyClick(list, Qt::Key_Return);
                 QVERIFY2(requestTime.elapsed() < 750, "Application switching blocked the GUI thread");
-                if (background) {
-                        QCOMPARE(controller.applicationState("a")->state, State::Running);
-                        QCOMPARE(controller.applicationState("a")->runId, runA);
-                        QCOMPARE(processA->processId(), pidA);
-                        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyB), 3000);
-                        QPointer<QProcess> processB = runningProcess(runner, readyB);
-                        QVERIFY(processB);
-                        const auto runB = controller.applicationState("b")->runId;
-                        const auto pidB = processB->processId();
-                        QTest::keyClick(list, Qt::Key_Up);
-                        QTest::keyClick(list, Qt::Key_Return);
-                        QCOMPARE(controller.foregroundApplicationId(), QString("a"));
-                        QCOMPARE(controller.applicationState("a")->runId, runA);
-                        QVERIFY(processA);
-                        QCOMPARE(processA->processId(), pidA);
-                        QTest::keyClick(list, Qt::Key_Down);
-                        QTest::keyClick(list, Qt::Key_Return);
-                        QCOMPARE(controller.foregroundApplicationId(), QString("b"));
-                        QCOMPARE(controller.applicationState("b")->runId, runB);
-                        QVERIFY(processB);
-                        QCOMPARE(processB->processId(), pidB);
-                        QCOMPARE(started, QStringList({"a", "b"}));
-                } else {
-                        QCOMPARE(controller.applicationState("a")->state, State::Stopping);
-                        QCOMPARE(controller.applicationState("b")->state, State::Idle);
-                }
+                QCOMPARE(controller.applicationState("a")->state, State::Stopping);
+                QCOMPARE(controller.applicationState("b")->state, State::Idle);
                 QTest::keyClick(list, Qt::Key_Up);
                 requestTime.restart();
                 QTest::keyClick(list, Qt::Key_Delete);
@@ -399,15 +334,9 @@ private slots:
                 QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyC), 3000);
                 QCOMPARE(controller.applicationState("c")->state, State::Running);
                 QCOMPARE(controller.foregroundApplicationId(), QString("c"));
-                if (background) {
-                        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyB), 3000);
-                        QCOMPARE(controller.applicationState("b")->state, State::Running);
-                        QCOMPARE(started, QStringList({"a", "b", "c"}));
-                } else {
-                        QCOMPARE(controller.applicationState("b")->state, State::Idle);
-                        QCOMPARE(started, QStringList({"a", "c"}));
-                        QVERIFY(!overlappingStart);
-                }
+                QCOMPARE(controller.applicationState("b")->state, State::Idle);
+                QCOMPARE(started, QStringList({"a", "c"}));
+                QVERIFY(!overlappingStart);
                 QCOMPARE(errors.count(), 0);
                 QTRY_VERIFY(list->hasFocus());
                 QTest::keyClick(list, Qt::Key_Delete);
@@ -417,16 +346,8 @@ private slots:
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state, State::Idle, 3000);
         }
 
-        void repeatedActivation_data()
-        {
-                QTest::addColumn<bool>("background");
-                QTest::newRow("terminate") << false;
-                QTest::newRow("background") << true;
-        }
-
         void repeatedActivation()
         {
-                QFETCH(bool, background);
                 QTemporaryDir directory;
                 QVERIFY(directory.isValid());
                 const QString readyPath = directory.filePath("child.ready");
@@ -436,10 +357,7 @@ private slots:
                         {readyPath, "run", "0", "two words", ""}));
                 ApplicationCatalog catalog(directory.path());
                 QCOMPARE(catalog.rowCount(), 1);
-                ApplicationController controller(
-                        catalog,
-                        background ? ApplicationController::Policy::Background
-                                   : ApplicationController::Policy::Terminate);
+                ApplicationController controller(catalog);
                 ApplicationProcessRunner runner(controller);
                 ShellWindow window(catalog);
                 connectRequests(window, controller);
@@ -494,17 +412,6 @@ private slots:
                 QTest::keyClick(list, Qt::Key_Escape);
                 QCOMPARE(homes.count(), 1);
                 QVERIFY(list->hasFocus());
-                if (background) {
-                        QCOMPARE(controller.applicationState("example-id")->state, State::Running);
-                        QVERIFY(controller.foregroundApplicationId().isEmpty());
-                        QTest::keyClick(list, Qt::Key_Return);
-                        QCOMPARE(controller.applicationState("example-id")->runId, runId);
-                        QCOMPARE(process->processId(), pid);
-                        QCOMPARE(starts.count(), 1);
-                        QTest::keyClick(list, Qt::Key_Delete);
-                        QCOMPARE(stops.count(), 1);
-                        QCOMPARE(stops.first().at(0).toString(), QString("example-id"));
-                }
                 QTRY_COMPARE_WITH_TIMEOUT(
                         controller.applicationState("example-id")->state, State::Idle, 3000);
                 QCOMPARE(errors.count(), 0);
@@ -610,17 +517,13 @@ private slots:
 
         void explicitStop_data()
         {
-                QTest::addColumn<bool>("background");
                 QTest::addColumn<bool>("duringStartup");
-                QTest::newRow("terminate-starting") << false << true;
-                QTest::newRow("terminate-running") << false << false;
-                QTest::newRow("background-starting") << true << true;
-                QTest::newRow("background-running") << true << false;
+                QTest::newRow("starting") << true;
+                QTest::newRow("running") << false;
         }
 
         void explicitStop()
         {
-                QFETCH(bool, background);
                 QFETCH(bool, duringStartup);
                 QTemporaryDir directory;
                 QVERIFY(directory.isValid());
@@ -630,10 +533,7 @@ private slots:
                         childPath("process-runner-child"),
                         {readyPath, "run", "0"}));
                 ApplicationCatalog catalog(directory.path());
-                ApplicationController controller(
-                        catalog,
-                        background ? ApplicationController::Policy::Background
-                                   : ApplicationController::Policy::Terminate);
+                ApplicationController controller(catalog);
                 ApplicationProcessRunner runner(controller);
                 ShellWindow window(catalog);
                 connectRequests(window, controller);
@@ -660,55 +560,6 @@ private slots:
                 QVERIFY(controller.desiredApplicationId().isEmpty());
                 QVERIFY(controller.foregroundApplicationId().isEmpty());
                 QCOMPARE(errors.count(), 0);
-        }
-
-        void stopTargetsSelectedBackgroundApplication()
-        {
-                QTemporaryDir directory;
-                QVERIFY(directory.isValid());
-                const QString readyA = directory.filePath("a.ready");
-                const QString readyB = directory.filePath("b.ready");
-                QVERIFY(addApplication(
-                        directory.path(),
-                        childPath("process-runner-child"),
-                        {readyA, "run", "0"},
-                        "a"));
-                QVERIFY(addApplication(
-                        directory.path(),
-                        childPath("process-runner-child"),
-                        {readyB, "run", "0"},
-                        "b"));
-                ApplicationCatalog catalog(directory.path());
-                QCOMPARE(catalog.rowCount(), 2);
-                ApplicationController controller(catalog, ApplicationController::Policy::Background);
-                ApplicationProcessRunner runner(controller);
-                ShellWindow window(catalog);
-                connectRequests(window, controller);
-                QSignalSpy stops(&window, &ShellWindow::applicationStopRequested);
-                window.show();
-                window.setLocked(false);
-                auto *list = window.findChild<QListView *>("applicationList");
-                QVERIFY(list);
-                QTRY_VERIFY(list->hasFocus());
-                QTest::keyClick(list, Qt::Key_Return);
-                QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyA), 3000);
-                QTest::keyClick(list, Qt::Key_Down);
-                QTest::keyClick(list, Qt::Key_Return);
-                QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(readyB), 3000);
-                QCOMPARE(controller.foregroundApplicationId(), QString("b"));
-                const auto runB = controller.applicationState("b")->runId;
-
-                QTest::keyClick(list, Qt::Key_Up);
-                QTest::keyClick(list, Qt::Key_Delete);
-                QCOMPARE(stops.count(), 1);
-                QCOMPARE(stops.first().at(0).toString(), QString("a"));
-                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("a")->state, State::Idle, 3000);
-                QCOMPARE(controller.applicationState("b")->state, State::Running);
-                QCOMPARE(controller.applicationState("b")->runId, runB);
-                QCOMPARE(controller.foregroundApplicationId(), QString("b"));
-                QTest::keyClick(list, Qt::Key_Down);
-                QTest::keyClick(list, Qt::Key_Delete);
-                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state, State::Idle, 3000);
         }
 };
 

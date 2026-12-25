@@ -23,8 +23,7 @@ int main(int argc, char *argv[])
         QApplication::setStyle("Fusion");
 
         ApplicationCatalog catalog(QStringLiteral(MOSAIC_APP_METADATA_DIR));
-        ApplicationController
-                applicationController(catalog, ApplicationController::Policy::MOSAIC_APP_POLICY);
+        ApplicationController applicationController(catalog);
         ApplicationProcessRunner processRunner(applicationController);
 
         PamAuthenticationBackend backend;

@@ -14,6 +14,7 @@ mod editor;
 mod explorer;
 mod forms;
 mod icons;
+mod keybindings;
 mod managed;
 mod menu;
 mod onboarding;
@@ -22,55 +23,6 @@ mod settings;
 mod shutdown;
 mod terminal;
 mod workspace;
-
-const CLOSE_AUXILIARY_PANE: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Escape);
-
-const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 11] = [
-    (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
-    (Command::CloseTab, egui::Modifiers::COMMAND, egui::Key::W),
-    (Command::NextTab, egui::Modifiers::CTRL, egui::Key::Tab),
-    (
-        Command::PreviousTab,
-        egui::Modifiers::CTRL.plus(egui::Modifiers::SHIFT),
-        egui::Key::Tab,
-    ),
-    (
-        Command::CommandPalette,
-        egui::Modifiers {
-            shift: true,
-            ..egui::Modifiers::COMMAND
-        },
-        egui::Key::P,
-    ),
-    (
-        Command::ValidateProject,
-        egui::Modifiers::COMMAND,
-        egui::Key::O,
-    ),
-    (Command::SaveFile, egui::Modifiers::COMMAND, egui::Key::S),
-    (Command::Undo, egui::Modifiers::COMMAND, egui::Key::Z),
-    (
-        Command::Redo,
-        egui::Modifiers::SHIFT.plus(egui::Modifiers::COMMAND),
-        egui::Key::Z,
-    ),
-    (Command::Redo, egui::Modifiers::COMMAND, egui::Key::Y),
-    (
-        Command::FindInProject,
-        egui::Modifiers::SHIFT.plus(egui::Modifiers::COMMAND),
-        egui::Key::F,
-    ),
-];
-
-fn shortcut_label(ctx: &egui::Context, command: Command) -> Option<String> {
-    SHORTCUTS
-        .iter()
-        .find(|(candidate, _, _)| *candidate == command)
-        .map(|(_, modifiers, key)| {
-            ctx.format_shortcut(&egui::KeyboardShortcut::new(*modifiers, *key))
-        })
-}
 
 const ORANGE: Color32 = Color32::from_rgb(166, 66, 0);
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -384,8 +336,17 @@ impl Studio {
         }
     }
 
+    fn shortcut_label(&self, ctx: &egui::Context, command: Command) -> Option<String> {
+        keybindings::bindings(
+            &self.core.state().shortcut_overrides,
+            keybindings::Target::Command(command),
+        )
+        .first()
+        .map(|binding| keybindings::format(ctx, binding))
+    }
+
     fn command_button(&self, ui: &mut egui::Ui, command: Command, label: &str) -> bool {
-        let shortcut = shortcut_label(ui.ctx(), command);
+        let shortcut = self.shortcut_label(ui.ctx(), command);
         let response = command_row(ui, command, self.availability(command), label, |button| {
             if let Some(shortcut) = shortcut {
                 button.shortcut_text(shortcut)
@@ -595,6 +556,7 @@ impl Studio {
         self.quit != shutdown::Quit::Idle
             || self.editor.close_pending()
             || self.editor.search_open()
+            || self.shortcut_recording()
             || self.about
             || self.palette.is_some()
             || self.creation.is_some()
@@ -629,65 +591,87 @@ impl Studio {
             .as_ref()
             .is_some_and(|project| project.workspace.details_visible);
         let terminal_focus = details_visible && self.terminals.input_focused(ctx);
-        let close_pane = self
-            .auxiliary_pane_to_close(ctx, terminal_focus)
-            .map(|command| {
-                (
-                    command,
-                    CLOSE_AUXILIARY_PANE.modifiers,
-                    CLOSE_AUXILIARY_PANE.logical_key,
-                )
-            });
-        let command = ctx.input_mut(|input| {
-            for (command, modifiers, key) in close_pane.into_iter().chain(SHORTCUTS) {
+        let close_pane = self.auxiliary_pane_to_close(ctx, terminal_focus);
+        let overrides = &self.core.state().shortcut_overrides;
+        let mut command = None;
+        let mut consumed_tab = false;
+        let mut consumed_key = false;
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                if std::mem::take(&mut consumed_key) && matches!(event, egui::Event::Text(_)) {
+                    // Alt shortcuts can also generate a text event for the same press.
+                    return false;
+                }
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } = *event
+                else {
+                    return true;
+                };
+                let Some(target) = keybindings::Target::all()
+                    .find(|&target| keybindings::matches(overrides, target, key, modifiers))
+                else {
+                    return true;
+                };
+                let candidate = match target {
+                    keybindings::Target::Command(command) => command,
+                    keybindings::Target::CloseActivePane => {
+                        let Some(command) = close_pane else {
+                            return true;
+                        };
+                        command
+                    }
+                };
                 if local_text_focus
                     && matches!(
-                        command,
+                        candidate,
                         Command::Undo | Command::Redo | Command::SaveFile | Command::FindInProject
                     )
                 {
-                    continue;
+                    return true;
                 }
-                let reserve_control_for_terminal = terminal_focus
+                if terminal_focus
+                    && modifiers.ctrl
+                    && !modifiers.mac_cmd
                     && !matches!(
-                        command,
+                        candidate,
                         Command::NextTab | Command::PreviousTab | Command::CommandPalette
-                    );
-                let mut found = false;
-                input.events.retain(|event| {
-                    if let egui::Event::Key {
-                        key: event_key,
-                        pressed: true,
-                        repeat,
-                        modifiers: actual,
-                        ..
-                    } = event
-                        && *event_key == key
-                        && actual.matches_exact(modifiers)
-                        && (key != egui::Key::Tab || !actual.mac_cmd)
-                        && (!reserve_control_for_terminal || !actual.ctrl || actual.mac_cmd)
-                    {
-                        found |= key != CLOSE_AUXILIARY_PANE.logical_key || !repeat;
-                        return false;
-                    }
-                    true
-                });
-                if found {
-                    return Some(command);
+                    )
+                {
+                    return true;
                 }
-            }
-            None
+                consumed_key = true;
+                consumed_tab |= key == egui::Key::Tab;
+                if (!repeat
+                    || matches!(
+                        candidate,
+                        Command::Undo | Command::Redo | Command::NextTab | Command::PreviousTab
+                    ))
+                    && self.availability(candidate).is_enabled()
+                {
+                    command.get_or_insert(candidate);
+                }
+                false
+            });
         });
-        if matches!(command, Some(Command::NextTab | Command::PreviousTab)) {
+        if consumed_tab {
             // egui registers Tab for focus traversal before the app handles shortcuts.
             ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         }
-        command.filter(|command| self.availability(*command).is_enabled())
+        command
     }
 
     fn palette(&mut self, ctx: &egui::Context) -> Option<Command> {
         let mut palette = self.palette.take()?;
-        let (close, command) = palette.show(ctx, |command| self.availability(command));
+        let (close, command) = palette.show(
+            ctx,
+            |command| self.availability(command),
+            |command| self.shortcut_label(ctx, command),
+        );
         if !close {
             self.palette = Some(palette);
         }
@@ -770,7 +754,9 @@ impl eframe::App for Studio {
                 self.dispatch(command, ctx, frame);
             }
         }
-        if let Some(command) = self.keyboard(ctx) {
+        if self.shortcut_recording() {
+            self.shortcut_dialog(ctx);
+        } else if let Some(command) = self.keyboard(ctx) {
             self.dispatch(command, ctx, frame);
         }
         let menu = self.menu(ctx);

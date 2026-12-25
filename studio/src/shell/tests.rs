@@ -478,6 +478,55 @@ fn shortcut_and_modal_respect_availability() {
 }
 
 #[test]
+fn customized_shortcuts_drive_dispatch_and_labels() {
+    use super::keybindings;
+
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    let primary = keybindings::capture(Key::F6, Modifiers::NONE).unwrap();
+    let alternate = keybindings::capture(Key::F7, Modifiers::SHIFT).unwrap();
+    let unassigned = keybindings::capture(Key::F8, Modifiers::NONE).unwrap();
+    studio
+        .core
+        .set_shortcut_overrides(
+            [
+                (
+                    Command::ValidateProject.id().into(),
+                    vec![primary.clone(), alternate],
+                ),
+                (Command::NewProject.id().into(), vec![]),
+                (Command::ToggleTheme.id().into(), vec![unassigned]),
+            ]
+            .into(),
+        )
+        .unwrap();
+    finish_work(&mut studio);
+
+    assert_eq!(shortcut(&studio, &ctx, Key::O, Modifiers::COMMAND), None);
+    assert_eq!(shortcut(&studio, &ctx, Key::N, Modifiers::COMMAND), None);
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::F6, Modifiers::NONE),
+        Some(Command::ValidateProject)
+    );
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::F7, Modifiers::SHIFT),
+        Some(Command::ValidateProject)
+    );
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::F8, Modifiers::NONE),
+        Some(Command::ToggleTheme)
+    );
+    assert_eq!(
+        studio.shortcut_label(&ctx, Command::ValidateProject),
+        Some(keybindings::format(&ctx, &primary))
+    );
+    assert_eq!(studio.shortcut_label(&ctx, Command::NewProject), None);
+
+    studio.about = true;
+    assert_eq!(shortcut(&studio, &ctx, Key::F6, Modifiers::NONE), None);
+}
+
+#[test]
 fn close_shortcut_targets_the_active_tab() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);
@@ -1681,6 +1730,67 @@ fn project_replace_stages_unopened_files_and_keeps_unsaved_text() {
 }
 
 #[test]
+fn settings_record_and_reassign_shortcuts() {
+    fn draw(studio: &mut Studio, ctx: &egui::Context) {
+        if studio.shortcut_recording() {
+            assert_eq!(studio.keyboard(ctx), None);
+            studio.shortcut_dialog(ctx);
+        }
+        studio.settings_page(ctx);
+    }
+
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    studio.open_settings(None);
+    let mut draw_frame = |ctx: &egui::Context| draw(&mut studio, ctx);
+    frame(&ctx, vec![], &mut draw_frame);
+    let output = frame(
+        &ctx,
+        vec![Event::Text("Toggle Theme".into())],
+        &mut draw_frame,
+    );
+    text_position(&output, "Unassigned");
+    click(&ctx, text_position(&output, "Add"), &mut draw_frame);
+    frame(&ctx, vec![], &mut draw_frame);
+    let output = frame(&ctx, vec![key(Key::N, Modifiers::COMMAND)], &mut draw_frame);
+    text_position(&output, "Already assigned to New Project");
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(&ctx, text_position(&output, "Reassign"), &mut draw_frame);
+    finish_work(&mut studio);
+
+    let mut release = key(Key::N, Modifiers::COMMAND);
+    if let Event::Key { pressed, .. } = &mut release {
+        *pressed = false;
+    }
+    frame(&ctx, vec![release], |_| {});
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::N, Modifiers::COMMAND),
+        Some(Command::ToggleTheme)
+    );
+    assert_eq!(studio.shortcut_label(&ctx, Command::NewProject), None);
+
+    let mut draw_frame = |ctx: &egui::Context| draw(&mut studio, ctx);
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(&ctx, text_position(&output, "Remove"), &mut draw_frame);
+    finish_work(&mut studio);
+    assert_eq!(studio.shortcut_label(&ctx, Command::ToggleTheme), None);
+
+    let mut draw_frame = |ctx: &egui::Context| draw(&mut studio, ctx);
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(
+        &ctx,
+        text_position(&output, "Reset All Shortcuts"),
+        &mut draw_frame,
+    );
+    frame(&ctx, vec![], &mut draw_frame);
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(&ctx, text_position(&output, "Reset All"), &mut draw_frame);
+    finish_work(&mut studio);
+    assert!(studio.core.state().shortcut_overrides.is_empty());
+    assert!(studio.shortcut_label(&ctx, Command::NewProject).is_some());
+}
+
+#[test]
 fn settings_search_and_close_work_without_a_project() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
@@ -1692,7 +1802,7 @@ fn settings_search_and_close_work_without_a_project() {
         studio.settings_page(ctx)
     });
     text_position(&output, "Keyboard Shortcuts");
-    text_position(&output, "Edit Shortcuts");
+    text_position(&output, "Reset All Shortcuts");
     assert!(find_text_position(&output, "Appearance").is_none());
     let output = frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
         let command = studio.keyboard(ctx).unwrap();

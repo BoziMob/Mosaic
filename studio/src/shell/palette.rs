@@ -1,4 +1,4 @@
-use super::{command_row, shortcut_label};
+use super::command_row;
 use eframe::egui::{self, Vec2};
 use studio_core::{Availability, Command};
 
@@ -14,6 +14,7 @@ impl Palette {
         &mut self,
         ctx: &egui::Context,
         availability: impl Fn(Command) -> Availability,
+        shortcut_label: impl Fn(Command) -> Option<String>,
     ) -> (bool, Option<Command>) {
         let mut close = false;
         let mut command = None;
@@ -90,7 +91,7 @@ impl Palette {
                             } else {
                                 egui::Color32::from_gray(215)
                             };
-                            let shortcut = shortcut_label(ui.ctx(), candidate).unwrap_or_default();
+                            let shortcut = shortcut_label(candidate).unwrap_or_default();
                             let width = ui.available_width();
                             let response =
                                 command_row(ui, candidate, availability, label, |button| {

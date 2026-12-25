@@ -1,6 +1,8 @@
-use super::{CLOSE_AUXILIARY_PANE, SHORTCUTS, Studio, forms::form_text_edit};
+use super::{Studio, forms::form_text_edit};
 use eframe::egui;
 use studio_core::{BuildSettings, Command, Theme};
+
+mod shortcuts;
 
 #[derive(Default)]
 pub(super) struct Settings {
@@ -9,6 +11,7 @@ pub(super) struct Settings {
     confirmation: Option<Command>,
     focused: bool,
     build: Option<BuildSettings>,
+    shortcuts: shortcuts::Editor,
 }
 
 impl Studio {
@@ -74,7 +77,7 @@ impl Studio {
         let matches = |keywords: &str| query.split_whitespace().all(|word| keywords.contains(word));
         if let Some(command) = settings.confirmation {
             let message = if command == Command::ResetPreferences {
-                "Restore the default theme and advanced mode?"
+                "Restore default appearance, advanced mode, build settings and keyboard shortcuts?"
             } else {
                 "Remove all projects from the recent list?"
             };
@@ -138,26 +141,7 @@ impl Studio {
                     });
                     ui.add_space(10.0);
                 }
-                let shortcut_keywords = SHORTCUTS.iter()
-                    .map(|(command, _, _)| command.title().to_lowercase())
-                    .collect::<Vec<_>>().join(" ");
-                if matches(&format!("keyboard shortcuts assignments edit close active pane {shortcut_keywords}")) {
-                    matched = true;
-                    ui.heading("Keyboard Shortcuts");
-                    egui::Grid::new("shortcut-assignments").show(ui, |ui| {
-                        for (command, modifiers, key) in SHORTCUTS {
-                            ui.label(command.title());
-                            ui.label(ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(modifiers, key)));
-                            ui.end_row();
-                        }
-                        ui.label("Close Active Pane");
-                        ui.label(ui.ctx().format_shortcut(&CLOSE_AUXILIARY_PANE));
-                        ui.end_row();
-                    });
-                    ui.add_enabled(false, egui::Button::new("Edit Shortcuts"))
-                        .on_disabled_hover_text("Shortcut assignments are read-only.");
-                    ui.add_space(10.0);
-                }
+                matched |= settings.shortcuts.show(ui, &mut self.core, &query, writable);
                 if matches("about mosaic studio version release bozimob engineering website") {
                     matched = true;
                     ui.heading("About");

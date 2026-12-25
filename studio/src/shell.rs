@@ -15,6 +15,7 @@ mod explorer;
 mod forms;
 mod icons;
 mod managed;
+mod menu;
 mod onboarding;
 mod palette;
 mod settings;
@@ -376,88 +377,27 @@ impl Studio {
                         style.spacing.interact_size.y = 28.0;
                     })
                     .ui(ui, |ui| {
-                        ui.menu_button("File", |ui| {
-                            for (command, label) in [
-                                (Command::NewProject, "New Project…"),
-                                (Command::OpenProject, "Open Project…"),
-                                (Command::CloseProject, "Close Project"),
-                                (Command::CloseTab, "Close Tab"),
-                                (Command::SaveFile, "Save File"),
-                                (Command::ValidateProject, "Validate Project…"),
-                            ] {
-                                if self.command_button(ui, command, label) {
-                                    chosen = Some(command);
-                                    ui.close();
+                        for (title, entries) in menu::MENUS {
+                            ui.menu_button(*title, |ui| {
+                                for entry in *entries {
+                                    match entry {
+                                        menu::Entry::Item(command, label) => {
+                                            if self.command_button(
+                                                ui,
+                                                *command,
+                                                label.unwrap_or_else(|| command.title()),
+                                            ) {
+                                                chosen = Some(*command);
+                                                ui.close();
+                                            }
+                                        }
+                                        menu::Entry::Separator => {
+                                            ui.separator();
+                                        }
+                                    };
                                 }
-                            }
-                        });
-                        ui.menu_button("Edit", |ui| {
-                            for command in [Command::Undo, Command::Redo, Command::FindInProject] {
-                                if self.command_button(ui, command, command.title()) {
-                                    chosen = Some(command);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        ui.menu_button("View", |ui| {
-                            for command in [
-                                Command::CommandPalette,
-                                Command::NextTab,
-                                Command::PreviousTab,
-                                Command::ToggleTheme,
-                                Command::ToggleProjectExplorer,
-                                Command::ToggleDetails,
-                                Command::Settings,
-                            ] {
-                                if self.command_button(ui, command, command.title()) {
-                                    chosen = Some(command);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        ui.menu_button("Build", |ui| {
-                            for command in [
-                                Command::BuildImage,
-                                Command::BuildSdk,
-                                Command::BuildImageAndSdk,
-                                Command::ValidateProject,
-                                Command::CleanSelected,
-                                Command::CleanProject,
-                                Command::RebuildProject,
-                                Command::BuildHistory,
-                                Command::BuildArtifacts,
-                                Command::ClearBuildLogs,
-                                Command::CancelBuild,
-                                Command::ForceStopBuild,
-                            ] {
-                                if matches!(
-                                    command,
-                                    Command::BuildSdk
-                                        | Command::CleanSelected
-                                        | Command::CancelBuild
-                                ) {
-                                    ui.separator();
-                                }
-                                if self.command_button(ui, command, command.title()) {
-                                    chosen = Some(command);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        ui.menu_button("Tools", |ui| {
-                            if self.command_button(ui, Command::Devices, Command::Devices.title()) {
-                                chosen = Some(Command::Devices);
-                                ui.close();
-                            }
-                        });
-                        ui.menu_button("Help", |ui| {
-                            for command in [Command::Documentation, Command::About] {
-                                if self.command_button(ui, command, command.title()) {
-                                    chosen = Some(command);
-                                    ui.close();
-                                }
-                            }
-                        });
+                            });
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(VERSION).small().weak());
                         });

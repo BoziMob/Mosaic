@@ -1,5 +1,6 @@
 //! Per-user Studio settings and recent projects.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -8,6 +9,23 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+
+/// A logical key and its modifiers, stored independently of the UI toolkit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortcut {
+    pub key: String,
+    #[serde(default)]
+    pub ctrl: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub mac_cmd: bool,
+    #[serde(default)]
+    pub command: bool,
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Theme {
@@ -139,6 +157,35 @@ impl UserStore {
         Ok(())
     }
 
+    /// Load user overrides. Missing entries use the built-in shortcuts.
+    pub fn shortcut_overrides(&self) -> Result<BTreeMap<String, Vec<Shortcut>>> {
+        read_shortcut_overrides(&self.0)
+    }
+
+    /// Save only if another Studio instance has not changed the overrides.
+    /// Returns the current overrides when the expected value is stale.
+    pub fn save_shortcut_overrides(
+        &mut self,
+        expected: &BTreeMap<String, Vec<Shortcut>>,
+        overrides: &BTreeMap<String, Vec<Shortcut>>,
+    ) -> Result<Option<BTreeMap<String, Vec<Shortcut>>>> {
+        let value = serde_json::to_string(overrides)?;
+        let transaction = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = read_shortcut_overrides(&transaction)?;
+        if &current != expected {
+            return Ok(Some(current));
+        }
+        transaction.execute(
+            "INSERT INTO preferences VALUES ('shortcut_overrides', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [value],
+        )?;
+        transaction.commit()?;
+        Ok(None)
+    }
+
     pub fn recents(&self) -> Result<Vec<RecentProject>> {
         let mut statement = self
             .0
@@ -196,6 +243,20 @@ impl UserStore {
     pub fn clear_recents(&self) -> Result<()> {
         self.0.execute("DELETE FROM recents", [])?;
         Ok(())
+    }
+}
+
+fn read_shortcut_overrides(connection: &Connection) -> Result<BTreeMap<String, Vec<Shortcut>>> {
+    let value: Option<String> = connection
+        .query_row(
+            "SELECT value FROM preferences WHERE key = 'shortcut_overrides'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match value {
+        Some(value) => serde_json::from_str(&value).context("read shortcut overrides"),
+        None => Ok(BTreeMap::new()),
     }
 }
 

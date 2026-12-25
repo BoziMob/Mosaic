@@ -155,20 +155,19 @@ pub(super) fn paint_icon(ui: &egui::Ui, rect: egui::Rect, command: Command, colo
 }
 
 pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, size: egui::Vec2) -> egui::Response {
-    let slot = egui::Id::new("icon-button");
-    let row = egui::Button::new(egui::Atom::custom(slot, egui::vec2(14.0, 14.0)))
-        .min_size(size)
-        .frame_when_inactive(false)
-        .atom_ui(ui);
-    if let Some(rect) = row.rect(slot) {
-        paint(
-            ui,
-            rect,
-            icon,
-            ui.style().interact(&row.response).text_color(),
-        );
-    }
-    row.response
+    let icon_size = egui::Vec2::splat(14.0);
+    let response = ui.add(
+        egui::Button::new(egui::Atom::custom(egui::Id::new("icon-button"), icon_size))
+            .min_size(size)
+            .frame_when_inactive(false),
+    );
+    paint(
+        ui,
+        egui::Rect::from_center_size(response.rect.center(), icon_size),
+        icon,
+        ui.style().interact(&response).text_color(),
+    );
+    response
 }
 
 pub(super) fn command_row<'a>(

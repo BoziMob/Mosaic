@@ -478,6 +478,55 @@ fn shortcut_and_modal_respect_availability() {
 }
 
 #[test]
+fn customized_shortcuts_drive_dispatch_and_labels() {
+    use super::keybindings;
+
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    let primary = keybindings::capture(Key::F6, Modifiers::NONE).unwrap();
+    let alternate = keybindings::capture(Key::F7, Modifiers::SHIFT).unwrap();
+    let unassigned = keybindings::capture(Key::F8, Modifiers::NONE).unwrap();
+    studio
+        .core
+        .set_shortcut_overrides(
+            [
+                (
+                    Command::ValidateProject.id().into(),
+                    vec![primary.clone(), alternate],
+                ),
+                (Command::NewProject.id().into(), vec![]),
+                (Command::ToggleTheme.id().into(), vec![unassigned]),
+            ]
+            .into(),
+        )
+        .unwrap();
+    finish_work(&mut studio);
+
+    assert_eq!(shortcut(&studio, &ctx, Key::O, Modifiers::COMMAND), None);
+    assert_eq!(shortcut(&studio, &ctx, Key::N, Modifiers::COMMAND), None);
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::F6, Modifiers::NONE),
+        Some(Command::ValidateProject)
+    );
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::F7, Modifiers::SHIFT),
+        Some(Command::ValidateProject)
+    );
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::F8, Modifiers::NONE),
+        Some(Command::ToggleTheme)
+    );
+    assert_eq!(
+        studio.shortcut_label(&ctx, Command::ValidateProject),
+        Some(keybindings::format(&ctx, &primary))
+    );
+    assert_eq!(studio.shortcut_label(&ctx, Command::NewProject), None);
+
+    studio.about = true;
+    assert_eq!(shortcut(&studio, &ctx, Key::F6, Modifiers::NONE), None);
+}
+
+#[test]
 fn close_shortcut_targets_the_active_tab() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);
@@ -1681,19 +1730,97 @@ fn project_replace_stages_unopened_files_and_keeps_unsaved_text() {
 }
 
 #[test]
-fn settings_search_and_close_work_without_a_project() {
+fn settings_record_and_reassign_shortcuts() {
+    fn draw(studio: &mut Studio, ctx: &egui::Context) {
+        if studio.shortcut_recording() {
+            assert_eq!(studio.keyboard(ctx), None);
+            studio.shortcut_dialog(ctx);
+        }
+        studio.settings_page(ctx);
+    }
+
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    studio.open_settings(None);
+    let mut draw_frame = |ctx: &egui::Context| draw(&mut studio, ctx);
+    frame(&ctx, vec![], &mut draw_frame);
+    let output = frame(
+        &ctx,
+        vec![Event::Text("Toggle Theme".into())],
+        &mut draw_frame,
+    );
+    text_position(&output, "Unassigned");
+    let add = text_position(&output, "Add");
+    let reset = text_position(&output, "Reset");
+    assert!(text_position(&output, "Toggle Theme").x < add.x);
+    assert!(add.x > 800.0 && add.x < reset.x);
+    click(&ctx, add, &mut draw_frame);
+    frame(&ctx, vec![], &mut draw_frame);
+    let output = frame(&ctx, vec![key(Key::N, Modifiers::COMMAND)], &mut draw_frame);
+    text_position(&output, "Already assigned to New Project");
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(&ctx, text_position(&output, "Reassign"), &mut draw_frame);
+    finish_work(&mut studio);
+
+    let mut release = key(Key::N, Modifiers::COMMAND);
+    if let Event::Key { pressed, .. } = &mut release {
+        *pressed = false;
+    }
+    frame(&ctx, vec![release], |_| {});
+    assert_eq!(
+        shortcut(&studio, &ctx, Key::N, Modifiers::COMMAND),
+        Some(Command::ToggleTheme)
+    );
+    assert_eq!(studio.shortcut_label(&ctx, Command::NewProject), None);
+
+    let mut draw_frame = |ctx: &egui::Context| draw(&mut studio, ctx);
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(&ctx, text_position(&output, "Remove"), &mut draw_frame);
+    finish_work(&mut studio);
+    assert_eq!(studio.shortcut_label(&ctx, Command::ToggleTheme), None);
+
+    let mut draw_frame = |ctx: &egui::Context| draw(&mut studio, ctx);
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(
+        &ctx,
+        text_position(&output, "Reset All Shortcuts"),
+        &mut draw_frame,
+    );
+    frame(&ctx, vec![], &mut draw_frame);
+    let output = frame(&ctx, vec![], &mut draw_frame);
+    click(&ctx, text_position(&output, "Reset All"), &mut draw_frame);
+    finish_work(&mut studio);
+    assert!(studio.core.state().shortcut_overrides.is_empty());
+    assert!(studio.shortcut_label(&ctx, Command::NewProject).is_some());
+}
+
+#[test]
+fn settings_sections_search_and_close_work_without_a_project() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
     studio.open_settings(None);
     let output = frame(&ctx, vec![], |ctx| studio.settings_page(ctx));
     text_position(&output, "Settings");
-    text_position(&output, "Appearance");
+    text_position(&output, "Theme");
+    assert!(find_text_position(&output, "Reset All Shortcuts").is_none());
     let output = frame(&ctx, vec![Event::Text("keyboard".into())], |ctx| {
         studio.settings_page(ctx)
     });
     text_position(&output, "Keyboard Shortcuts");
-    text_position(&output, "Edit Shortcuts");
-    assert!(find_text_position(&output, "Appearance").is_none());
+    text_position(&output, "Reset All Shortcuts");
+    assert!(find_text_position(&output, "Theme").is_none());
+
+    let output = click(&ctx, text_position(&output, "Build"), |ctx| {
+        studio.settings_page(ctx)
+    });
+    text_position(&output, "Parallel jobs");
+    assert!(find_text_position(&output, "Reset All Shortcuts").is_none());
+
+    let output = click(&ctx, text_position(&output, "Keyboard Shortcuts"), |ctx| {
+        studio.settings_page(ctx)
+    });
+    text_position(&output, "Reset All Shortcuts");
+    assert!(find_text_position(&output, "Parallel jobs").is_none());
     let output = frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
         let command = studio.keyboard(ctx).unwrap();
         assert_eq!(command, Command::CloseTab);
@@ -1702,6 +1829,30 @@ fn settings_search_and_close_work_without_a_project() {
     });
     text_position(&output, "Welcome to Mosaic Studio");
     assert!(studio.settings.is_none());
+}
+
+#[test]
+fn narrow_settings_uses_a_section_dropdown() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    studio.open_settings(None);
+    let mut draw = |ctx: &egui::Context| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let mut pane = ui.available_rect_before_wrap();
+            pane.set_width(340.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(pane), |ui| {
+                studio.settings(ui);
+            });
+        });
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Theme");
+    assert!(find_text_position(&output, "Keyboard Shortcuts").is_none());
+    click(&ctx, text_position(&output, "Appearance"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let output = click(&ctx, text_position(&output, "Keyboard Shortcuts"), draw);
+    text_position(&output, "Reset All Shortcuts");
+    assert!(find_text_position(&output, "Theme").is_none());
 }
 
 #[test]
@@ -1736,6 +1887,37 @@ fn settings_cycles_with_file_tabs_and_closing_it_keeps_the_file_open() {
     let workspace = studio.core.workspace_mut().unwrap();
     assert_eq!(workspace.tabs, [path]);
     assert_eq!(workspace.active_tab.as_deref(), Some(path));
+}
+
+#[test]
+fn welcome_cog_opens_settings_without_a_project() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    let mut draw = |ctx: &egui::Context| {
+        if let Some(onboarding::WelcomeAction::Command(command)) = studio.welcome(ctx) {
+            assert_eq!(studio.core.execute(command), Some(Effect::Settings));
+            studio.open_settings(None);
+        }
+    };
+    let welcome = frame(&ctx, vec![], &mut draw);
+    let cog = icon_position(&welcome, &ctx, "settings");
+    assert!(cog.x > text_position(&welcome, "Welcome to Mosaic Studio").x);
+    let hovered = frame(&ctx, vec![Event::PointerMoved(cog)], &mut draw);
+    let outline = hovered
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if rect.rect.contains(cog) && (26.0..=32.0).contains(&rect.rect.width()) =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .expect("hovered settings button outline");
+    assert!(outline.center().distance(cog) <= 0.5);
+    click(&ctx, cog, draw);
+    assert!(studio.settings_active());
 }
 
 #[test]

@@ -27,12 +27,12 @@ pub use explorer::{
 pub use git_status::GitStatus;
 pub use mosaic_project::{Profile, Selection, Template};
 pub use qemu::QemuState;
-pub use storage::{RecentProject, Theme};
+pub use storage::{RecentProject, Shortcut, Theme};
 pub use workflows::ProjectSession;
 pub use workspace::Workspace;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{Arc, mpsc as blocking_channel},
 };
@@ -123,10 +123,19 @@ impl Core {
         };
         core.run_workflow(|path| {
             let store = path.open()?;
+            let (overrides, shortcut_warning) = match store.shortcut_overrides() {
+                Ok(overrides) => (overrides, None),
+                Err(error) => (
+                    BTreeMap::new(),
+                    Some(format!("Could not load keyboard shortcuts: {error:#}. Reset Preferences to restore defaults.")),
+                ),
+            };
             Ok(Outcome::Loaded(
                 store.preferences()?,
                 store.recents()?,
                 store.build_settings()?,
+                overrides,
+                shortcut_warning,
             ))
         });
         Ok(core)
@@ -468,6 +477,26 @@ impl Core {
         });
     }
 
+    /// Persist the complete shortcut map on the worker. Completion and errors
+    /// are reflected in state after the next drain.
+    pub fn set_shortcut_overrides(
+        &mut self,
+        overrides: BTreeMap<String, Vec<Shortcut>>,
+    ) -> Result<(), String> {
+        if self.state.busy || self.state.stopping {
+            return Err("Studio is busy".into());
+        }
+        let expected = self.state.shortcut_overrides.clone();
+        self.run_workflow(move |path| {
+            let mut store = path.open()?;
+            match store.save_shortcut_overrides(&expected, &overrides)? {
+                Some(current) => Ok(Outcome::ShortcutConflict(current)),
+                None => Ok(Outcome::ShortcutOverrides(overrides)),
+            }
+        });
+        Ok(())
+    }
+
     fn set_preferences(&mut self, preferences: Preferences) {
         if self.state.busy || self.state.stopping {
             return;
@@ -611,10 +640,12 @@ impl Core {
         self.state.busy = false;
         let closing = std::mem::take(&mut self.closing_project);
         match result {
-            Ok(Outcome::Loaded(preferences, recents, build_settings)) => {
+            Ok(Outcome::Loaded(preferences, recents, build_settings, overrides, warning)) => {
                 self.state.build.settings = build_settings;
                 self.apply_preferences(preferences);
                 self.state.recents = recents;
+                self.state.shortcut_overrides = overrides;
+                self.state.error = warning;
             }
             Ok(Outcome::Opened(project, warning, recents, history)) => {
                 self.configuration_undo.clear();
@@ -655,6 +686,14 @@ impl Core {
             Ok(Outcome::PreferencesReset(preferences)) => {
                 self.apply_preferences(preferences);
                 self.state.build.settings = Default::default();
+                self.state.shortcut_overrides.clear();
+            }
+            Ok(Outcome::ShortcutOverrides(overrides)) => self.state.shortcut_overrides = overrides,
+            Ok(Outcome::ShortcutConflict(current)) => {
+                self.state.shortcut_overrides = current;
+                self.state.error = Some(
+                    "Keyboard shortcuts changed in another Studio window. The latest shortcuts were loaded. Review them and retry.".into(),
+                );
             }
             Ok(Outcome::BuildSettings(settings)) => self.state.build.settings = settings,
             Ok(Outcome::BuildLogsCleared { history, error }) => {

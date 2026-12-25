@@ -1,4 +1,5 @@
-use crate::{ProjectSession, QemuState, RecentProject, Theme};
+use crate::{ProjectSession, QemuState, RecentProject, Shortcut, Theme};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,47 @@ pub enum Command {
 }
 
 impl Command {
+    /// Stable identifier used in user shortcut preferences.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::NewProject => "new_project",
+            Self::NewExample => "new_example",
+            Self::OpenProject => "open_project",
+            Self::CloseProject => "close_project",
+            Self::CloseTab => "close_tab",
+            Self::NextTab => "next_tab",
+            Self::PreviousTab => "previous_tab",
+            Self::SaveFile => "save_file",
+            Self::Undo => "undo",
+            Self::Redo => "redo",
+            Self::FindInProject => "find_in_project",
+            Self::Settings => "settings",
+            Self::Documentation => "documentation",
+            Self::ResetPreferences => "reset_preferences",
+            Self::ClearRecents => "clear_recents",
+            Self::ValidateProject => "validate_project",
+            Self::BuildImage => "build_image",
+            Self::BuildSdk => "build_sdk",
+            Self::BuildImageAndSdk => "build_image_and_sdk",
+            Self::CleanSelected => "clean_selected",
+            Self::CleanProject => "clean_project",
+            Self::RebuildProject => "rebuild_project",
+            Self::BuildHistory => "build_history",
+            Self::BuildArtifacts => "build_artifacts",
+            Self::ClearBuildLogs => "clear_build_logs",
+            Self::Devices => "devices",
+            Self::LaunchQemu => "launch_qemu",
+            Self::CancelBuild => "cancel_build",
+            Self::ForceStopBuild => "force_stop_build",
+            Self::Cancel => "cancel",
+            Self::ToggleTheme => "toggle_theme",
+            Self::About => "about",
+            Self::CommandPalette => "command_palette",
+            Self::ToggleDetails => "toggle_details",
+            Self::ToggleProjectExplorer => "toggle_project_explorer",
+        }
+    }
+
     pub const ALL: [Self; 35] = [
         Self::NewProject,
         Self::NewExample,
@@ -195,6 +237,8 @@ pub struct State {
     pub qemu: QemuState,
     pub theme: Theme,
     pub advanced: bool,
+    /// Overrides keyed by command ID, with an empty list disabling a shortcut.
+    pub shortcut_overrides: BTreeMap<String, Vec<Shortcut>>,
     pub busy: bool,
     pub error: Option<String>,
     pub project: Option<ProjectSession>,
@@ -214,6 +258,7 @@ impl Default for State {
             qemu: QemuState::default(),
             theme: Theme::System,
             advanced: false,
+            shortcut_overrides: BTreeMap::new(),
             busy: false,
             error: None,
             project: None,

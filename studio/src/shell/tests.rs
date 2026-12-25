@@ -1886,6 +1886,23 @@ fn settings_cycles_with_file_tabs_and_closing_it_keeps_the_file_open() {
 }
 
 #[test]
+fn welcome_cog_opens_settings_without_a_project() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    let mut draw = |ctx: &egui::Context| {
+        if let Some(onboarding::WelcomeAction::Command(command)) = studio.welcome(ctx) {
+            assert_eq!(studio.core.execute(command), Some(Effect::Settings));
+            studio.open_settings(None);
+        }
+    };
+    let welcome = frame(&ctx, vec![], &mut draw);
+    let cog = icon_position(&welcome, &ctx, "settings");
+    assert!(cog.x > text_position(&welcome, "Welcome to Mosaic Studio").x);
+    click(&ctx, cog, draw);
+    assert!(studio.settings_active());
+}
+
+#[test]
 fn welcome_and_about_show_release_branding_and_website() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);

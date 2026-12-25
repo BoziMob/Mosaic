@@ -273,8 +273,9 @@ press **Enter** to run it.
 Preferences
 -----------
 
-Choose **View > Settings**. Select a section in the Settings sidebar,
-or use **Search settings** to find preferences across sections.
+Choose the settings cog at the top right of Welcome or **View > Settings**.
+Select a section in the sidebar, or use **Search settings** to find
+preferences across sections.
 In narrow panes, choose a section from the dropdown.
 
 In **Keyboard Shortcuts**, search by command name or shortcut. Choose **Add**

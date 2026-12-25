@@ -1,4 +1,4 @@
-use super::{AUTHORS, ORANGE, Studio, VERSION, forms::DialogForm};
+use super::{AUTHORS, ORANGE, Studio, VERSION, forms::DialogForm, icons};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::{
     path::PathBuf,
@@ -64,15 +64,47 @@ impl Studio {
                         |ui| {
                             ui.set_width(width);
                             ui.add_space(28.0);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.add(egui::Image::new((self.logo.id(), Vec2::splat(50.0))));
-                                ui.vertical(|ui| {
-                                    ui.heading(
-                                        RichText::new("Welcome to Mosaic Studio").size(24.0),
-                                    );
-                                    ui.weak(AUTHORS);
-                                    ui.weak(format!("Version {VERSION}"));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                let command = Command::Settings;
+                                let response = ui.add_enabled(
+                                    self.availability(command).is_enabled(),
+                                    |ui: &mut egui::Ui| {
+                                        icons::icon_button(
+                                            ui,
+                                            icons::Icon::Settings,
+                                            Vec2::splat(28.0),
+                                        )
+                                    },
+                                );
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        response.enabled(),
+                                        command.title(),
+                                    )
                                 });
+                                if response.on_hover_text(command.title()).clicked() {
+                                    action = Some(WelcomeAction::Command(command));
+                                }
+
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Min)
+                                        .with_main_wrap(true),
+                                    |ui| {
+                                        ui.add(egui::Image::new((
+                                            self.logo.id(),
+                                            Vec2::splat(50.0),
+                                        )));
+                                        ui.vertical(|ui| {
+                                            ui.heading(
+                                                RichText::new("Welcome to Mosaic Studio")
+                                                    .size(24.0),
+                                            );
+                                            ui.weak(AUTHORS);
+                                            ui.weak(format!("Version {VERSION}"));
+                                        });
+                                    },
+                                );
                             });
                             ui.add_space(14.0);
                             ui.weak("Create or open a project to configure your embedded product.");

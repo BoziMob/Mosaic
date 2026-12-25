@@ -69,7 +69,7 @@ fn shortcut_label(ctx: &egui::Context, command: Command) -> Option<String> {
 }
 
 const ORANGE: Color32 = Color32::from_rgb(166, 66, 0);
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 const AUTHORS: &str = env!("CARGO_PKG_AUTHORS");
 
 struct Repaint(egui::Context);

@@ -1898,6 +1898,20 @@ fn welcome_cog_opens_settings_without_a_project() {
     let welcome = frame(&ctx, vec![], &mut draw);
     let cog = icon_position(&welcome, &ctx, "settings");
     assert!(cog.x > text_position(&welcome, "Welcome to Mosaic Studio").x);
+    let hovered = frame(&ctx, vec![Event::PointerMoved(cog)], &mut draw);
+    let outline = hovered
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if rect.rect.contains(cog) && (26.0..=32.0).contains(&rect.rect.width()) =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .expect("hovered settings button outline");
+    assert!(outline.center().distance(cog) <= 0.5);
     click(&ctx, cog, draw);
     assert!(studio.settings_active());
 }

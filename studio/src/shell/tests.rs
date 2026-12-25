@@ -294,7 +294,10 @@ fn validation_tab_can_validate_the_current_project() {
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
     let validate = text_position(&output, "Validate Project");
     click(&ctx, validate, |ctx| studio.workspace(ctx));
-    assert_eq!(studio.pending_command.take(), Some(Command::ValidateProject));
+    assert_eq!(
+        studio.pending_command.take(),
+        Some(Command::ValidateProject)
+    );
     assert!(studio.build_command(Command::ValidateProject));
     studio.advance_build();
     let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));

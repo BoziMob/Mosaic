@@ -10,10 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_core::{Availability, Command, Core};
-use studio_editor::{
-    DiskVersion, Document, Language, Replacement, SaveOutcome, SearchResults, Token,
-};
+use studio_editor::{DiskVersion, Document, Replacement, SaveOutcome, SearchResults, Token};
 
+mod highlight;
 mod search;
 
 type FileResult<T> = Result<T, String>;
@@ -25,6 +24,7 @@ pub(super) struct Editor {
     root: Option<PathBuf>,
     sources: BTreeMap<PathBuf, Source>,
     job: Option<std::sync::mpsc::Receiver<FileResult<JobResult>>>,
+    highlight: highlight::Highlight,
     loading: Option<PathBuf>,
     writing: bool,
     load_error: Option<(PathBuf, String)>,
@@ -74,11 +74,24 @@ impl Editor {
     pub(super) fn update(&mut self, core: &mut Core) {
         let root = core.state().project.as_ref().map(|project| &project.root);
         if root != self.root.as_ref() {
+            self.highlight.clear();
             *self = Self {
+                highlight: std::mem::take(&mut self.highlight),
                 root: root.cloned(),
                 ..Self::default()
             };
         }
+        let state = core.state();
+        let active = state
+            .project
+            .as_ref()
+            .and_then(|project| project.workspace.active_tab.as_deref())
+            .and_then(|path| {
+                self.sources
+                    .get(path)
+                    .map(|source| (state.session, path, source.document.text()))
+            });
+        self.highlight.update(active);
         let Some(job) = &self.job else { return };
         let result = match job.try_recv() {
             Ok(result) => result,
@@ -224,6 +237,7 @@ impl Editor {
 
     pub(super) fn forget(&mut self, path: &Path) {
         self.sources.remove(path);
+        self.highlight.clear();
         if self
             .load_error
             .as_ref()
@@ -442,23 +456,24 @@ impl Editor {
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let line_height = ui.text_style_height(&egui::TextStyle::Monospace);
         let desired_rows = (ui.available_height() / line_height).max(4.0) as usize;
-        let language = Language::from_path(path);
+        let highlight = &self.highlight;
         let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _: f32| {
+            let text = text.as_str();
             let mut layout = egui::text::LayoutJob::default();
-            if let Some(language) = language {
-                for (range, token) in studio_editor::highlight(text.as_str(), language) {
+            if let Some(spans) = highlight.spans(session, path, text) {
+                for (range, token) in spans {
                     layout.append(
-                        &text.as_str()[range],
+                        &text[range.clone()],
                         0.0,
                         egui::TextFormat::simple(
                             font.clone(),
-                            token_color(token, text_color, dark),
+                            token_color(*token, text_color, dark),
                         ),
                     );
                 }
             } else {
                 layout.append(
-                    text.as_str(),
+                    text,
                     0.0,
                     egui::TextFormat::simple(font.clone(), text_color),
                 );
@@ -539,6 +554,13 @@ impl Editor {
             Some(Command::Undo) => source.document.undo(),
             Some(Command::Redo) => source.document.redo(),
             _ => {}
+        }
+        if !core.state().shutting_down()
+            && self
+                .highlight
+                .schedule(core, session, path, source.document.text())
+        {
+            ui.ctx().request_repaint();
         }
         if reload {
             self.load(core, path.to_owned());
@@ -807,6 +829,12 @@ fn token_color(token: Token, default: Color32, dark: bool) -> Color32 {
         (Token::Number, false) => (144, 75, 24),
         (Token::Keyword, true) => (153, 190, 250),
         (Token::Keyword, false) => (29, 81, 153),
+        (Token::Function, true) => (224, 197, 139),
+        (Token::Function, false) => (117, 76, 19),
+        (Token::Type, true) => (126, 207, 205),
+        (Token::Type, false) => (26, 105, 105),
+        (Token::Variable, true) => (205, 178, 237),
+        (Token::Variable, false) => (105, 66, 147),
     };
     Color32::from_rgb(rgb.0, rgb.1, rgb.2)
 }

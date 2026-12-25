@@ -3,7 +3,7 @@
 mod highlight;
 mod search;
 
-pub use highlight::{Language, Token, highlight};
+pub use highlight::{Token, grammar_notices, highlight};
 pub use search::{Replacement, SearchResults, search};
 
 use anyhow::{Result, ensure};

@@ -1989,7 +1989,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-build"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "mosaic-project",
@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2026,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-project"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "mosaic-manifest",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-studio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "eframe",

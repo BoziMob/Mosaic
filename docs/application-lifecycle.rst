@@ -6,6 +6,10 @@ switch apps, the shell waits for the active app's process group to exit
 before starting the next app. Selecting the running app reuses its window.
 Closing the app or logging out stops it. Background services run independently.
 
+When upgrading from Mosaic 0.1.0, remove any ``MOSAIC_APP_LIFECYCLE``
+setting from your Yocto configuration. Mosaic 0.2.0 stops the active
+app when you switch to another app.
+
 Process states
 --------------
 

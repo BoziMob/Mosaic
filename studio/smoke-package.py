@@ -40,6 +40,12 @@ def main():
         if studio_version != "mosaic-studio " + release:
             raise RuntimeError(f"Studio version disagrees with packaged release: {studio_version}")
         print(version)
+        # A broken checkout in cwd must not override the installed framework.
+        (root / "setup-build-env").touch()
+        (root / "Cargo.toml").touch()
+        decoy = root / "apps/broken"
+        decoy.mkdir(parents=True)
+        (decoy / "mosaic-app.json").write_text("invalid JSON")
         run(str(binary), "validate", cwd=root)
         for schema in ("project", "variant", "manifest", "manifest-v2"):
             bundled = json.loads((framework / "schemas" / f"{schema}.schema.json").read_text())

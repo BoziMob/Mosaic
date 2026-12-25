@@ -253,10 +253,11 @@ fn details_host_terminal_sends_input_and_stops_the_shell() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, text_position(&output, "Stop Shell"), &mut draw);
+    click(&ctx, icon_position(&output, &ctx, "square"), &mut draw);
     loop {
         let output = frame(&ctx, vec![], &mut draw);
-        if find_text_position(&output, "Shell stopped").is_some() {
+        if find_text_position(&output, "Stopped").is_some() {
+            icon_position(&output, &ctx, "rotate-ccw");
             break;
         }
         assert!(Instant::now() < deadline, "terminal did not stop");

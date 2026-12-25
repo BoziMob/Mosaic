@@ -12,6 +12,7 @@ use studio_core::{
     terminal::{Session, Shell, Status},
 };
 
+mod chrome;
 mod view;
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -234,67 +235,35 @@ impl Terminal {
             self.retiring = false;
         }
         let status = self.session.as_ref().map(Session::status);
-        let mut start = false;
-        ui.horizontal_wrapped(|ui| {
-            if let Some(status) = &status
-                && status.active()
-            {
-                let session = self.session.as_ref().expect("active terminal session");
-                if ui
-                    .add_enabled(
-                        !matches!(status, Status::Stopping),
-                        egui::Button::new("Stop Shell"),
-                    )
-                    .clicked()
-                {
-                    session.stop();
-                }
-                match status {
-                    Status::Starting => {
-                        ui.label("Starting shell…");
+        match chrome::header(ui, status.as_ref(), can_start) {
+            Some(chrome::Action::Start) => {
+                self.error = None;
+                let ctx = ui.ctx().clone();
+                let size = view::View::available_size(ui);
+                match Session::start(shell(), size, move || ctx.request_repaint()) {
+                    Ok(session) => {
+                        self.session = Some(session);
+                        self.view = view::View::default();
+                        self.view.focus_on_start();
                     }
-                    Status::Stopping => {
-                        ui.label("Stopping shell…");
-                    }
-                    _ => {}
+                    Err(error) => self.error = Some(format!("Starting terminal: {error:#}")),
                 }
-            } else if ui
-                .add_enabled(can_start, egui::Button::new("Start Shell"))
-                .on_disabled_hover_text("Stop the build before starting the builder terminal.")
-                .clicked()
-            {
-                start = true;
             }
-            match &status {
-                Some(Status::Stopped) => {
-                    ui.label("Shell stopped");
-                }
-                Some(Status::Exited(status)) => {
-                    ui.label(format!("Shell exited with {status}"));
-                }
-                Some(Status::Failed(error)) => {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                _ => {}
+            Some(chrome::Action::Stop) => {
+                self.session
+                    .as_ref()
+                    .expect("active terminal session")
+                    .stop();
             }
-        });
-        if start {
-            self.error = None;
-            let ctx = ui.ctx().clone();
-            let size = view::View::available_size(ui);
-            match Session::start(shell(), size, move || ctx.request_repaint()) {
-                Ok(session) => {
-                    self.session = Some(session);
-                    self.view = view::View::default();
-                    self.view.focus_on_start();
-                }
-                Err(error) => self.error = Some(format!("Starting terminal: {error:#}")),
-            }
+            None => {}
         }
         if let Some(error) = self.error.as_ref() {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        let Some(session) = &self.session else { return };
+        let Some(session) = &self.session else {
+            chrome::empty(ui);
+            return;
+        };
         if let Some(result) = self.view.show(ui, id, session) {
             self.error = result.err();
         }

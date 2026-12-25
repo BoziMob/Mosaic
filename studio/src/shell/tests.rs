@@ -252,6 +252,13 @@ fn details_host_terminal_sends_input_and_stops_the_shell() {
         assert!(Instant::now() < deadline, "Ctrl+D did not signal EOF");
         std::thread::sleep(Duration::from_millis(20));
     }
+    assert!(studio.terminals.input_focused(&ctx));
+    let close_details = shortcut(&studio, &ctx, Key::Escape, Modifiers::SHIFT);
+    assert_eq!(close_details, Some(Command::ToggleDetails));
+    studio.core.execute(close_details.unwrap());
+    assert!(!studio.core.workspace_mut().unwrap().details_visible);
+    studio.core.execute(Command::ToggleDetails);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
     click(&ctx, icon_position(&output, &ctx, "square"), &mut draw);
     loop {
@@ -496,6 +503,33 @@ fn close_shortcut_targets_the_active_tab() {
             .is_empty()
     );
     assert_eq!(shortcut(&studio, &ctx, Key::W, Modifiers::COMMAND), None);
+}
+
+#[test]
+fn shift_escape_closes_visible_details() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let close_details = |studio: &Studio| shortcut(studio, &ctx, Key::Escape, Modifiers::SHIFT);
+    assert_eq!(close_details(&studio), None);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    assert_eq!(shortcut(&studio, &ctx, Key::Escape, Modifiers::NONE), None);
+    studio.about = true;
+    assert_eq!(close_details(&studio), None);
+    studio.about = false;
+    frame(&ctx, vec![], |ctx| {
+        egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
+            ui.label("Rename");
+        });
+    });
+    assert_eq!(close_details(&studio), None);
+    let command = close_details(&studio).unwrap();
+    assert_eq!(command, Command::ToggleDetails);
+    studio.core.execute(command);
+    assert!(!studio.core.workspace_mut().unwrap().details_visible);
+    assert_eq!(close_details(&studio), None);
 }
 
 #[test]

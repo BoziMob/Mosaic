@@ -177,9 +177,9 @@ directories, and paths referenced by bundle manifests from these operations.
 Use **Delete File…** to remove project-local ``.DS_Store`` files.
 
 Show or hide the tree with the Explorer icon at the left edge or
-**View > Toggle Project Explorer**. Use the minimize button at the right end
-of the Details tab bar to collapse the pane. Use **Details** in the status bar
-to reopen it.
+**View > Toggle Project Explorer**. Press **Shift+Esc** or use the minimize
+button at the right end of the Details tab bar to collapse the pane. Use
+**Details** in the status bar to reopen it.
 
 The build configuration picker on the right of the project toolbar shows
 the active profile and target selection. Open it to choose **Development**

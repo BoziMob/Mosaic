@@ -23,9 +23,14 @@ mod shutdown;
 mod terminal;
 mod workspace;
 
-const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 11] = [
+const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 12] = [
     (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
     (Command::CloseTab, egui::Modifiers::COMMAND, egui::Key::W),
+    (
+        Command::ToggleDetails,
+        egui::Modifiers::SHIFT,
+        egui::Key::Escape,
+    ),
     (Command::NextTab, egui::Modifiers::CTRL, egui::Key::Tab),
     (
         Command::PreviousTab,
@@ -589,15 +594,19 @@ impl Studio {
             return None;
         }
         let local_text_focus = self.local_text_focus(ctx);
-        let terminal_focus = self
+        let details_visible = self
             .core
             .state()
             .project
             .as_ref()
-            .is_some_and(|project| project.workspace.details_visible)
-            && self.terminals.input_focused(ctx);
+            .is_some_and(|project| project.workspace.details_visible);
+        let terminal_focus = details_visible && self.terminals.input_focused(ctx);
+        let can_close_details = details_visible && ctx.memory(|m| m.top_modal_layer().is_none());
         let command = ctx.input_mut(|input| {
             for (command, modifiers, key) in SHORTCUTS {
+                if command == Command::ToggleDetails && !can_close_details {
+                    continue;
+                }
                 if local_text_focus
                     && matches!(
                         command,

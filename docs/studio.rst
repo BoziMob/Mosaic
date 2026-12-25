@@ -139,7 +139,8 @@ In **Project** view, open the Explorer’s **…** menu to create a bundle,
 generate a manifest for an existing directory under ``apps``, create a local
 layer or add a custom target.
 **Create Custom Layer** previews the directory as you type. Enter ``board``
-to create ``layers/meta-board``.
+to create ``layers/meta-board``. Expand **meta-board** in **Project** view
+to browse and edit the layer's files.
 For an existing bundle, open its context menu to add a service with a supplied
 systemd unit, regenerate its manifest, rename or remove it. Service context
 menus provide rename and removal. Renaming updates shared references, and

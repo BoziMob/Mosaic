@@ -1952,6 +1952,7 @@ fn external_layer_import_is_visible_and_inert() {
 #[test]
 fn custom_layer_dialog_previews_the_directory_it_creates() {
     let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
     let (mut studio, dir) = test_studio(&ctx);
     let root = dir.path().join("example");
     studio
@@ -1989,8 +1990,18 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
         serde_json::json!(["layers/meta-board"])
     );
 
-    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
-    text_position(&output, "meta-board");
+    for label in ["meta-board", "conf", "layer.conf"] {
+        let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+            find_text_position(output, label).is_some()
+        });
+        click(&ctx, text_position(&output, label), |ctx| {
+            draw_editor(&mut studio, ctx);
+        });
+    }
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(std::path::Path::new("layers/meta-board/conf/layer.conf"))
+    );
 }
 
 #[test]

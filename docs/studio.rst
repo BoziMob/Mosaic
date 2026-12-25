@@ -22,6 +22,12 @@ default sans-serif font on Linux. Install ``fontconfig`` on Linux to enable
 font discovery through ``fc-match``. Studio falls back to its bundled interface
 font when the system font is unavailable.
 
+On macOS, Studio's File, Edit, View, Build, Tools and Help menus appear in
+the system menu bar. On Linux, open these menus at the top of the Studio
+window. Keyboard shortcuts work on both platforms, with shortcut labels
+shown in the in-window menus. To see the version, choose
+**Help > About Mosaic Studio**.
+
 Create or open a project
 ------------------------
 

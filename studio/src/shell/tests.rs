@@ -1474,7 +1474,7 @@ fn save_failure_gives_user_an_explicit_way_to_quit() {
         .unwrap()
         .events
         .push(egui::ViewportEvent::Close);
-    let output = ctx.run(input, |ctx| studio.handle_close_request(ctx));
+    let output = ctx.run(input, |ctx| studio.handle_close_request(ctx, false));
     assert!(matches!(studio.quit, shutdown::Quit::Saving));
     assert!(
         output.viewport_output[&egui::ViewportId::ROOT]
@@ -1489,7 +1489,7 @@ fn save_failure_gives_user_an_explicit_way_to_quit() {
         assert!(Instant::now() < deadline, "Studio worker timed out");
         std::thread::sleep(Duration::from_millis(1));
     }
-    let _ = frame(&ctx, vec![], |ctx| studio.handle_close_request(ctx));
+    let _ = frame(&ctx, vec![], |ctx| studio.handle_close_request(ctx, false));
     assert!(matches!(studio.quit, shutdown::Quit::Failed));
     assert!(studio.core.state().project.is_some());
 
@@ -1503,6 +1503,34 @@ fn save_failure_gives_user_an_explicit_way_to_quit() {
             .commands
             .iter()
             .any(|command| matches!(command, egui::ViewportCommand::Close))
+    );
+}
+
+#[test]
+fn menu_quit_checks_for_unsaved_drafts() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+
+    let path = std::path::Path::new("mosaic-project.json");
+    super::workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let original = std::fs::read_to_string(root.join(path)).unwrap();
+    studio.forms.edit_for_test(path, format!("{original}\n"));
+    assert!(studio.forms.is_dirty(path));
+
+    let output = frame(&ctx, vec![], |ctx| studio.handle_close_request(ctx, true));
+    assert!(studio.editor.close_pending());
+    assert!(studio.forms.is_dirty(path));
+    assert!(
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::CancelClose))
     );
 }
 

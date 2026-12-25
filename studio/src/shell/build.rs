@@ -32,6 +32,10 @@ impl BuildUi {
         self.preparing.is_some() || self.closing_project
     }
 
+    pub(super) fn preparing_validation(&self) -> bool {
+        self.preparing == Some(Command::ValidateProject)
+    }
+
     pub(super) fn cancel_preparation(&mut self) {
         self.preparing = None;
         self.waiting_count = None;

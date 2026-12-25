@@ -210,6 +210,34 @@ impl Studio {
         {
             return studio_core::Availability::Disabled("Preparing build");
         }
+        if self.settings_active() {
+            match command {
+                Command::CloseTab
+                    if !self.core.state().shutting_down()
+                        && self.core.state().build.active.is_none() =>
+                {
+                    return studio_core::Availability::Enabled;
+                }
+                Command::SaveFile | Command::Undo | Command::Redo => {
+                    return studio_core::Availability::Disabled("No source or form tab is active");
+                }
+                _ => {}
+            }
+        }
+        if matches!(command, Command::NextTab | Command::PreviousTab)
+            && self.settings.is_some()
+            && !self.core.state().busy
+            && self.core.state().build.active.is_none()
+            && !self.core.state().shutting_down()
+            && self
+                .core
+                .state()
+                .project
+                .as_ref()
+                .is_some_and(|project| !project.workspace.tabs.is_empty())
+        {
+            return studio_core::Availability::Enabled;
+        }
         let availability = self.core.availability(command);
         if !availability.is_enabled() {
             return availability;
@@ -260,9 +288,7 @@ impl Studio {
             return;
         }
         if matches!(command, Command::ResetPreferences | Command::ClearRecents) {
-            self.settings
-                .get_or_insert_with(settings::Settings::default)
-                .confirm(command);
+            self.open_settings(Some(command));
             return;
         }
         if command == Command::Cancel {
@@ -280,7 +306,7 @@ impl Studio {
             Some(Effect::NewProject { example }) => {
                 self.creation = Some(onboarding::Creation::new(example));
             }
-            Some(Effect::Settings) => self.settings = Some(settings::Settings::default()),
+            Some(Effect::Settings) => self.open_settings(None),
             Some(Effect::Devices) => {
                 self.devices.open(&self.core);
                 ctx.request_repaint();
@@ -571,7 +597,6 @@ impl Studio {
             || self.palette.is_some()
             || self.creation.is_some()
             || self.managed.pending()
-            || self.settings.is_some()
             || self.devices.is_open()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
     }
@@ -761,6 +786,8 @@ impl eframe::App for Studio {
                     self.dispatch(command, ctx, frame);
                 }
             }
+        } else if self.settings.is_some() {
+            self.settings_page(ctx);
         } else if let Some(action) = self.welcome(ctx) {
             match action {
                 onboarding::WelcomeAction::Command(command) => self.dispatch(command, ctx, frame),
@@ -780,7 +807,6 @@ impl eframe::App for Studio {
         }
         self.creation(ctx, frame);
         self.managed.show(ctx, &mut self.core);
-        self.settings(ctx);
         self.build_dialogs(ctx);
         self.about(ctx);
         if let Some(command) = self.show_devices(ctx) {

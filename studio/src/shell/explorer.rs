@@ -51,7 +51,7 @@ impl Explorer {
         session: egui::Id,
         workspace: &mut Workspace,
         configuration_blocked: bool,
-    ) -> Option<FileChange> {
+    ) -> (Option<FileChange>, bool) {
         if self.session != Some(session) {
             *self = Self {
                 session: Some(session),
@@ -197,6 +197,7 @@ impl Explorer {
             statuses: &self.statuses,
             prompt: &mut self.prompt,
             directory_request: None,
+            file_opened: false,
             busy,
             configuration_blocked,
             request: &mut self.request,
@@ -214,7 +215,10 @@ impl Explorer {
             let pending = core.read_directory(directory.path.clone(), directory.framework);
             self.pending = Some((directory, pending));
         }
-        let prompt = self.prompt.as_mut()?;
+        let file_opened = tree.file_opened;
+        let Some(prompt) = self.prompt.as_mut() else {
+            return (None, file_opened);
+        };
         let (close, change) = prompt.show(ui.ctx(), busy);
         if close {
             self.prompt = None;
@@ -224,7 +228,7 @@ impl Explorer {
             self.pending = None;
             self.status_requested = None;
         }
-        change
+        (change, file_opened)
     }
     fn project_actions(&mut self, ui: &mut egui::Ui, core: &Core) {
         for (label, request, enabled) in [
@@ -273,6 +277,7 @@ struct Tree<'a> {
     statuses: &'a HashMap<PathBuf, GitStatus>,
     prompt: &'a mut Option<Prompt>,
     directory_request: Option<Directory>,
+    file_opened: bool,
     busy: bool,
     configuration_blocked: bool,
     request: &'a mut Option<Request>,
@@ -568,6 +573,7 @@ impl Tree<'_> {
         );
         if response.clicked() {
             open_tab(self.workspace, tab);
+            self.file_opened = true;
         }
         if !framework {
             self.context_menu(&response, path, false);

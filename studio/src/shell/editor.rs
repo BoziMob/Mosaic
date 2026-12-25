@@ -662,22 +662,38 @@ fn source_context_menu(
 
 impl Studio {
     pub(super) fn editor_command(&mut self, command: Command) -> bool {
+        if command == Command::CloseTab && self.settings_active() {
+            self.settings = None;
+            self.editor.reveal_active_tab = true;
+            return true;
+        }
         if matches!(command, Command::NextTab | Command::PreviousTab) {
-            if let Some(workspace) = self.core.workspace_mut()
-                && workspace.tabs.len() > 1
-            {
-                let count = workspace.tabs.len();
-                let current = workspace
-                    .tabs
-                    .iter()
-                    .position(|path| Some(path) == workspace.active_tab.as_ref());
-                let next = if command == Command::PreviousTab {
-                    current.map_or(count - 1, |index| (index + count - 1) % count)
-                } else {
-                    current.map_or(0, |index| (index + 1) % count)
-                };
-                workspace.active_tab = Some(workspace.tabs[next].clone());
-                self.editor.reveal_active_tab = true;
+            let settings_active = self.settings_active();
+            if let Some(workspace) = self.core.workspace_mut() {
+                let file_count = workspace.tabs.len();
+                let count = file_count + usize::from(self.settings.is_some());
+                if count > 1 {
+                    let current = if settings_active {
+                        Some(file_count)
+                    } else {
+                        workspace
+                            .tabs
+                            .iter()
+                            .position(|path| Some(path) == workspace.active_tab.as_ref())
+                    };
+                    let next = if command == Command::PreviousTab {
+                        current.map_or(count - 1, |index| (index + count - 1) % count)
+                    } else {
+                        current.map_or(0, |index| (index + 1) % count)
+                    };
+                    if let Some(settings) = &mut self.settings {
+                        settings.active = next == file_count;
+                    }
+                    if let Some(path) = workspace.tabs.get(next) {
+                        workspace.active_tab = Some(path.clone());
+                    }
+                    self.editor.reveal_active_tab = true;
+                }
             }
             return true;
         }

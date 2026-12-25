@@ -636,6 +636,13 @@ fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
         let panel = egui::containers::panel::PanelState::load(&ctx, toolbar).unwrap();
         assert!((36.0..=40.0).contains(&panel.rect.height()));
 
+        let editor_position = text_position(&output, "Open Project Settings");
+        let visuals = &ctx.style().visuals;
+        assert_ne!(visuals.extreme_bg_color, visuals.panel_fill);
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.rect.contains(editor_position) && rect.fill == visuals.extreme_bg_color)
+        }));
         assert!(panel.rect.contains(text_position(&output, "Build Image")));
         let ellipsis = egui::pos2(panel.rect.right() - 24.0, panel.rect.center().y);
         click(&ctx, ellipsis, &mut draw);
@@ -1426,14 +1433,14 @@ fn hovering_the_unfocused_source_editor_keeps_its_background_without_an_outline(
     assert!(response.hovered());
     assert!(!response.has_focus());
 
-    let fill = ctx.style().visuals.text_edit_bg_color();
+    let style = ctx.style();
+    let fill = style.visuals.text_edit_bg_color();
+    let editor_rect = response.rect.expand(style.interact(&response).expansion);
     let background = output
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.contains(position) => {
-                Some(rect)
-            }
+            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect == editor_rect => Some(rect),
             _ => None,
         })
         .expect("source editor background");
@@ -1575,16 +1582,61 @@ fn project_replace_stages_unopened_files_and_keeps_unsaved_text() {
 }
 
 #[test]
-fn settings_search_shows_matching_controls() {
+fn settings_search_and_close_work_without_a_project() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
-    studio.settings = Some(settings::Settings::default());
-    let _ = frame(&ctx, vec![], |ctx| studio.settings(ctx));
+    studio.open_settings(None);
+    let output = frame(&ctx, vec![], |ctx| studio.settings_page(ctx));
+    text_position(&output, "Settings");
+    text_position(&output, "Appearance");
     let output = frame(&ctx, vec![Event::Text("keyboard".into())], |ctx| {
-        studio.settings(ctx)
+        studio.settings_page(ctx)
     });
     text_position(&output, "Keyboard Shortcuts");
     text_position(&output, "Edit Shortcuts");
+    assert!(find_text_position(&output, "Appearance").is_none());
+    let output = frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
+        let command = studio.keyboard(ctx).unwrap();
+        assert_eq!(command, Command::CloseTab);
+        assert!(studio.editor_command(command));
+        studio.welcome(ctx);
+    });
+    text_position(&output, "Welcome to Mosaic Studio");
+    assert!(studio.settings.is_none());
+}
+
+#[test]
+fn settings_cycles_with_file_tabs_and_closing_it_keeps_the_file_open() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = std::path::Path::new("mosaic-project.json");
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    studio.open_settings(None);
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    text_position(&output, "Project Settings");
+    text_position(&output, "Appearance");
+    assert!(!studio.availability(Command::SaveFile).is_enabled());
+    frame(&ctx, vec![key(Key::Tab, Modifiers::CTRL)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(!studio.settings_active());
+    frame(
+        &ctx,
+        vec![key(Key::Tab, Modifiers::CTRL.plus(Modifiers::SHIFT))],
+        |ctx| draw_editor(&mut studio, ctx),
+    );
+    assert!(studio.settings_active());
+    frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(studio.settings.is_none());
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert_eq!(workspace.tabs, [path]);
+    assert_eq!(workspace.active_tab.as_deref(), Some(path));
 }
 
 #[test]

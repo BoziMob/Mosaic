@@ -262,8 +262,9 @@ press **Enter** to run it.
 Preferences
 -----------
 
-Open **View > Settings** to search preferences, choose the appearance,
-change the global advanced-mode preference, or view keyboard assignments.
+Choose **View > Settings**. In the Settings tab, search preferences,
+choose the appearance, change the global advanced-mode preference, or
+view keyboard assignments.
 Shortcut editing is disabled. **Reset Preferences…** restores preference
 defaults while keeping recent projects and per-project workspaces.
 **Clear Recent Projects…** clears only the recent-project list.

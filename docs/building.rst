@@ -412,10 +412,3 @@ Distribution policy
 ``yocto/layers/meta-mosaic-product/conf/distro/mosaic.conf`` defines the shared
 dev and prod policy. Mosaic uses Poky with glibc, systemd for init and device
 management, and journald for logging.
-
-``MOSAIC_APP_LIFECYCLE`` selects the application lifecycle policy:
-
-- ``terminate`` (default) runs one application at a time.
-- ``background`` keeps applications running when you switch between them.
-
-See :doc:`applications` for how each policy affects closing apps and logging out.

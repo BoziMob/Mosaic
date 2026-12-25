@@ -1,29 +1,10 @@
 Application lifecycle
 =====================
 
-Set ``MOSAIC_APP_LIFECYCLE`` in the product distribution configuration
-before :doc:`building`. Both policies start apps on demand. Selecting a
-running app reuses its window. **Delete** in the launcher stops the
-selected app under either policy.
-
-.. list-table::
-   :header-rows: 1
-
-   * - Action
-     - ``terminate`` (default)
-     - ``background`` (comparison)
-   * - Close
-     - Stop the active app
-     - Hide the active app
-   * - Switch apps
-     - Wait for the previous app to exit
-     - Keep the previous app running
-   * - Log out
-     - Stop the active app and lock
-     - Lock and retain running apps
-
-Only ``terminate`` enforces the single-application requirement. With
-``background``, application state remains available after the next unlock.
+Mosaic starts apps on demand and runs one user app at a time. When you
+switch apps, the shell waits for the active app's process group to exit
+before starting the next app. Selecting the running app reuses its window.
+Closing the app or logging out stops it. Background services run independently.
 
 Process states
 --------------

@@ -14,9 +14,9 @@ leaves the session locked. After successful authentication,
 ``WindowController`` requests an unlock through ``WindowControlClient``.
 Weston enforces the lock and reports its state to the shell.
 
-Home returns focus to the launcher. Logout also locks the session.
-The :doc:`application-lifecycle` policy determines whether the application
-process survives either action.
+Home returns focus to the launcher and stops the active application. Logout
+locks the session and stops the active application. See
+:doc:`application-lifecycle` for process handling.
 
 Window activation
 -----------------

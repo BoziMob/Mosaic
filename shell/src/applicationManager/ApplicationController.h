@@ -2,7 +2,6 @@
 
 #include "ApplicationInfo.h"
 #include <optional>
-#include <QMap>
 #include <QObject>
 
 class ApplicationCatalog;
@@ -12,8 +11,6 @@ class ApplicationController : public QObject
         Q_OBJECT
 
 public:
-        enum class Policy { Terminate, Background };
-        Q_ENUM(Policy)
         enum class State { Idle, Starting, Running, Stopping };
         Q_ENUM(State)
         struct ApplicationState
@@ -22,13 +19,9 @@ public:
                 quint64 runId = 0;
         };
 
-        explicit ApplicationController(
-                ApplicationCatalog &catalog,
-                Policy policy = Policy::Terminate,
-                QObject *parent = nullptr);
+        explicit ApplicationController(ApplicationCatalog &catalog, QObject *parent = nullptr);
 
         [[nodiscard]] ApplicationCatalog *catalog() const;
-        [[nodiscard]] Policy policy() const;
         // Unknown IDs return nullopt, registered idle applications return {Idle, 0}
         [[nodiscard]] std::optional<ApplicationState> applicationState(const QString &id) const;
         [[nodiscard]] QString desiredApplicationId() const;
@@ -52,6 +45,7 @@ signals:
 private:
         struct Attempt
         {
+                QString applicationId;
                 State state = State::Starting;
                 quint64 runId = 0;
                 bool startIssued = false;
@@ -60,15 +54,13 @@ private:
         };
 
         bool validateApplication(const QString &id);
-        QMap<QString, Attempt>::iterator findAttemptByRunId(quint64 runId);
+        bool isCurrentAttempt(quint64 runId) const;
         void reconcileAndNotify();
         void reconcile();
         bool dispatchNextProcessRequest();
 
         ApplicationCatalog &applicationCatalog;
-        const Policy lifecyclePolicy;
-        QMap<QString, Attempt> attempts;
+        std::optional<Attempt> attempt;
         QString desiredId;
-        QString foregroundId;
         quint64 lastRunId = 0;
 };

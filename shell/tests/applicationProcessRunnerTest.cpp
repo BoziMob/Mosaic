@@ -66,7 +66,7 @@ private slots:
                 QVERIFY(QFile::exists(childPath));
         }
 
-        void terminateWaitsBeforeStartingNext()
+        void waitsBeforeStartingNext()
         {
                 const auto readyA = directory.filePath("a.ready");
                 const auto readyB = directory.filePath("b.ready");
@@ -104,7 +104,7 @@ private slots:
                                           ApplicationController::State::Idle, 3000);
         }
 
-        void terminateWaitsForHelperAfterMainExits()
+        void waitsForHelperAfterMainExits()
         {
                 const auto readyA = directory.filePath("group-a.ready");
                 const auto readyB = directory.filePath("group-b.ready");
@@ -145,69 +145,25 @@ private slots:
                                           ApplicationController::State::Idle, 3000);
         }
 
-        void backgroundRunsAndCanStopIndependently()
-        {
-                QVERIFY(addApplication("a", "run", directory.filePath("bg-a.ready")));
-                QVERIFY(addApplication("b", "run", directory.filePath("bg-b.ready")));
-                ApplicationCatalog catalog(directory.path());
-                ApplicationController controller(catalog, ApplicationController::Policy::Background);
-                ApplicationProcessRunner runner(controller);
-                controller.requestApplication("a");
-                QVERIFY(waitForFile(directory.filePath("bg-a.ready")));
-                controller.requestApplication("b");
-                QVERIFY(waitForFile(directory.filePath("bg-b.ready")));
-                QCOMPARE(controller.applicationState("a")->state, ApplicationController::State::Running);
-                QVERIFY(controller.requestStop("a"));
-                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("a")->state,
-                                          ApplicationController::State::Idle, 3000);
-                QCOMPARE(controller.applicationState("b")->state, ApplicationController::State::Running);
-                controller.requestStop("b");
-                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("b")->state,
-                                          ApplicationController::State::Idle, 3000);
-        }
-
-        void backgroundCloseAndReselectSameRun()
-        {
-                const auto ready = directory.filePath("reselect.ready");
-                QVERIFY(addApplication("reselect", "run", ready));
-                ApplicationCatalog catalog(directory.path());
-                ApplicationController controller(catalog, ApplicationController::Policy::Background);
-                ApplicationProcessRunner runner(controller);
-                QSignalSpy starts(&controller, &ApplicationController::startRequested);
-                controller.requestApplication("reselect");
-                QVERIFY(waitForFile(ready));
-                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("reselect")->state,
-                                          ApplicationController::State::Running, 3000);
-                const auto runId = controller.applicationState("reselect")->runId;
-                controller.requestClose();
-                QCOMPARE(controller.applicationState("reselect")->state,
-                         ApplicationController::State::Running);
-                controller.requestApplication("reselect");
-                QCOMPARE(controller.applicationState("reselect")->runId, runId);
-                QCOMPARE(starts.count(), 1);
-                controller.requestStop("reselect");
-                QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("reselect")->state,
-                                          ApplicationController::State::Idle, 3000);
-        }
-
-        void crashIsReportedAndOtherRunSurvives()
+        void crashIsReportedAndAnotherApplicationCanStart()
         {
                 QVERIFY(addApplication("crash", "crash", directory.filePath("crash.ready")));
                 QVERIFY(addApplication("healthy", "run", directory.filePath("healthy.ready")));
                 ApplicationCatalog catalog(directory.path());
-                ApplicationController controller(catalog, ApplicationController::Policy::Background);
+                ApplicationController controller(catalog);
                 ApplicationProcessRunner runner(controller);
                 QSignalSpy errors(&controller, &ApplicationController::errorOccurred);
-                controller.requestApplication("healthy");
-                QVERIFY(waitForFile(directory.filePath("healthy.ready")));
                 controller.requestApplication("crash");
                 QVERIFY(waitForFile(directory.filePath("crash.ready")));
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("crash")->state,
                                           ApplicationController::State::Idle, 3000);
                 QCOMPARE(errors.count(), 1);
+                QVERIFY(controller.foregroundApplicationId().isEmpty());
+                controller.requestApplication("healthy");
+                QVERIFY(waitForFile(directory.filePath("healthy.ready")));
                 QCOMPARE(controller.applicationState("healthy")->state,
                          ApplicationController::State::Running);
-                controller.requestStop("healthy");
+                controller.requestClose();
                 QTRY_COMPARE_WITH_TIMEOUT(controller.applicationState("healthy")->state,
                                           ApplicationController::State::Idle, 3000);
         }

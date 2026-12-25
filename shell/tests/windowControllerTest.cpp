@@ -281,8 +281,7 @@ private slots:
                 Authentication backend;
                 SessionController session(backend);
                 ApplicationCatalog catalog(directory.path());
-                ApplicationController
-                        applications(catalog, ApplicationController::Policy::Background);
+                ApplicationController applications(catalog);
                 Client client;
                 WindowController controller(session, applications, client, 20);
                 QSignalSpy stops(&applications, &ApplicationController::stopRequested);
@@ -333,8 +332,7 @@ private slots:
                 Authentication backend;
                 SessionController session(backend);
                 ApplicationCatalog catalog(directory.path());
-                ApplicationController
-                        applications(catalog, ApplicationController::Policy::Background);
+                ApplicationController applications(catalog);
                 Client client;
                 WindowController controller(session, applications, client);
                 emit client.modeChanged(Client::Mode::Managed);
@@ -373,23 +371,12 @@ private slots:
                 }
         }
 
-        void applicationLifecycle_data()
-        {
-                QTest::addColumn<bool>("background");
-                QTest::newRow("terminate") << false;
-                QTest::newRow("background") << true;
-        }
-
         void applicationLifecycle()
         {
-                QFETCH(bool, background);
                 Authentication backend;
                 SessionController session(backend);
                 ApplicationCatalog catalog(directory.path());
-                ApplicationController applications(
-                        catalog,
-                        background ? ApplicationController::Policy::Background
-                                   : ApplicationController::Policy::Terminate);
+                ApplicationController applications(catalog);
                 Client client;
                 WindowController controller(session, applications, client);
                 QSignalSpy starts(&applications, &ApplicationController::startRequested);
@@ -421,28 +408,22 @@ private slots:
                 QCOMPARE(client.calls.size(), count);
                 emit client.homeRequested();
                 QCOMPARE(client.calls.last().action, Client::Action::Shell);
-                QCOMPARE(stops.count(), background ? 0 : 1);
+                QCOMPARE(stops.count(), 1);
                 QVERIFY(controller.isApplicationVisible());
                 client.complete();
                 QVERIFY(!controller.isApplicationVisible());
-                if (!background) {
-                        applications.reportFinished(run);
-                        QCOMPARE(client.calls.last().action, Client::Action::Unregister);
-                        client.complete();
-                }
+                applications.reportFinished(run);
+                QCOMPARE(client.calls.last().action, Client::Action::Unregister);
+                client.complete();
                 QVERIFY(controller.requestApplication("a"));
-                QCOMPARE(starts.count(), background ? 1 : 2);
-                if (background) {
-                        QCOMPARE(applications.applicationState("a")->runId, run);
-                } else {
-                        const auto next = applications.applicationState("a")->runId;
-                        QVERIFY(next != run);
-                        run = next;
-                        applications.reportStarted(run);
-                        controller.reportProcessStarted(run, 102);
-                        client.complete();
-                        emit client.applicationWindowChanged(run, Client::WindowState::Ready);
-                }
+                QCOMPARE(starts.count(), 2);
+                const auto next = applications.applicationState("a")->runId;
+                QVERIFY(next != run);
+                run = next;
+                applications.reportStarted(run);
+                controller.reportProcessStarted(run, 102);
+                client.complete();
+                emit client.applicationWindowChanged(run, Client::WindowState::Ready);
                 QCOMPARE(client.calls.last().action, Client::Action::Activate);
                 QVERIFY(!controller.isApplicationVisible());
                 client.complete();

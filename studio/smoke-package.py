@@ -21,6 +21,7 @@ def main():
                  framework / "docs/mosaic-logo.jpg"):
         if not path.is_file():
             sys.exit(f"missing packaged file: {path}")
+    release = (framework / "MOSAIC_RELEASE").read_text().strip()
     env = dict(os.environ)
     env.pop("MOSAIC_ROOT", None)
 
@@ -33,10 +34,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mosaic-onboarding-") as directory:
         root = Path(directory)
         version = run(str(binary), "--version", cwd=root).strip()
-        if version != "mosaic " + (framework / "MOSAIC_RELEASE").read_text().strip():
+        if version != "mosaic-cli " + release:
             raise RuntimeError(f"CLI version disagrees with packaged release: {version}")
         studio_version = run(str(studio), "--version", cwd=root).strip()
-        if studio_version != "mosaic-studio " + (framework / "MOSAIC_RELEASE").read_text().strip():
+        if studio_version != "mosaic-studio " + release:
             raise RuntimeError(f"Studio version disagrees with packaged release: {studio_version}")
         print(version)
         run(str(binary), "validate", cwd=root)
@@ -51,7 +52,7 @@ def main():
                 args.append("--hello-world")
             run(*args, cwd=root)
             pin = json.loads((root / name / "mosaic-project.json").read_text())["mosaic_version"]
-            if pin != (framework / "MOSAIC_RELEASE").read_text().strip():
+            if pin != release:
                 raise RuntimeError(f"new project has incorrect release pin: {pin}")
             for profile in ("dev", "prod"):
                 json.loads(run(str(binary), "project", "validate", name,

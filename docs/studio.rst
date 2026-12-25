@@ -358,9 +358,11 @@ Use the terminals
 -----------------
 
 In **Details**, select **Host Terminal** or **Builder Terminal**, then
-choose **Start Shell**. Enter a line with **Enter** or **Send**. **Interrupt**
-sends Ctrl+C and **EOF** sends Ctrl+D. Select text in the output to copy it.
-These terminal tabs show a plain-text transcript and accept line input.
+choose **Start Shell**. Type directly at the prompt. The terminal displays
+formatted output and supports the shell's keyboard shortcuts, including its
+arrow-key history and editing controls. Press Ctrl+C to interrupt a command
+or Ctrl+D at an empty prompt to send end-of-file. Scroll up to review earlier
+output, or drag to select text for copying.
 
 The host shell opens in the project directory and uses ``$SHELL`` or
 ``/bin/sh``. It works without Docker. The builder shell requires a local Docker
@@ -372,8 +374,7 @@ image in the project's local Compose override to use another compatible image.
 The builder mounts the project read-only at ``/project`` and sources
 ``setup-build-env`` in the build volume for the selected profile. The shell
 can use project-specific configuration and generated layers from earlier CLI
-builds in that volume. Use **Stop Shell** to release the build lock before
-starting a CLI build or clean. Switching tabs keeps both shells running.
-Closing the project or quitting Studio stops them.
-Stop the Builder Terminal before starting a Studio build or cleanup. The
-terminal holds the project build lock while it is running.
+builds in that volume. The builder terminal holds the project build lock while
+it is running. Use **Stop Shell** before starting a build or cleanup from
+Studio or the CLI. Switching tabs keeps both shells running. Closing the
+project or quitting Studio stops them.

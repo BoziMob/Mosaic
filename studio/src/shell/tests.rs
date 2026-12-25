@@ -411,6 +411,10 @@ fn tools_menu_opens_devices_without_a_project() {
 fn status_shows_progress_and_cancels_with_details_closed() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
+    let idle = frame(&ctx, vec![], |ctx| {
+        studio.status(ctx);
+    });
+    assert!(find_text_position(&idle, "Cancel").is_none());
     let Some(Effect::PickProject { request }) = studio.core.execute(Command::ValidateProject)
     else {
         panic!("expected picker");
@@ -431,6 +435,10 @@ fn status_shows_progress_and_cancels_with_details_closed() {
         studio.core.state().result,
         Some(ValidationResult::Cancelled)
     );
+    let cancelled = frame(&ctx, vec![], |ctx| {
+        studio.status(ctx);
+    });
+    assert!(find_text_position(&cancelled, "Cancel").is_none());
 }
 
 fn shortcut(

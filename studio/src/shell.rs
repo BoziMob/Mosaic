@@ -469,7 +469,9 @@ impl Studio {
                 }
                 ui.separator();
                 ui.label("Tasks");
-                if self.command_button(ui, Command::Cancel, "Cancel") {
+                if self.availability(Command::Cancel).is_enabled()
+                    && self.command_button(ui, Command::Cancel, "Cancel")
+                {
                     chosen = Some(Command::Cancel);
                 }
                 if let Some(project) = &self.core.state().project {

@@ -1787,7 +1787,17 @@ fn welcome_upgrades_older_projects_only_after_confirmation() {
     let current: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(current["mosaic_version"], VERSION);
+    assert_eq!(current["version"], document["version"]);
     assert_eq!(studio.core.state().project.as_ref().unwrap().name, "Demo");
+    workspace::open_tab(
+        studio.core.workspace_mut().unwrap(),
+        std::path::Path::new("mosaic-project.json"),
+    );
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Project version");
+    text_position(&output, document["version"].as_str().unwrap());
+    text_position(&output, "Mosaic release");
+    text_position(&output, VERSION);
 }
 
 #[test]

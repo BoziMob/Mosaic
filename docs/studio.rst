@@ -151,11 +151,20 @@ memory until you save them.
 Validate a project
 ------------------
 
-Choose **File > Validate Project…** or press **Cmd+O** on macOS or **Ctrl+O**
-on Linux. Select a ``mosaic-project.json`` file to run a standalone check using
-the default development profile. Read the result
-under **Project Validation**. A successful check displays the project name
-and path. A failed check displays the path and diagnostic.
+Opening a project automatically validates it using the restored workspace
+selection. Read the result in **Details > Validation**. If Details was hidden
+when the workspace was saved, use **Details** in the status bar to show it.
+An invalid project can fail to open before the workspace appears. In that
+case, review the error on Welcome. To validate the open project again, choose
+**File > Validate Project**, press **Cmd+O** on macOS or **Ctrl+O** on Linux,
+or use the validation button in **Details > Validation**. Studio reveals the
+Validation tab and saves open drafts before checking the current project with
+its selected profile, variant and targets.
+
+When no project is open, **Validate Project** prompts for a
+``mosaic-project.json`` file and runs a standalone check using the default
+development profile. A successful check displays the project name and path.
+A failed check displays the path and diagnostic.
 
 While validation runs, use **Cancel** in the task status bar to end the check.
 Studio shows **Validation cancelled** and makes **Validate Project** available

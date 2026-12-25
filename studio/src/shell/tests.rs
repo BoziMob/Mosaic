@@ -284,6 +284,31 @@ fn validating_an_open_project_reveals_details_and_uses_the_current_project() {
 }
 
 #[test]
+fn validation_tab_can_validate_the_current_project() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let validate = text_position(&output, "Validate Project");
+    click(&ctx, validate, |ctx| studio.workspace(ctx));
+    assert_eq!(studio.pending_command.take(), Some(Command::ValidateProject));
+    assert!(studio.build_command(Command::ValidateProject));
+    studio.advance_build();
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Validating project");
+    click(&ctx, text_position(&output, "Validate Project"), |ctx| {
+        studio.workspace(ctx)
+    });
+    assert_eq!(studio.pending_command.take(), None);
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Valid project");
+}
+
+#[test]
 fn tools_menu_opens_devices_without_a_project() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);

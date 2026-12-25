@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use studio_core::{
-    Command, Workspace,
+    Command, TaskStatus, Workspace,
     terminal::{Input, Session, Shell, Status},
 };
 
@@ -23,6 +23,7 @@ enum Tab {
 
 pub(super) enum DetailsAction {
     Minimize,
+    Validate,
     Build(BuildPanelAction),
 }
 
@@ -134,12 +135,31 @@ impl Terminals {
                     .map(DetailsAction::Build);
             }
             Tab::Validation => {
+                let mut validate = false;
                 egui::ScrollArea::vertical()
                     .show(ui, |ui| {
                         ui.heading("Project Validation");
-                        validation_result(ui, validation);
+                        ui.horizontal(|ui| {
+                            validate = ui
+                                .add_enabled(
+                                    operations_available
+                                        && core.availability(Command::ValidateProject).is_enabled(),
+                                    egui::Button::new("Validate Project"),
+                                )
+                                .clicked();
+                            if let Some(TaskStatus::Running { progress, .. }) = &core.state().task {
+                                ui.spinner();
+                                ui.label(progress);
+                            }
+                        });
+                        if validation.is_some() || core.state().task.is_none() {
+                            validation_result(ui, validation);
+                        }
                     })
-                    .inner
+                    .inner;
+                if validate {
+                    return Some(DetailsAction::Validate);
+                }
             }
             Tab::Host => self
                 .host

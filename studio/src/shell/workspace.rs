@@ -177,6 +177,9 @@ impl Studio {
                 self.core.execute(Command::ToggleDetails);
                 ctx.request_repaint();
             }
+            Some(DetailsAction::Validate) => {
+                toolbar_command = Some(Command::ValidateProject);
+            }
             Some(DetailsAction::Build(BuildPanelAction::OpenLog(id))) => {
                 self.core.open_build_log(id)
             }

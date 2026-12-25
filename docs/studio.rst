@@ -82,8 +82,8 @@ package layout used by CI from already built release executables.
 
    bash studio/package-release.sh target/release dist
 
-The packaging script requires Git and tar, plus ``hdiutil``, ``sips`` and
-``iconutil`` on macOS. The onboarding smoke check also requires Python 3.
+The packaging script requires Git and tar, plus ``hdiutil`` and ``sips``
+on macOS. The onboarding smoke check also requires Python 3.
 It packages pinned framework sources and generated JSON schemas, without
 running Docker or Yocto. There is no automatic framework update or release
 publication step.

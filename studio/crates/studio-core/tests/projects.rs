@@ -23,7 +23,7 @@ fn settle(core: &mut Core, wake: &mpsc::Receiver<()>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         core.drain();
-        if !core.state().busy {
+        if !core.state().busy && core.state().task.is_none() {
             break;
         }
         wake.recv_timeout(deadline.saturating_duration_since(Instant::now()))

@@ -1,4 +1,4 @@
-use super::{AUTHORS, ORANGE, Studio, VERSION};
+use super::{AUTHORS, ORANGE, Studio, VERSION, forms::DialogForm};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use std::{
     path::PathBuf,
@@ -19,7 +19,7 @@ pub(super) struct Creation {
     location: String,
     picked_path: Option<PathBuf>,
     example: bool,
-    focused: bool,
+    form: DialogForm,
     submitted: bool,
 }
 
@@ -34,7 +34,7 @@ impl Creation {
             location: String::new(),
             picked_path: None,
             example,
-            focused: false,
+            form: DialogForm::default(),
             submitted: false,
         }
     }
@@ -219,19 +219,19 @@ impl Studio {
                     }
                     ui.add_enabled_ui(!picking && !submitting, |ui| {
                         let name = ui.label("Project name");
-                        let input = ui
-                            .add(
+                        creation
+                            .form
+                            .text_edit(
+                                ui,
                                 egui::TextEdit::singleline(&mut creation.name)
                                     .desired_width(f32::INFINITY),
                             )
                             .labelled_by(name.id);
-                        if !creation.focused {
-                            input.request_focus();
-                            creation.focused = true;
-                        }
                         let location = ui.label("Location");
-                        if ui
-                            .add(
+                        if creation
+                            .form
+                            .text_edit(
+                                ui,
                                 egui::TextEdit::singleline(&mut creation.location)
                                     .hint_text("/path/to/project")
                                     .desired_width(f32::INFINITY),

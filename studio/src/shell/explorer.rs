@@ -1,4 +1,5 @@
 use super::{
+    forms::DialogForm,
     icons::{self, Icon},
     managed::Request,
     workspace::open_tab,
@@ -606,10 +607,10 @@ impl Tree<'_> {
                         .add_enabled(can_rename, egui::Button::new("Rename…"))
                         .clicked()
                     {
-                        *self.prompt = Some(Prompt::Rename {
+                        *self.prompt = Some(Prompt::new(FileOperation::Rename {
                             path: path.to_owned(),
                             name: file_name(path),
-                        });
+                        }));
                         ui.close();
                     }
                     let delete = if directory {
@@ -621,10 +622,10 @@ impl Tree<'_> {
                         .add_enabled(can_delete, egui::Button::new(delete))
                         .clicked()
                     {
-                        *self.prompt = Some(Prompt::Delete {
+                        *self.prompt = Some(Prompt::new(FileOperation::Delete {
                             path: path.to_owned(),
                             directory,
-                        });
+                        }));
                         ui.close();
                     }
                 });
@@ -690,12 +691,11 @@ fn view_name(view: ExplorerView) -> &'static str {
 fn creation_menu(ui: &mut egui::Ui, path: &Path, prompt: &mut Option<Prompt>) {
     for (directory, label) in [(false, "New File…"), (true, "New Folder…")] {
         if ui.button(label).clicked() {
-            *prompt = Some(Prompt::Create {
+            *prompt = Some(Prompt::new(FileOperation::Create {
                 parent: path.to_owned(),
                 name: String::new(),
                 directory,
-                focus_name: true,
-            });
+            }));
             ui.close();
         }
     }
@@ -709,12 +709,16 @@ fn receive<T>(pending: &Receiver<Result<T, String>>) -> Option<Result<T, String>
     }
 }
 
-enum Prompt {
+struct Prompt {
+    operation: FileOperation,
+    form: DialogForm,
+}
+
+enum FileOperation {
     Create {
         parent: PathBuf,
         name: String,
         directory: bool,
-        focus_name: bool,
     },
     Rename {
         path: PathBuf,
@@ -727,21 +731,26 @@ enum Prompt {
 }
 
 impl Prompt {
+    fn new(operation: FileOperation) -> Self {
+        Self {
+            operation,
+            form: DialogForm::default(),
+        }
+    }
+
     fn show(&mut self, ctx: &egui::Context, busy: bool) -> (bool, Option<FileChange>) {
         let modal = egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
             ui.set_min_width(260.0_f32);
-            let (action, change) = match self {
-                Self::Create {
+            let (action, change) = match &mut self.operation {
+                FileOperation::Create {
                     parent,
                     name,
                     directory,
-                    focus_name,
                 } => {
-                    ui.heading(if *directory { "New Folder" } else { "New File" });
-                    let response = ui.text_edit_singleline(name);
-                    if std::mem::take(focus_name) {
-                        response.request_focus();
-                    }
+                    let title = ui.heading(if *directory { "New Folder" } else { "New File" });
+                    self.form
+                        .text_edit(ui, egui::TextEdit::singleline(name))
+                        .labelled_by(title.id);
                     let change = valid_name(name).then(|| {
                         if *directory {
                             FileChange::NewDirectory(parent.join(name))
@@ -751,10 +760,12 @@ impl Prompt {
                     });
                     ("Create", change)
                 }
-                Self::Rename { path, name } => {
-                    ui.heading("Rename");
+                FileOperation::Rename { path, name } => {
+                    let title = ui.heading("Rename");
                     ui.label(path.display().to_string());
-                    ui.text_edit_singleline(name);
+                    self.form
+                        .text_edit(ui, egui::TextEdit::singleline(name))
+                        .labelled_by(title.id);
                     let change = (valid_name(name)
                         && path.file_name().is_none_or(|file| file != name.as_str()))
                     .then(|| FileChange::Rename {
@@ -763,7 +774,7 @@ impl Prompt {
                     });
                     ("Rename", change)
                 }
-                Self::Delete { path, directory } => {
+                FileOperation::Delete { path, directory } => {
                     ui.heading(if *directory {
                         "Delete Empty Folder?"
                     } else {
@@ -802,18 +813,19 @@ mod tests {
     fn new_file_and_folder_accept_immediate_typing() {
         for directory in [false, true] {
             let ctx = egui::Context::default();
-            let mut prompt = Prompt::Create {
+            let mut prompt = Prompt::new(FileOperation::Create {
                 parent: PathBuf::new(),
                 name: String::new(),
                 directory,
-                focus_name: true,
-            };
+            });
             let mut draw = |ctx: &egui::Context| {
                 prompt.show(ctx, false);
             };
             super::super::tests::frame(&ctx, vec![], &mut draw);
             super::super::tests::frame(&ctx, vec![egui::Event::Text("board".into())], draw);
-            assert!(matches!(prompt, Prompt::Create { name, .. } if name == "board"));
+            assert!(
+                matches!(prompt.operation, FileOperation::Create { name, .. } if name == "board")
+            );
         }
     }
 

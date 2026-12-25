@@ -1,5 +1,6 @@
 //! Dialogs for reversible bundle and hardware operations.
 
+use super::forms::DialogForm;
 use eframe::egui;
 use std::path::PathBuf;
 use studio_core::{BundleTemplate, ConfigurationChange, Core, ServiceTemplate, custom_layer_path};
@@ -31,6 +32,7 @@ struct Dialog {
     name: String,
     extra: String,
     template: usize,
+    form: DialogForm,
 }
 
 impl Managed {
@@ -48,6 +50,7 @@ impl Managed {
             name: String::new(),
             extra: String::new(),
             template: 0,
+            form: DialogForm::default(),
         });
     }
 
@@ -73,7 +76,7 @@ impl Managed {
                 }
                 Request::CreateBundle => {
                     ui.heading("New Bundle");
-                    field(ui, "Bundle ID", &mut dialog.name);
+                    field(&mut dialog.form, ui, "Bundle ID", &mut dialog.name);
                     choices(
                         ui,
                         &mut dialog.template,
@@ -84,25 +87,26 @@ impl Managed {
                 Request::Adopt => {
                     ui.heading("Generate Manifest");
                     ui.label("Use an existing directory under apps.");
-                    field(ui, "Bundle folder", &mut dialog.name);
-                    ui.label("Optional metadata overrides (JSON object)");
-                    ui.text_edit_multiline(&mut dialog.extra);
+                    field(&mut dialog.form, ui, "Bundle folder", &mut dialog.name);
+                    let label = ui.label("Optional metadata overrides (JSON object)");
+                    dialog.form.text_edit(ui, egui::TextEdit::multiline(&mut dialog.extra))
+                        .labelled_by(label.id);
                     ("Generate Manifest", "Generate")
                 }
                 Request::AddService(bundle) => {
                     ui.heading(format!("Add Service ({bundle})"));
-                    field(ui, "Service ID", &mut dialog.name);
+                    field(&mut dialog.form, ui, "Service ID", &mut dialog.name);
                     choices(
                         ui,
                         &mut dialog.template,
                         &["Rust", "C++", "Qt Core", "Python"],
                     );
-                    field(ui, "Existing systemd unit file", &mut dialog.extra);
+                    field(&mut dialog.form, ui, "Existing systemd unit file", &mut dialog.extra);
                     ("Add Service", "Add")
                 }
                 Request::RenameBundle(id) => {
                     ui.heading(format!("Rename Bundle ({id})"));
-                    field(ui, "New bundle ID", &mut dialog.name);
+                    field(&mut dialog.form, ui, "New bundle ID", &mut dialog.name);
                     ("Rename", "Rename")
                 }
                 Request::RemoveBundle(id) => {
@@ -114,7 +118,7 @@ impl Managed {
                 }
                 Request::RenameService(bundle, id) => {
                     ui.heading(format!("Rename Service ({bundle} / {id})"));
-                    field(ui, "New service ID", &mut dialog.name);
+                    field(&mut dialog.form, ui, "New service ID", &mut dialog.name);
                     ("Rename", "Rename")
                 }
                 Request::RemoveService(bundle, id) => {
@@ -132,7 +136,8 @@ impl Managed {
                 Request::CreateLayer => {
                     ui.heading("Create Custom Layer");
                     let label = ui.label("Layer name");
-                    ui.add(
+                    dialog.form.text_edit(
+                        ui,
                         egui::TextEdit::singleline(&mut dialog.name)
                             .id(egui::Id::new("custom-layer-name")),
                     )
@@ -186,8 +191,8 @@ impl Managed {
                                 }
                             }
                         });
-                    field(ui, "Target name", &mut dialog.name);
-                    field(ui, "Yocto machine", &mut dialog.extra);
+                    field(&mut dialog.form, ui, "Target name", &mut dialog.name);
+                    field(&mut dialog.form, ui, "Yocto machine", &mut dialog.extra);
                     ("Add Target", "Add")
                 }
             };
@@ -285,9 +290,10 @@ impl Dialog {
     }
 }
 
-fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
-    ui.label(label);
-    ui.text_edit_singleline(value);
+fn field(form: &mut DialogForm, ui: &mut egui::Ui, label: &str, value: &mut String) {
+    let label = ui.label(label);
+    form.text_edit(ui, egui::TextEdit::singleline(value))
+        .labelled_by(label.id);
 }
 
 fn choices(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) {
@@ -299,4 +305,54 @@ fn choices(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) {
                 ui.selectable_value(selected, index, *option);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::tests::{frame, test_studio};
+
+    #[test]
+    fn managed_dialogs_focus_the_first_text_input_once() {
+        for request in [
+            Request::CreateBundle,
+            Request::Adopt,
+            Request::AddService("bundle".into()),
+            Request::RenameBundle("bundle".into()),
+            Request::RenameService("bundle".into(), "service".into()),
+            Request::CreateLayer,
+            Request::AddTarget,
+        ] {
+            let ctx = egui::Context::default();
+            let (mut studio, _dir) = test_studio(&ctx);
+            let mut managed = Managed::default();
+            let add_target = matches!(request, Request::AddTarget);
+            managed.open(request, &mut studio.core);
+
+            let mut draw = |ctx: &egui::Context| managed.show(ctx, &mut studio.core);
+            frame(&ctx, vec![], &mut draw);
+            frame(&ctx, vec![egui::Event::Text("board".into())], &mut draw);
+
+            if add_target {
+                let first = ctx.memory(|memory| memory.focused()).unwrap();
+                frame(
+                    &ctx,
+                    vec![egui::Event::Key {
+                        key: egui::Key::Tab,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    &mut draw,
+                );
+                assert_ne!(ctx.memory(|memory| memory.focused()), Some(first));
+                frame(&ctx, vec![egui::Event::Text("my-machine".into())], draw);
+            }
+
+            let dialog = managed.dialog.unwrap();
+            assert_eq!(dialog.name, "board");
+            assert_eq!(dialog.extra, if add_target { "my-machine" } else { "" });
+        }
+    }
 }

@@ -814,20 +814,44 @@ fn string_field(
 }
 
 pub(super) fn form_text_edit(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
-    ui.scope(|ui| {
-        let (fill, border) = if ui.visuals().dark_mode {
-            (40, 116)
-        } else {
-            (248, 135)
-        };
-        let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(border));
-        let widgets = &mut ui.visuals_mut().widgets;
-        widgets.inactive.bg_stroke = stroke;
-        widgets.hovered.bg_stroke = stroke;
-        widgets.active.bg_stroke = stroke;
-        ui.add(edit.background_color(egui::Color32::from_gray(fill)))
-    })
-    .inner
+    let style = ui.style().clone();
+    let (fill, border) = if style.visuals.dark_mode {
+        (40, 116)
+    } else {
+        (248, 135)
+    };
+    let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(border));
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.bg_stroke = stroke;
+    widgets.hovered.bg_stroke = stroke;
+    widgets.active.bg_stroke = stroke;
+    let response = ui.add(edit.background_color(egui::Color32::from_gray(fill)));
+    ui.set_style(style);
+    response
+}
+
+#[derive(Default)]
+pub(super) struct DialogForm {
+    initial_focus_set: bool,
+}
+
+impl DialogForm {
+    pub(super) fn text_edit(
+        &mut self,
+        ui: &mut egui::Ui,
+        edit: egui::TextEdit<'_>,
+    ) -> egui::Response {
+        let response = form_text_edit(ui, edit);
+        // Egui disables an area's contents during its initial sizing pass.
+        if !self.initial_focus_set
+            && (response.enabled() || ui.is_sizing_pass())
+            && response.sense.is_focusable()
+        {
+            response.request_focus();
+            self.initial_focus_set = true;
+        }
+        response
+    }
 }
 
 fn bool_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {

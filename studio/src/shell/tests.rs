@@ -2184,7 +2184,6 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
     frame(&ctx, vec![], &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     text_position(&output, "layers/meta-<name>");
-    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("custom-layer-name")));
     let output = frame(&ctx, vec![Event::Text("meta-board".into())], &mut draw);
     text_position(&output, "layers/meta-meta-board");
 

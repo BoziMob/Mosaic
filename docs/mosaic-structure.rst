@@ -95,9 +95,8 @@ want to change.
 Switching applications
 ----------------------
 
-With the default ``terminate`` policy, the shell waits for A's process
-group to exit before starting B. Starting a process and displaying its
-window are separate steps.
+The shell waits for A's process group to exit before starting B.
+Starting a process and displaying its window are separate steps.
 
 .. figure:: diagrams/switching.svg
    :width: 100%
@@ -105,5 +104,4 @@ window are separate steps.
 
    Successful switch from A to B. Registration and window creation can overlap.
 
-See :doc:`application-lifecycle` for process states, failure handling and
-the ``background`` comparison policy.
+See :doc:`application-lifecycle` for process states and failure handling.

@@ -70,10 +70,10 @@ assuming that removing an explicit package removes it from the image.
 Reference device
 ----------------
 
-Use the STM32MP135F-DK with 512 MiB RAM, ``terminate``, a test application
-and its notification-enabled background service. Record the image revision, profile, resolution,
-workload, startup time and idle CPU usage. Verify boot, touch, keyboard,
-failed and successful login, and logout.
+Use the STM32MP135F-DK with 512 MiB RAM, a test application and its
+notification-enabled background service. Record the image revision, profile,
+resolution, workload, startup time and idle CPU usage. Verify boot, touch,
+keyboard, failed and successful login, and logout.
 
 * **Recovery** — crash the active test app. Check that the launcher returns,
   the shell and background service retain their PIDs, a new alert appears

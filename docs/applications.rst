@@ -23,17 +23,11 @@ Application lifecycle
 ---------------------
 
 After unlocking, tap an application or select it and press **Enter**.
-Use **Close** in the top bar or **Super+Home** to return to the launcher.
-Choose **Log out** or press **Super+L** to lock the session. If the active
-app crashes, you can reopen it from the launcher.
-
-Each app has at most one running instance. Set ``MOSAIC_APP_LIFECYCLE`` at
-:doc:`build time <building>` to control what happens when you return to the
-launcher, switch apps or log out.
-The default (``terminate``) stops the active app first. With ``background``,
-apps keep running even after logout. Reopening an app reuses its process
-and windows. Press **Delete** in the launcher to stop the selected app in
-either mode.
+Use **Close** in the top bar or **Super+Home** to stop the app and return to
+the launcher. Press **Delete** in the launcher to stop the selected app.
+Choose **Log out** or press **Super+L** to stop the app and lock the session.
+If the active app crashes, you can reopen it from the launcher. See
+:doc:`application-lifecycle` for how the shell switches between apps.
 
 Each application starts in its own process group. Keep application helpers in
 that group so Mosaic can stop them with the application. Use a systemd service

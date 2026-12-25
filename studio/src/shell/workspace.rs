@@ -190,7 +190,8 @@ impl Studio {
             }
         }
 
-        let editor_frame = egui::Frame::central_panel(&style).fill(style.visuals.extreme_bg_color);
+        let editor_frame =
+            egui::Frame::central_panel(&style).fill(style.visuals.text_edit_bg_color());
         if (project_settings_opened || file_opened)
             && let Some(settings) = &mut self.settings
             && settings.active

@@ -644,7 +644,11 @@ fn clicking_outside_palette_dismisses_without_a_command() {
 
 #[test]
 fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
-    for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+    let dark = egui::Visuals {
+        text_edit_bg_color: Some(Color32::from_gray(24)),
+        ..egui::Visuals::dark()
+    };
+    for visuals in [egui::Visuals::light(), dark] {
         let ctx = egui::Context::default();
         ctx.set_visuals(visuals);
         let (mut studio, dir) = test_studio(&ctx);
@@ -670,10 +674,11 @@ fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
 
         let editor_position = text_position(&output, "Open Project Settings");
         let visuals = &ctx.style().visuals;
-        assert_ne!(visuals.extreme_bg_color, visuals.panel_fill);
+        let editor_fill = visuals.text_edit_bg_color();
+        assert_ne!(editor_fill, visuals.panel_fill);
         assert!(output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.rect.contains(editor_position) && rect.fill == visuals.extreme_bg_color)
+                if rect.rect.contains(editor_position) && rect.fill == editor_fill)
         }));
         assert!(panel.rect.contains(text_position(&output, "Build Image")));
         let ellipsis = egui::pos2(panel.rect.right() - 24.0, panel.rect.center().y);

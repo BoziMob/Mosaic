@@ -52,13 +52,24 @@ impl Editor {
         if rows.is_empty() {
             return false;
         }
-        ui.heading("Keyboard Shortcuts");
-        if ui
-            .add_enabled(writable, egui::Button::new("Reset All Shortcuts"))
-            .clicked()
-        {
-            self.dialog = Some(Dialog::ResetAll);
-        }
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if ui
+                    .add_enabled(writable, egui::Button::new("Reset All Shortcuts"))
+                    .clicked()
+                {
+                    self.dialog = Some(Dialog::ResetAll);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new("Keyboard Shortcuts").heading())
+                            .wrap(),
+                    );
+                });
+            },
+        );
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
@@ -67,39 +78,48 @@ impl Editor {
         let mut remove = None;
         for (target, bindings) in rows {
             ui.push_id(target.id(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(target.title());
-                    if ui.add_enabled(writable, egui::Button::new("Add")).clicked() {
-                        self.dialog = Some(Dialog::Bind {
-                            target,
-                            index: None,
-                            candidate: None,
-                            error: None,
-                            recording: true,
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let conflicts = overrides.contains_key(target.id()) && {
+                            let mut defaults = overrides.clone();
+                            defaults.remove(target.id());
+                            keybindings::bindings(&defaults, target)
+                                .iter()
+                                .any(|binding| conflict(&defaults, target, None, binding).is_some())
+                        };
+                        if ui
+                            .add_enabled(
+                                writable && overrides.contains_key(target.id()) && !conflicts,
+                                egui::Button::new("Reset"),
+                            )
+                            .on_disabled_hover_text(if conflicts {
+                                "A default shortcut is assigned elsewhere"
+                            } else {
+                                "Uses the default shortcuts"
+                            })
+                            .clicked()
+                        {
+                            reset = Some(target);
+                        }
+                        if ui.add_enabled(writable, egui::Button::new("Add")).clicked() {
+                            self.dialog = Some(Dialog::Bind {
+                                target,
+                                index: None,
+                                candidate: None,
+                                error: None,
+                                recording: true,
+                            });
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(target.title()).strong())
+                                    .wrap(),
+                            );
                         });
-                    }
-                    let conflicts = overrides.contains_key(target.id()) && {
-                        let mut defaults = overrides.clone();
-                        defaults.remove(target.id());
-                        keybindings::bindings(&defaults, target)
-                            .iter()
-                            .any(|binding| conflict(&defaults, target, None, binding).is_some())
-                    };
-                    if ui
-                        .add_enabled(
-                            writable && overrides.contains_key(target.id()) && !conflicts,
-                            egui::Button::new("Reset"),
-                        )
-                        .on_disabled_hover_text(if conflicts {
-                            "A default shortcut is assigned elsewhere"
-                        } else {
-                            "Uses the default shortcuts"
-                        })
-                        .clicked()
-                    {
-                        reset = Some(target);
-                    }
-                });
+                    },
+                );
                 if bindings.is_empty() {
                     ui.weak("Unassigned");
                 }

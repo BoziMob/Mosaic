@@ -1750,7 +1750,11 @@ fn settings_record_and_reassign_shortcuts() {
         &mut draw_frame,
     );
     text_position(&output, "Unassigned");
-    click(&ctx, text_position(&output, "Add"), &mut draw_frame);
+    let add = text_position(&output, "Add");
+    let reset = text_position(&output, "Reset");
+    assert!(text_position(&output, "Toggle Theme").x < add.x);
+    assert!(add.x > 800.0 && add.x < reset.x);
+    click(&ctx, add, &mut draw_frame);
     frame(&ctx, vec![], &mut draw_frame);
     let output = frame(&ctx, vec![key(Key::N, Modifiers::COMMAND)], &mut draw_frame);
     text_position(&output, "Already assigned to New Project");

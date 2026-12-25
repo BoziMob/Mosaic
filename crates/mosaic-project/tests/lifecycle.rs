@@ -1,4 +1,6 @@
-use mosaic_project::{Selection, Template, create, open, upgrade};
+use mosaic_project::{
+    RELEASE, ReleaseMismatch, Selection, Template, create, open, upgrade, upgrade_from,
+};
 use std::fs;
 
 #[test]
@@ -44,7 +46,18 @@ fn upgrade_only_changes_supported_pin_and_preserves_data() {
     value["mosaic_version"] = "0.1.0-rc.1".into();
     value["organization"] = "Example".into();
     fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
-    assert!(open(&root, &Selection::default()).is_err());
+    let mismatch = open(&root, &Selection::default())
+        .unwrap_err()
+        .downcast::<ReleaseMismatch>()
+        .unwrap();
+    assert_eq!(
+        mismatch,
+        ReleaseMismatch {
+            required: "0.1.0-rc.1".into(),
+            installed: RELEASE.into(),
+            can_upgrade: true,
+        }
+    );
     upgrade(&root).unwrap();
     value["mosaic_version"] = mosaic_project::RELEASE.into();
     assert_eq!(
@@ -52,6 +65,42 @@ fn upgrade_only_changes_supported_pin_and_preserves_data() {
         serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap()
     );
     open(&root, &Selection::default()).unwrap();
+}
+
+#[test]
+fn confirmed_upgrade_requires_the_same_pin() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    create(&root, None, Template::Empty).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    value["mosaic_version"] = "0.2.0".into();
+    let original = serde_json::to_vec(&value).unwrap();
+    fs::write(&file, &original).unwrap();
+    assert!(upgrade_from(&root, "0.1.0").is_err());
+    assert_eq!(fs::read(&file).unwrap(), original);
+    upgrade_from(&root, "0.2.0").unwrap();
+    open(&root, &Selection::default()).unwrap();
+}
+
+#[test]
+fn future_releases_and_unsupported_schemas_do_not_offer_upgrade() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    create(&root, None, Template::Empty).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for (schema, pin) in [(1, "0.99.0"), (2, "0.2.0"), (1, "9.0.0")] {
+        value["schema_version"] = schema.into();
+        value["mosaic_version"] = pin.into();
+        fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+        let mismatch = open(&root, &Selection::default())
+            .unwrap_err()
+            .downcast::<ReleaseMismatch>()
+            .unwrap();
+        assert!(!mismatch.can_upgrade);
+        assert!(!mismatch.to_string().contains("upgrade"));
+    }
 }
 
 #[test]

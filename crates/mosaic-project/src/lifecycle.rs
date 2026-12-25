@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{RELEASE, Selection, open, open_with_release};
 
@@ -95,6 +95,22 @@ pub fn create(root: &Path, name: Option<&str>, template: Template) -> Result<()>
 
 /// Upgrade a project from a supported release pin to the current release.
 pub fn upgrade(root: &Path) -> Result<()> {
+    upgrade_project(root, None)
+}
+
+/// Upgrade only if the project still has the release pin the caller confirmed.
+pub fn upgrade_from(root: &Path, expected_release: &str) -> Result<()> {
+    upgrade_project(root, Some(expected_release))
+}
+
+pub(super) fn can_upgrade(previous: &str, current: &str, schema_version: &Value) -> Result<bool> {
+    let current = semver::Version::parse(current).context("invalid Mosaic release version")?;
+    let previous = semver::Version::parse(previous).context("invalid project release pin")?;
+    // Schema 1 projects support forward upgrades within the same major series.
+    Ok(previous.major == current.major && previous < current && schema_version == &1)
+}
+
+fn upgrade_project(root: &Path, expected_release: Option<&str>) -> Result<()> {
     let path = root.join("mosaic-project.json");
     if !fs::symlink_metadata(&path)?.is_file() {
         bail!("project file must be a regular file");
@@ -107,15 +123,15 @@ pub fn upgrade(root: &Path) -> Result<()> {
         .and_then(|v| v.as_str())
         .context("missing mosaic_version")?
         .to_owned();
-    if release != RELEASE {
-        let current = semver::Version::parse(RELEASE).context("invalid Mosaic release version")?;
-        let previous = semver::Version::parse(&release).context("invalid project release pin")?;
-        // Schema 1 projects support forward upgrades within the same major series.
-        if previous.major != current.major || previous >= current || value["schema_version"] != 1 {
-            bail!(
-                "no supported upgrade from Mosaic {release} to {RELEASE}; use the matching Mosaic installation"
-            );
-        }
+    if let Some(expected_release) = expected_release
+        && release != expected_release
+    {
+        bail!(
+            "The project now requires Mosaic {release}. You confirmed an upgrade from Mosaic {expected_release}. Open the project again to review its current release."
+        );
+    }
+    if release != RELEASE && !can_upgrade(&release, RELEASE, &value["schema_version"])? {
+        bail!("No supported upgrade from Mosaic {release} to {RELEASE}. Use Mosaic {release}.");
     }
     open_with_release(root, &Selection::default(), &release)?;
     let variants = root.join("variants");

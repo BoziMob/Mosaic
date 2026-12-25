@@ -4,7 +4,7 @@ mod lifecycle;
 pub mod operations;
 mod schema;
 
-pub use lifecycle::{Template, create, upgrade};
+pub use lifecycle::{Template, create, upgrade, upgrade_from};
 pub use schema::{project_schema, variant_schema};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -12,13 +12,38 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashSet,
-    fs,
+    fmt, fs,
     path::{Component, Path, PathBuf},
     str::FromStr,
 };
 
 /// Framework release required by projects opened with this installation.
 pub const RELEASE: &str = env!("CARGO_PKG_VERSION");
+
+/// The project is pinned to a different Mosaic release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseMismatch {
+    pub required: String,
+    pub installed: String,
+    /// The pin and schema are eligible for an upgrade, subject to project validation.
+    pub can_upgrade: bool,
+}
+
+impl fmt::Display for ReleaseMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "This project requires Mosaic {}. This installation is Mosaic {}. Use Mosaic {}",
+            self.required, self.installed, self.required
+        )?;
+        if self.can_upgrade {
+            f.write_str(" or run `mosaic project upgrade <project-directory>`")?;
+        }
+        f.write_str(".")
+    }
+}
+
+impl std::error::Error for ReleaseMismatch {}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,10 +136,15 @@ fn resolve(
         .get("mosaic_version")
         .and_then(Value::as_str)
         .context("mosaic_version must be a string")?;
-    ensure!(
-        pin == release,
-        "project requires Mosaic {pin}; this installation is {release}. Use the matching installation or explicitly upgrade the project"
-    );
+    if pin != release {
+        return Err(ReleaseMismatch {
+            required: pin.to_owned(),
+            installed: release.to_owned(),
+            can_upgrade: lifecycle::can_upgrade(pin, release, &data["schema_version"])
+                .unwrap_or(false),
+        }
+        .into());
+    }
     let base: Project = Project::deserialize(&data).context("invalid project configuration")?;
     validate_shape(&base)?;
     let project = if let Some(name) = &selection.variant {

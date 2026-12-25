@@ -257,6 +257,7 @@ fn details_host_terminal_sends_input_and_stops_the_shell() {
     assert_eq!(close_details, Some(Command::ToggleDetails));
     studio.core.execute(close_details.unwrap());
     assert!(!studio.core.workspace_mut().unwrap().details_visible);
+    assert!(studio.core.workspace_mut().unwrap().explorer_visible);
     studio.core.execute(Command::ToggleDetails);
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
@@ -506,30 +507,61 @@ fn close_shortcut_targets_the_active_tab() {
 }
 
 #[test]
-fn shift_escape_closes_visible_details() {
+fn shift_escape_closes_only_the_active_or_visible_pane() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);
-    let close_details = |studio: &Studio| shortcut(studio, &ctx, Key::Escape, Modifiers::SHIFT);
-    assert_eq!(close_details(&studio), None);
+    let close_pane = |studio: &Studio| {
+        let mut release = key(Key::Escape, Modifiers::SHIFT);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        let mut command = None;
+        frame(
+            &ctx,
+            vec![release, key(Key::Escape, Modifiers::SHIFT)],
+            |ctx| command = studio.keyboard(ctx),
+        );
+        command
+    };
+    assert_eq!(close_pane(&studio), None);
     studio
         .core
         .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
     finish_work(&mut studio);
     assert_eq!(shortcut(&studio, &ctx, Key::Escape, Modifiers::NONE), None);
     studio.about = true;
-    assert_eq!(close_details(&studio), None);
+    assert_eq!(close_pane(&studio), None);
     studio.about = false;
     frame(&ctx, vec![], |ctx| {
         egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
             ui.label("Rename");
         });
     });
-    assert_eq!(close_details(&studio), None);
-    let command = close_details(&studio).unwrap();
+    assert_eq!(close_pane(&studio), None);
+    let command = close_pane(&studio).unwrap();
     assert_eq!(command, Command::ToggleDetails);
     studio.core.execute(command);
     assert!(!studio.core.workspace_mut().unwrap().details_visible);
-    assert_eq!(close_details(&studio), None);
+    assert_eq!(shortcut(&studio, &ctx, Key::Escape, Modifiers::SHIFT), None);
+    assert!(studio.core.workspace_mut().unwrap().explorer_visible);
+    let command = close_pane(&studio).unwrap();
+    assert_eq!(command, Command::ToggleProjectExplorer);
+    studio.core.execute(command);
+    assert!(!studio.core.workspace_mut().unwrap().explorer_visible);
+    assert_eq!(close_pane(&studio), None);
+
+    studio.core.execute(Command::ToggleDetails);
+    studio.core.execute(Command::ToggleProjectExplorer);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Project Settings"), draw);
+    let command = close_pane(&studio).unwrap();
+    assert_eq!(command, Command::ToggleProjectExplorer);
+    studio.core.execute(command);
+    let command = close_pane(&studio).unwrap();
+    assert_eq!(command, Command::ToggleDetails);
+    studio.core.execute(command);
+    assert_eq!(close_pane(&studio), None);
 }
 
 #[test]

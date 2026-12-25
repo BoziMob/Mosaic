@@ -11,6 +11,37 @@ use studio_core::{Command, Profile, Workspace};
 const PROJECT_FILE: &str = "mosaic-project.json";
 
 impl Studio {
+    pub(super) fn auxiliary_pane_to_close(
+        &self,
+        ctx: &egui::Context,
+        terminal_focus: bool,
+    ) -> Option<Command> {
+        let state = self.core.state();
+        let workspace = &state.project.as_ref()?.workspace;
+        if ctx.memory(|memory| memory.top_modal_layer().is_some()) {
+            return None;
+        }
+        let details = Command::ToggleDetails;
+        let explorer = Command::ToggleProjectExplorer;
+        let last = self
+            .last_auxiliary_pane
+            .filter(|(session, _)| *session == state.session)
+            .map(|(_, command)| command);
+        terminal_focus
+            .then_some(details)
+            .into_iter()
+            .chain(last)
+            .chain([details, explorer])
+            .find(|&command| {
+                let visible = if command == details {
+                    workspace.details_visible
+                } else {
+                    workspace.explorer_visible
+                };
+                visible && self.availability(command).is_enabled()
+            })
+    }
+
     pub(super) fn workspace(&mut self, ctx: &egui::Context) {
         self.forms.poll_picker(ctx);
         if let Some(project) = self.core.state().project.as_ref() {
@@ -30,6 +61,19 @@ impl Studio {
         let mut recent_project = None;
         let mut details_action = None;
         let mut project_settings_opened = false;
+        let pane_click = if ctx.memory(|memory| memory.top_modal_layer().is_none()) {
+            ctx.input(|input| {
+                input
+                    .pointer
+                    .interact_pos()
+                    .filter(|_| input.pointer.any_pressed())
+            })
+        } else {
+            None
+        };
+        if pane_click.is_some() {
+            self.last_auxiliary_pane = None;
+        }
         let style = ctx.style();
         let toolbar = egui::TopBottomPanel::top(session.with("toolbar"))
             .show_separator_line(false)
@@ -89,6 +133,9 @@ impl Studio {
                         !locked && !state.busy,
                     );
                 });
+            if pane_click.is_some_and(|pos| panel.response.rect.contains(pos)) {
+                self.last_auxiliary_pane = Some((state.session, Command::ToggleDetails));
+            }
             if workspace.details_height <= max_height
                 || panel.response.rect.height() < max_height - 1.0
             {
@@ -133,6 +180,9 @@ impl Studio {
                         self.forms.dirty_count() > 0 || self.editor.dirty_count() > 0,
                     );
                 });
+            if pane_click.is_some_and(|pos| panel.response.rect.contains(pos)) {
+                self.last_auxiliary_pane = Some((state.session, explorer_command));
+            }
             if workspace.explorer_width <= max_width
                 || panel.response.rect.width() < max_width - 1.0
             {

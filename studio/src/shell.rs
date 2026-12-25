@@ -23,14 +23,12 @@ mod shutdown;
 mod terminal;
 mod workspace;
 
-const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 12] = [
+const CLOSE_AUXILIARY_PANE: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Escape);
+
+const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 11] = [
     (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
     (Command::CloseTab, egui::Modifiers::COMMAND, egui::Key::W),
-    (
-        Command::ToggleDetails,
-        egui::Modifiers::SHIFT,
-        egui::Key::Escape,
-    ),
     (Command::NextTab, egui::Modifiers::CTRL, egui::Key::Tab),
     (
         Command::PreviousTab,
@@ -123,6 +121,7 @@ pub(crate) struct Studio {
     quit: shutdown::Quit,
     editor: editor::Editor,
     explorer: explorer::Explorer,
+    last_auxiliary_pane: Option<(u64, Command)>,
     forms: forms::Forms,
     managed: managed::Managed,
     terminals: terminal::Terminals,
@@ -172,6 +171,7 @@ impl Studio {
             quit: shutdown::Quit::Idle,
             editor: editor::Editor::default(),
             explorer: explorer::Explorer::default(),
+            last_auxiliary_pane: None,
             forms: forms::Forms::default(),
             managed: managed::Managed::default(),
             terminals: terminal::Terminals::default(),
@@ -629,12 +629,17 @@ impl Studio {
             .as_ref()
             .is_some_and(|project| project.workspace.details_visible);
         let terminal_focus = details_visible && self.terminals.input_focused(ctx);
-        let can_close_details = details_visible && ctx.memory(|m| m.top_modal_layer().is_none());
+        let close_pane = self
+            .auxiliary_pane_to_close(ctx, terminal_focus)
+            .map(|command| {
+                (
+                    command,
+                    CLOSE_AUXILIARY_PANE.modifiers,
+                    CLOSE_AUXILIARY_PANE.logical_key,
+                )
+            });
         let command = ctx.input_mut(|input| {
-            for (command, modifiers, key) in SHORTCUTS {
-                if command == Command::ToggleDetails && !can_close_details {
-                    continue;
-                }
+            for (command, modifiers, key) in close_pane.into_iter().chain(SHORTCUTS) {
                 if local_text_focus
                     && matches!(
                         command,
@@ -653,6 +658,7 @@ impl Studio {
                     if let egui::Event::Key {
                         key: event_key,
                         pressed: true,
+                        repeat,
                         modifiers: actual,
                         ..
                     } = event
@@ -661,7 +667,7 @@ impl Studio {
                         && (key != egui::Key::Tab || !actual.mac_cmd)
                         && (!reserve_control_for_terminal || !actual.ctrl || actual.mac_cmd)
                     {
-                        found = true;
+                        found |= key != CLOSE_AUXILIARY_PANE.logical_key || !repeat;
                         return false;
                     }
                     true

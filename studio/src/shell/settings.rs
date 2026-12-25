@@ -1,4 +1,4 @@
-use super::{SHORTCUTS, Studio};
+use super::{CLOSE_AUXILIARY_PANE, SHORTCUTS, Studio};
 use eframe::egui;
 use studio_core::{BuildSettings, Command, Theme};
 
@@ -140,7 +140,7 @@ impl Studio {
                 let shortcut_keywords = SHORTCUTS.iter()
                     .map(|(command, _, _)| command.title().to_lowercase())
                     .collect::<Vec<_>>().join(" ");
-                if matches(&format!("keyboard shortcuts assignments edit {shortcut_keywords}")) {
+                if matches(&format!("keyboard shortcuts assignments edit close active pane {shortcut_keywords}")) {
                     matched = true;
                     ui.heading("Keyboard Shortcuts");
                     egui::Grid::new("shortcut-assignments").show(ui, |ui| {
@@ -149,6 +149,9 @@ impl Studio {
                             ui.label(ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(modifiers, key)));
                             ui.end_row();
                         }
+                        ui.label("Close Active Pane");
+                        ui.label(ui.ctx().format_shortcut(&CLOSE_AUXILIARY_PANE));
+                        ui.end_row();
                     });
                     ui.add_enabled(false, egui::Button::new("Edit Shortcuts"))
                         .on_disabled_hover_text("Shortcut assignments are read-only.");

@@ -146,9 +146,36 @@ pub enum TaskStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValidationResult {
-    Valid { path: PathBuf, name: String },
-    Failed { path: PathBuf, error: String },
+    Valid {
+        path: PathBuf,
+        name: String,
+    },
+    Failed {
+        path: PathBuf,
+        error: String,
+    },
+    UpgradeAvailable {
+        path: PathBuf,
+        mismatch: mosaic_project::ReleaseMismatch,
+    },
     Cancelled,
+}
+
+impl ValidationResult {
+    pub(crate) fn from_error(path: PathBuf, error: anyhow::Error) -> Self {
+        if let Some(mismatch) = error.downcast_ref::<mosaic_project::ReleaseMismatch>()
+            && mismatch.can_upgrade
+        {
+            return Self::UpgradeAvailable {
+                path,
+                mismatch: mismatch.clone(),
+            };
+        }
+        Self::Failed {
+            path,
+            error: format!("{error:#}"),
+        }
+    }
 }
 
 /// Effects that require presentation by the host application.

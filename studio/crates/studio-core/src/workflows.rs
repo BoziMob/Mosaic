@@ -40,26 +40,41 @@ impl ProjectSession {
 }
 
 pub(crate) fn open_project(path: &Path) -> Result<(ProjectSession, Option<String>)> {
-    load_project(path, true)
+    load_project(project_root(path)?, true)
+}
+
+pub(crate) fn upgrade_project(
+    path: &Path,
+    expected_release: &str,
+) -> Result<(ProjectSession, Option<String>)> {
+    let root = project_root(path)?;
+    let lock = ProjectLock::acquire(&root)?;
+    mosaic_project::upgrade_from(&root, expected_release)?;
+    let (mut project, warning) = load_project(root, false)?;
+    project._lock = Some(lock);
+    Ok((project, warning))
 }
 
 // The caller retains the existing project lock while reloading.
 pub(crate) fn reload_project(root: &Path) -> Result<ProjectSession> {
-    load_project(&root.join("mosaic-project.json"), false).map(|(project, _)| project)
+    load_project(project_root(&root.join("mosaic-project.json"))?, false)
+        .map(|(project, _)| project)
 }
 
-fn load_project(path: &Path, acquire_lock: bool) -> Result<(ProjectSession, Option<String>)> {
+fn project_root(path: &Path) -> Result<PathBuf> {
     ensure!(
         path.file_name()
             .is_some_and(|name| name == "mosaic-project.json"),
         "Select a mosaic-project.json file"
     );
-    let root = path
-        .parent()
+    path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
         .canonicalize()
-        .with_context(|| format!("Locating project at {}", path.display()))?;
+        .with_context(|| format!("Locating project at {}", path.display()))
+}
+
+fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Option<String>)> {
     let (resolved, manifests) =
         mosaic_project::open_with_manifests(&root, &mosaic_project::Selection::default())?;
     let lock = if acquire_lock {
@@ -232,7 +247,11 @@ pub(crate) enum Outcome {
         Option<Vec<RecentProject>>,
         Vec<crate::BuildRecord>,
     ),
-    OpenFailed(String, Option<Vec<RecentProject>>),
+    OpenFailed {
+        result: crate::ValidationResult,
+        recents: Option<Vec<RecentProject>>,
+        replaced: Option<PathBuf>,
+    },
     Closed,
     Preferences(Preferences),
     PreferencesReset(Preferences),

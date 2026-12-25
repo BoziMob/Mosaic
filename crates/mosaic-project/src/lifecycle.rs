@@ -107,7 +107,7 @@ pub(super) fn can_upgrade(previous: &str, current: &str, schema_version: &Value)
     let current = semver::Version::parse(current).context("invalid Mosaic release version")?;
     let previous = semver::Version::parse(previous).context("invalid project release pin")?;
     // Schema 1 projects support forward upgrades within the same major series.
-    Ok(previous.major == current.major && previous < current && schema_version == &1)
+    Ok(previous.major == current.major && previous < current && schema_version == 1)
 }
 
 fn upgrade_project(root: &Path, expected_release: Option<&str>) -> Result<()> {

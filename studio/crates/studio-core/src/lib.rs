@@ -40,6 +40,12 @@ use storage::Preferences;
 use tokio::sync::mpsc;
 use workflows::{Outcome, StorePath};
 
+enum OpenAction {
+    Open,
+    Create(PathBuf, String, Template),
+    Upgrade(String),
+}
+
 /// Owns the Studio state and its background worker.
 pub struct Core {
     state: State,
@@ -49,6 +55,7 @@ pub struct Core {
     workflow_events: mpsc::UnboundedReceiver<anyhow::Result<Outcome>>,
     workflow_sender: mpsc::UnboundedSender<anyhow::Result<Outcome>>,
     open_picker: Option<(u64, Option<PathBuf>)>,
+    upgrade_relocated_from: Option<PathBuf>,
     shutdown_ready: bool,
     closing_project: bool,
     system_dark: bool,
@@ -97,6 +104,7 @@ impl Core {
             workflow_events,
             workflow_sender,
             open_picker: None,
+            upgrade_relocated_from: None,
             shutdown_ready: false,
             closing_project: false,
             system_dark: false,
@@ -214,7 +222,7 @@ impl Core {
             let (_, replaced) = self.open_picker.take().expect("pending open picker");
             self.state.busy = false;
             if let Some(path) = path {
-                self.open_project(path, replaced, None);
+                self.open_project(path, replaced, OpenAction::Open);
             }
             return;
         }
@@ -222,6 +230,7 @@ impl Core {
             return;
         };
         let path = path.expect("selected path");
+        self.upgrade_relocated_from = None;
         if let Err(error) = self.tasks.validate(id, path.clone(), Selection::default()) {
             self.state
                 .finish(id, ValidationResult::Failed { path, error });
@@ -283,6 +292,7 @@ impl Core {
             return;
         }
         self.build_log_request = None;
+        self.upgrade_relocated_from = None;
         self.tasks.cancel();
         self.stop_qemu();
         self.state.replace_session();
@@ -327,14 +337,28 @@ impl Core {
             self.open_project(
                 root.join("mosaic-project.json"),
                 None,
-                Some((root, name, template)),
+                OpenAction::Create(root, name, template),
             );
         }
     }
 
     pub fn open_recent(&mut self, path: PathBuf) {
         if self.availability(Command::OpenProject).is_enabled() {
-            self.open_project(path, None, None);
+            self.open_project(path, None, OpenAction::Open);
+        }
+    }
+
+    /// Upgrade the current candidate and open it after explicit confirmation.
+    pub fn upgrade_project(&mut self, path: PathBuf, expected_release: String) {
+        if self.availability(Command::OpenProject).is_enabled()
+            && matches!(
+                &self.state.result,
+                Some(ValidationResult::UpgradeAvailable { path: candidate, mismatch })
+                    if candidate == &path && mismatch.required == expected_release
+            )
+        {
+            let relocated_from = self.upgrade_relocated_from.take();
+            self.open_project(path, relocated_from, OpenAction::Upgrade(expected_release));
         }
     }
 
@@ -476,21 +500,34 @@ impl Core {
         }
     }
 
-    fn open_project(
-        &mut self,
-        path: PathBuf,
-        replaced: Option<PathBuf>,
-        creation: Option<(PathBuf, String, Template)>,
-    ) {
+    fn open_project(&mut self, path: PathBuf, replaced: Option<PathBuf>, action: OpenAction) {
+        self.upgrade_relocated_from = None;
+        if matches!(
+            self.state.result,
+            Some(ValidationResult::UpgradeAvailable { .. })
+        ) {
+            self.state.result = None;
+        }
         self.run_workflow(move |store| {
-            if let Some((root, name, template)) = creation {
-                mosaic_project::create(&root, Some(&name), template)?;
-            }
-            let (project, warning) = match workflows::open_project(&path) {
+            let opened = match action {
+                OpenAction::Open => workflows::open_project(&path),
+                OpenAction::Create(root, name, template) => {
+                    mosaic_project::create(&root, Some(&name), template)?;
+                    workflows::open_project(&path)
+                }
+                OpenAction::Upgrade(expected_release) => {
+                    workflows::upgrade_project(&path, &expected_release)
+                }
+            };
+            let (project, warning) = match opened {
                 Ok(project) => project,
                 Err(error) => {
                     let recents = store.open().and_then(|store| store.recents()).ok();
-                    return Ok(Outcome::OpenFailed(format!("{error:#}"), recents));
+                    return Ok(Outcome::OpenFailed {
+                        result: ValidationResult::from_error(path, error),
+                        recents,
+                        replaced,
+                    });
                 }
             };
             let recent = RecentProject {
@@ -592,8 +629,19 @@ impl Core {
                     self.state.recents = recents;
                 }
             }
-            Ok(Outcome::OpenFailed(error, recents)) => {
-                self.state.error = Some(error);
+            Ok(Outcome::OpenFailed {
+                result,
+                recents,
+                replaced,
+            }) => {
+                match result {
+                    ValidationResult::UpgradeAvailable { .. } => {
+                        self.upgrade_relocated_from = replaced;
+                        self.state.result = Some(result);
+                    }
+                    ValidationResult::Failed { error, .. } => self.state.error = Some(error),
+                    _ => unreachable!("an open failure cannot be a successful validation"),
+                }
                 if let Some(recents) = recents {
                     self.state.recents = recents;
                 }

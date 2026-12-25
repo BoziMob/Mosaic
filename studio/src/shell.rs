@@ -117,6 +117,7 @@ pub(crate) struct Studio {
     palette: Option<palette::Palette>,
     applied_theme: Option<egui::Theme>,
     creation: Option<onboarding::Creation>,
+    confirm_project_upgrade: bool,
     folder_picker: Option<Picker>,
     settings: Option<settings::Settings>,
     quit: shutdown::Quit,
@@ -165,6 +166,7 @@ impl Studio {
             palette: None,
             applied_theme: None,
             creation: None,
+            confirm_project_upgrade: false,
             folder_picker: None,
             settings: None,
             quit: shutdown::Quit::Idle,
@@ -596,6 +598,7 @@ impl Studio {
             || self.about
             || self.palette.is_some()
             || self.creation.is_some()
+            || self.confirm_project_upgrade
             || self.managed.pending()
             || self.devices.is_open()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))

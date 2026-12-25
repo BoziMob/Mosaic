@@ -118,6 +118,11 @@ Studio checks the project against its Mosaic release before opening it.
 Each Studio window holds one project, and a second instance reports an error
 if the same project is already open.
 
+If the project pins an older release that Studio can upgrade, Welcome shows
+**Upgrade Project…**. Review the current and new Mosaic versions, then
+choose **Upgrade and Open** to validate the project and its variants, update
+the release pin, and open the project.
+
 Successfully opened projects appear under **Recent Projects**. Select a
 project row to open it. When a project path is unavailable, choose
 **Locate…** and select ``mosaic-project.json`` at its new location. Studio

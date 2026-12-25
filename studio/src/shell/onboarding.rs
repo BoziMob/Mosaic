@@ -52,7 +52,7 @@ impl Creation {
 }
 
 impl Studio {
-    pub(super) fn welcome(&self, ctx: &egui::Context) -> Option<WelcomeAction> {
+    pub(super) fn welcome(&mut self, ctx: &egui::Context) -> Option<WelcomeAction> {
         let mut action = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -121,13 +121,59 @@ impl Studio {
                                 ui.separator();
                                 ui.heading("Project Validation");
                                 validation_result(ui, self.core.state().result.as_ref());
+                                if matches!(
+                                    self.core.state().result.as_ref(),
+                                    Some(ValidationResult::UpgradeAvailable { .. })
+                                ) {
+                                    ui.add_space(6.0);
+                                    if primary(ui, enabled, "Upgrade Project…") {
+                                        self.confirm_project_upgrade = true;
+                                    }
+                                }
                             }
                         },
                     );
                 });
             });
         });
+        if self.confirm_project_upgrade {
+            self.project_upgrade_dialog(ctx);
+        }
         action
+    }
+
+    fn project_upgrade_dialog(&mut self, ctx: &egui::Context) {
+        let Some(ValidationResult::UpgradeAvailable { path, mismatch }) =
+            self.core.state().result.as_ref()
+        else {
+            self.confirm_project_upgrade = false;
+            return;
+        };
+        let enabled = self.core.availability(Command::OpenProject).is_enabled();
+        let modal = egui::Modal::new(egui::Id::new("upgrade-project")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 400.0));
+            ui.heading("Upgrade Project");
+            ui.label(path.display().to_string());
+            ui.label(format!(
+                "Change the Mosaic version pin in mosaic-project.json from {} to {} and open the project.",
+                mismatch.required, mismatch.installed
+            ));
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                let cancel = ui.button("Cancel").clicked();
+                let upgrade = primary(ui, enabled, "Upgrade and Open");
+                (cancel, upgrade)
+            })
+            .inner
+        });
+        let (cancel, upgrade) = modal.inner;
+        if upgrade {
+            self.core
+                .upgrade_project(path.clone(), mismatch.required.clone());
+        }
+        if upgrade || cancel || modal.should_close() {
+            self.confirm_project_upgrade = false;
+        }
     }
 
     pub(super) fn creation(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
@@ -392,6 +438,14 @@ pub(super) fn validation_result(ui: &mut egui::Ui, result: Option<&ValidationRes
             ui.colored_label(ui.visuals().error_fg_color, "Validation failed");
             ui.weak(path.display().to_string());
             ui.label(error);
+        }
+        Some(ValidationResult::UpgradeAvailable { path, mismatch }) => {
+            ui.strong("Project upgrade required");
+            ui.weak(path.display().to_string());
+            ui.label(format!(
+                "This project uses Mosaic {}. This installation is Mosaic {}.",
+                mismatch.required, mismatch.installed
+            ));
         }
         Some(ValidationResult::Cancelled) => {
             ui.label("Validation cancelled");

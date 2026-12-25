@@ -1670,7 +1670,7 @@ fn settings_cycles_with_file_tabs_and_closing_it_keeps_the_file_open() {
 #[test]
 fn welcome_and_about_show_release_branding_and_website() {
     let ctx = egui::Context::default();
-    let (studio, _dir) = test_studio(&ctx);
+    let (mut studio, _dir) = test_studio(&ctx);
     let version = format!("Version {VERSION}");
     let welcome = frame(&ctx, vec![], |ctx| {
         studio.welcome(ctx);
@@ -1700,6 +1700,62 @@ fn welcome_and_about_show_release_branding_and_website() {
     assert!(clicked.platform_output.commands.iter().any(|command| {
         matches!(command, egui::OutputCommand::OpenUrl(url) if url.url == "https://bozi.no")
     }));
+}
+
+#[test]
+fn welcome_upgrades_older_projects_only_after_confirmation() {
+    const PREVIOUS_RELEASE: &str = "0.2.0";
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+
+    let path = project.canonicalize().unwrap().join("mosaic-project.json");
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    document["mosaic_version"] = serde_json::json!(PREVIOUS_RELEASE);
+    let pinned = serde_json::to_vec_pretty(&document).unwrap();
+    std::fs::write(&path, &pinned).unwrap();
+
+    let Some(Effect::PickProject { request }) = studio.core.execute(Command::OpenProject) else {
+        panic!("expected project picker");
+    };
+    studio.core.project_picked(request, Some(path.clone()));
+    finish_work(&mut studio);
+    assert!(studio.core.state().project.is_none());
+    let mut draw = |ctx: &egui::Context| {
+        studio.welcome(ctx);
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    let upgrade = text_position(&output, "Upgrade Project…");
+    click(&ctx, upgrade, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(
+        &output,
+        &format!(
+            "Change the Mosaic version pin in mosaic-project.json from {PREVIOUS_RELEASE} to {VERSION} and open the project."
+        ),
+    );
+    let cancel = text_position(&output, "Cancel");
+    click(&ctx, cancel, &mut draw);
+    assert_eq!(std::fs::read(&path).unwrap(), pinned);
+    let output = frame(&ctx, vec![], &mut draw);
+    assert!(find_text_position(&output, "Upgrade and Open").is_none());
+    click(&ctx, upgrade, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let confirm = text_position(&output, "Upgrade and Open");
+    click(&ctx, confirm, &mut draw);
+
+    finish_work(&mut studio);
+    let current: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(current["mosaic_version"], VERSION);
+    assert_eq!(studio.core.state().project.as_ref().unwrap().name, "Demo");
 }
 
 #[test]

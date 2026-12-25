@@ -3,9 +3,10 @@ Portable Mosaic projects
 
 A project contains product configuration and its own application bundles and
 Yocto layers. Keep it outside the Mosaic installation and share it through
-Git. The project pins the exact Mosaic release in ``mosaic_version``. Opening
-with a different release fails until you use the matching installation or
-explicitly upgrade a supported project.
+Git. The project pins the exact Mosaic release in ``mosaic_version`` so
+collaborators can build with the same framework and default builder. Use the
+matching installation or explicitly upgrade the project when moving to a new
+release.
 
 Create and validate
 -------------------
@@ -162,14 +163,17 @@ Each v1 bundle requires an application. The v2 manifest also supports
 service-only bundles, explicit incomplete drafts and shared service references.
 Add new fields only when the corresponding schema version supports them.
 
-Run the following command to upgrade explicitly.
+In Studio, open the project from Welcome and choose **Upgrade Project…**
+when offered. Review the versions and confirm **Upgrade and Open**. From
+the CLI, run the following command.
 
 .. code-block:: bash
 
    mosaic project upgrade kitchen
 
 Schema 1 projects can upgrade from an older release in the same major
-version after project and variant validation. Projects already using the
+series after project and variant validation. A successful upgrade updates
+``mosaic_version`` in ``mosaic-project.json``. Projects already using the
 current release are validated without rewriting their pins. Install the
 matching Mosaic release to open a project with a newer or unsupported pin.
 

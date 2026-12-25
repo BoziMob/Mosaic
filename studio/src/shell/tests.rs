@@ -1576,6 +1576,34 @@ fn project_replace_stages_unopened_files_and_keeps_unsaved_text() {
             .iter()
             .any(|tab| tab == unopened)
     );
+    studio.open_settings(None);
+    assert!(studio.editor_command(Command::FindInProject));
+    frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    let output = frame(&ctx, vec![Event::Text("changed".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    click(&ctx, text_position(&output, "Find"), |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "unopened.txt:1  changed on disk").is_some()
+    });
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    click(
+        &ctx,
+        text_position(&output, "unopened.txt:1  changed on disk"),
+        |ctx| draw_editor(&mut studio, ctx),
+    );
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "changed on disk").is_some()
+    });
+    text_position(&output, "Settings");
+    assert!(!studio.settings_active());
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(unopened)
+    );
+
     assert!(studio.editor_command(Command::CloseProject));
     assert!(studio.editor.close_pending());
     assert!(studio.core.state().project.is_some());

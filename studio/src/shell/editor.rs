@@ -774,7 +774,12 @@ impl Studio {
     }
 
     pub(super) fn editor_dialogs(&mut self, ctx: &egui::Context) {
-        self.editor.search_dialog(ctx, &mut self.core);
+        if self.editor.search_dialog(ctx, &mut self.core) {
+            if let Some(settings) = &mut self.settings {
+                settings.active = false;
+            }
+            self.editor.reveal_active_tab = true;
+        }
         let Some(target) = &self.editor.close else {
             return;
         };

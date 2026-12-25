@@ -635,7 +635,7 @@ pub(super) fn profile_fields(ui: &mut egui::Ui, value: &mut Value, inputs: &mut 
                     let key = inputs.keys.entry(profile.into()).or_default();
                     ui.horizontal(|ui| {
                         ui.label("Setting name");
-                        ui.text_edit_singleline(key);
+                        form_text_edit(ui, egui::TextEdit::singleline(key));
                         if ui
                             .add_enabled(
                                 !key.trim().is_empty() && !settings.contains_key(key.as_str()),
@@ -800,7 +800,7 @@ fn string_field(
         .to_owned();
     ui.horizontal(|ui| {
         ui.label(caption);
-        let response = ui.text_edit_singleline(&mut text);
+        let response = form_text_edit(ui, egui::TextEdit::singleline(&mut text));
         if response.changed() {
             object[key] = if optional && text.is_empty() {
                 Value::Null
@@ -809,6 +809,23 @@ fn string_field(
             };
         }
         response
+    })
+    .inner
+}
+
+pub(super) fn form_text_edit(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        let (fill, border) = if ui.visuals().dark_mode {
+            (40, 116)
+        } else {
+            (248, 135)
+        };
+        let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(border));
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_stroke = stroke;
+        widgets.hovered.bg_stroke = stroke;
+        widgets.active.bg_stroke = stroke;
+        ui.add(edit.background_color(egui::Color32::from_gray(fill)))
     })
     .inner
 }
@@ -832,7 +849,7 @@ fn list_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {
         let mut text = item.as_str().unwrap_or_default().to_owned();
         ui.push_id(index, |ui| {
             ui.horizontal(|ui| {
-                if ui.text_edit_singleline(&mut text).changed() {
+                if form_text_edit(ui, egui::TextEdit::singleline(&mut text)).changed() {
                     *item = json!(text);
                 }
                 if ui.small_button("Remove").clicked() {

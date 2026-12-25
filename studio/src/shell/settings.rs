@@ -1,4 +1,4 @@
-use super::{CLOSE_AUXILIARY_PANE, SHORTCUTS, Studio};
+use super::{CLOSE_AUXILIARY_PANE, SHORTCUTS, Studio, forms::form_text_edit};
 use eframe::egui;
 use studio_core::{BuildSettings, Command, Theme};
 
@@ -60,7 +60,8 @@ impl Studio {
             .build
             .get_or_insert_with(|| self.core.state().build.settings.clone());
         let mut save_build = None;
-        let response = ui.add(
+        let response = form_text_edit(
+            ui,
             egui::TextEdit::singleline(&mut settings.query)
                 .hint_text("Search settings")
                 .desired_width(f32::INFINITY),
@@ -177,7 +178,9 @@ impl Studio {
                         ui.heading("Docker");
                         ui.radio_value(&mut build.source, false, "Published builder image");
                         ui.radio_value(&mut build.source, true, "Build from framework source");
-                        ui.add_enabled(!build.source, egui::TextEdit::singleline(&mut build.image).hint_text("Builder image"));
+                        ui.add_enabled_ui(!build.source, |ui| {
+                            form_text_edit(ui, egui::TextEdit::singleline(&mut build.image).hint_text("Builder image"));
+                        });
                         ui.heading("Storage");
                         ui.horizontal(|ui| {
                             ui.label("Retained build logs");

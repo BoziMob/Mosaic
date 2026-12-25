@@ -704,6 +704,28 @@ fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
         );
 
         let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        let output = frame(&ctx, vec![], &mut draw);
+        let version_field = text_position(&output, "0.1.0");
+        let (fill, border) = if ctx.style().visuals.dark_mode {
+            (40, 116)
+        } else {
+            (248, 135)
+        };
+        let fill = Color32::from_gray(fill);
+        assert_ne!(fill, editor_fill);
+        let has_field = |output: &egui::FullOutput, stroke| {
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.rect.contains(version_field) && rect.fill == fill && rect.stroke == stroke)
+            })
+        };
+        assert!(has_field(
+            &output,
+            egui::Stroke::new(1.0_f32, Color32::from_gray(border))
+        ));
+        click(&ctx, version_field, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        assert!(has_field(&output, ctx.style().visuals.selection.stroke));
         click(&ctx, project, &mut draw);
         let output = frame(&ctx, vec![], &mut draw);
         click(&ctx, text_position(&output, "Recent Demo"), &mut draw);

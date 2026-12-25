@@ -287,6 +287,15 @@ impl Tree<'_> {
                 "Project Settings",
                 false,
             );
+            for layer in &self.project.layers {
+                let path = Path::new(layer);
+                if !self.project.file_policy().is_internal(path) {
+                    self.branch(ui, &file_name(path), path, false, true, |tree, ui| {
+                        tree.children(ui, path, false);
+                    })
+                    .on_hover_text(layer);
+                }
+            }
             if self.project.bundles.is_empty() {
                 ui.weak("No bundles");
                 return;
@@ -672,6 +681,7 @@ fn creation_menu(ui: &mut egui::Ui, path: &Path, prompt: &mut Option<Prompt>) {
                 parent: path.to_owned(),
                 name: String::new(),
                 directory,
+                focus_name: true,
             });
             ui.close();
         }
@@ -691,6 +701,7 @@ enum Prompt {
         parent: PathBuf,
         name: String,
         directory: bool,
+        focus_name: bool,
     },
     Rename {
         path: PathBuf,
@@ -711,9 +722,13 @@ impl Prompt {
                     parent,
                     name,
                     directory,
+                    focus_name,
                 } => {
                     ui.heading(if *directory { "New Folder" } else { "New File" });
-                    ui.text_edit_singleline(name);
+                    let response = ui.text_edit_singleline(name);
+                    if std::mem::take(focus_name) {
+                        response.request_focus();
+                    }
                     let change = valid_name(name).then(|| {
                         if *directory {
                             FileChange::NewDirectory(parent.join(name))
@@ -769,6 +784,25 @@ fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_file_and_folder_accept_immediate_typing() {
+        for directory in [false, true] {
+            let ctx = egui::Context::default();
+            let mut prompt = Prompt::Create {
+                parent: PathBuf::new(),
+                name: String::new(),
+                directory,
+                focus_name: true,
+            };
+            let mut draw = |ctx: &egui::Context| {
+                prompt.show(ctx, false);
+            };
+            super::super::tests::frame(&ctx, vec![], &mut draw);
+            super::super::tests::frame(&ctx, vec![egui::Event::Text("board".into())], draw);
+            assert!(matches!(prompt, Prompt::Create { name, .. } if name == "board"));
+        }
+    }
 
     #[test]
     fn git_colors_are_readable_in_both_themes() {

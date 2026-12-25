@@ -1954,6 +1954,9 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
         project_json["layers"],
         serde_json::json!(["layers/meta-board"])
     );
+
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "meta-board");
 }
 
 #[test]

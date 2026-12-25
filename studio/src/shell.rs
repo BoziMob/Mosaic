@@ -23,6 +23,9 @@ mod shutdown;
 mod terminal;
 mod workspace;
 
+const CLOSE_AUXILIARY_PANE: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Escape);
+
 const SHORTCUTS: [(Command, egui::Modifiers, egui::Key); 11] = [
     (Command::NewProject, egui::Modifiers::COMMAND, egui::Key::N),
     (Command::CloseTab, egui::Modifiers::COMMAND, egui::Key::W),
@@ -112,11 +115,13 @@ pub(crate) struct Studio {
     palette: Option<palette::Palette>,
     applied_theme: Option<egui::Theme>,
     creation: Option<onboarding::Creation>,
+    confirm_project_upgrade: bool,
     folder_picker: Option<Picker>,
     settings: Option<settings::Settings>,
     quit: shutdown::Quit,
     editor: editor::Editor,
     explorer: explorer::Explorer,
+    last_auxiliary_pane: Option<(u64, Command)>,
     forms: forms::Forms,
     managed: managed::Managed,
     terminals: terminal::Terminals,
@@ -160,11 +165,13 @@ impl Studio {
             palette: None,
             applied_theme: None,
             creation: None,
+            confirm_project_upgrade: false,
             folder_picker: None,
             settings: None,
             quit: shutdown::Quit::Idle,
             editor: editor::Editor::default(),
             explorer: explorer::Explorer::default(),
+            last_auxiliary_pane: None,
             forms: forms::Forms::default(),
             managed: managed::Managed::default(),
             terminals: terminal::Terminals::default(),
@@ -204,6 +211,34 @@ impl Studio {
                 ))
         {
             return studio_core::Availability::Disabled("Preparing build");
+        }
+        if self.settings_active() {
+            match command {
+                Command::CloseTab
+                    if !self.core.state().shutting_down()
+                        && self.core.state().build.active.is_none() =>
+                {
+                    return studio_core::Availability::Enabled;
+                }
+                Command::SaveFile | Command::Undo | Command::Redo => {
+                    return studio_core::Availability::Disabled("No source or form tab is active");
+                }
+                _ => {}
+            }
+        }
+        if matches!(command, Command::NextTab | Command::PreviousTab)
+            && self.settings.is_some()
+            && !self.core.state().busy
+            && self.core.state().build.active.is_none()
+            && !self.core.state().shutting_down()
+            && self
+                .core
+                .state()
+                .project
+                .as_ref()
+                .is_some_and(|project| !project.workspace.tabs.is_empty())
+        {
+            return studio_core::Availability::Enabled;
         }
         let availability = self.core.availability(command);
         if !availability.is_enabled() {
@@ -255,9 +290,7 @@ impl Studio {
             return;
         }
         if matches!(command, Command::ResetPreferences | Command::ClearRecents) {
-            self.settings
-                .get_or_insert_with(settings::Settings::default)
-                .confirm(command);
+            self.open_settings(Some(command));
             return;
         }
         if command == Command::Cancel {
@@ -275,7 +308,7 @@ impl Studio {
             Some(Effect::NewProject { example }) => {
                 self.creation = Some(onboarding::Creation::new(example));
             }
-            Some(Effect::Settings) => self.settings = Some(settings::Settings::default()),
+            Some(Effect::Settings) => self.open_settings(None),
             Some(Effect::Devices) => {
                 self.devices.open(&self.core);
                 ctx.request_repaint();
@@ -469,7 +502,9 @@ impl Studio {
                 }
                 ui.separator();
                 ui.label("Tasks");
-                if self.command_button(ui, Command::Cancel, "Cancel") {
+                if self.availability(Command::Cancel).is_enabled()
+                    && self.command_button(ui, Command::Cancel, "Cancel")
+                {
                     chosen = Some(Command::Cancel);
                 }
                 if let Some(project) = &self.core.state().project {
@@ -563,8 +598,8 @@ impl Studio {
             || self.about
             || self.palette.is_some()
             || self.creation.is_some()
+            || self.confirm_project_upgrade
             || self.managed.pending()
-            || self.settings.is_some()
             || self.devices.is_open()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
     }
@@ -587,15 +622,24 @@ impl Studio {
             return None;
         }
         let local_text_focus = self.local_text_focus(ctx);
-        let terminal_focus = self
+        let details_visible = self
             .core
             .state()
             .project
             .as_ref()
-            .is_some_and(|project| project.workspace.details_visible)
-            && self.terminals.input_focused(ctx);
+            .is_some_and(|project| project.workspace.details_visible);
+        let terminal_focus = details_visible && self.terminals.input_focused(ctx);
+        let close_pane = self
+            .auxiliary_pane_to_close(ctx, terminal_focus)
+            .map(|command| {
+                (
+                    command,
+                    CLOSE_AUXILIARY_PANE.modifiers,
+                    CLOSE_AUXILIARY_PANE.logical_key,
+                )
+            });
         let command = ctx.input_mut(|input| {
-            for (command, modifiers, key) in SHORTCUTS {
+            for (command, modifiers, key) in close_pane.into_iter().chain(SHORTCUTS) {
                 if local_text_focus
                     && matches!(
                         command,
@@ -614,6 +658,7 @@ impl Studio {
                     if let egui::Event::Key {
                         key: event_key,
                         pressed: true,
+                        repeat,
                         modifiers: actual,
                         ..
                     } = event
@@ -622,7 +667,7 @@ impl Studio {
                         && (key != egui::Key::Tab || !actual.mac_cmd)
                         && (!reserve_control_for_terminal || !actual.ctrl || actual.mac_cmd)
                     {
-                        found = true;
+                        found |= key != CLOSE_AUXILIARY_PANE.logical_key || !repeat;
                         return false;
                     }
                     true
@@ -750,6 +795,8 @@ impl eframe::App for Studio {
                     self.dispatch(command, ctx, frame);
                 }
             }
+        } else if self.settings.is_some() {
+            self.settings_page(ctx);
         } else if let Some(action) = self.welcome(ctx) {
             match action {
                 onboarding::WelcomeAction::Command(command) => self.dispatch(command, ctx, frame),
@@ -769,7 +816,6 @@ impl eframe::App for Studio {
         }
         self.creation(ctx, frame);
         self.managed.show(ctx, &mut self.core);
-        self.settings(ctx);
         self.build_dialogs(ctx);
         self.about(ctx);
         if let Some(command) = self.show_devices(ctx) {

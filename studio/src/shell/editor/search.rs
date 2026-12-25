@@ -23,9 +23,9 @@ impl Search {
 }
 
 impl Editor {
-    pub(super) fn search_dialog(&mut self, ctx: &egui::Context, core: &mut Core) {
+    pub(super) fn search_dialog(&mut self, ctx: &egui::Context, core: &mut Core) -> bool {
         let Some(search) = &mut self.search else {
-            return;
+            return false;
         };
         let ready = self.job.is_none() && !core.state().busy;
         let mut run = false;
@@ -113,7 +113,8 @@ impl Editor {
         {
             open_tab(workspace, path);
             self.jump = jump;
-            close = true;
+            self.search = None;
+            return true;
         }
         if close || (ready && modal.should_close()) {
             self.search = None;
@@ -144,6 +145,7 @@ impl Editor {
                 ))
             }));
         }
+        false
     }
 
     pub(super) fn stage_replacements(&mut self, core: &mut Core, replacements: Vec<Replacement>) {

@@ -252,6 +252,14 @@ fn details_host_terminal_sends_input_and_stops_the_shell() {
         assert!(Instant::now() < deadline, "Ctrl+D did not signal EOF");
         std::thread::sleep(Duration::from_millis(20));
     }
+    assert!(studio.terminals.input_focused(&ctx));
+    let close_details = shortcut(&studio, &ctx, Key::Escape, Modifiers::SHIFT);
+    assert_eq!(close_details, Some(Command::ToggleDetails));
+    studio.core.execute(close_details.unwrap());
+    assert!(!studio.core.workspace_mut().unwrap().details_visible);
+    assert!(studio.core.workspace_mut().unwrap().explorer_visible);
+    studio.core.execute(Command::ToggleDetails);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
     click(&ctx, icon_position(&output, &ctx, "square"), &mut draw);
     loop {
@@ -411,6 +419,10 @@ fn tools_menu_opens_devices_without_a_project() {
 fn status_shows_progress_and_cancels_with_details_closed() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
+    let idle = frame(&ctx, vec![], |ctx| {
+        studio.status(ctx);
+    });
+    assert!(find_text_position(&idle, "Cancel").is_none());
     let Some(Effect::PickProject { request }) = studio.core.execute(Command::ValidateProject)
     else {
         panic!("expected picker");
@@ -431,6 +443,10 @@ fn status_shows_progress_and_cancels_with_details_closed() {
         studio.core.state().result,
         Some(ValidationResult::Cancelled)
     );
+    let cancelled = frame(&ctx, vec![], |ctx| {
+        studio.status(ctx);
+    });
+    assert!(find_text_position(&cancelled, "Cancel").is_none());
 }
 
 fn shortcut(
@@ -488,6 +504,64 @@ fn close_shortcut_targets_the_active_tab() {
             .is_empty()
     );
     assert_eq!(shortcut(&studio, &ctx, Key::W, Modifiers::COMMAND), None);
+}
+
+#[test]
+fn shift_escape_closes_only_the_active_or_visible_pane() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let close_pane = |studio: &Studio| {
+        let mut release = key(Key::Escape, Modifiers::SHIFT);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        let mut command = None;
+        frame(
+            &ctx,
+            vec![release, key(Key::Escape, Modifiers::SHIFT)],
+            |ctx| command = studio.keyboard(ctx),
+        );
+        command
+    };
+    assert_eq!(close_pane(&studio), None);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    assert_eq!(shortcut(&studio, &ctx, Key::Escape, Modifiers::NONE), None);
+    studio.about = true;
+    assert_eq!(close_pane(&studio), None);
+    studio.about = false;
+    frame(&ctx, vec![], |ctx| {
+        egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
+            ui.label("Rename");
+        });
+    });
+    assert_eq!(close_pane(&studio), None);
+    let command = close_pane(&studio).unwrap();
+    assert_eq!(command, Command::ToggleDetails);
+    studio.core.execute(command);
+    assert!(!studio.core.workspace_mut().unwrap().details_visible);
+    assert_eq!(shortcut(&studio, &ctx, Key::Escape, Modifiers::SHIFT), None);
+    assert!(studio.core.workspace_mut().unwrap().explorer_visible);
+    let command = close_pane(&studio).unwrap();
+    assert_eq!(command, Command::ToggleProjectExplorer);
+    studio.core.execute(command);
+    assert!(!studio.core.workspace_mut().unwrap().explorer_visible);
+    assert_eq!(close_pane(&studio), None);
+
+    studio.core.execute(Command::ToggleDetails);
+    studio.core.execute(Command::ToggleProjectExplorer);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Project Settings"), draw);
+    let command = close_pane(&studio).unwrap();
+    assert_eq!(command, Command::ToggleProjectExplorer);
+    studio.core.execute(command);
+    let command = close_pane(&studio).unwrap();
+    assert_eq!(command, Command::ToggleDetails);
+    studio.core.execute(command);
+    assert_eq!(close_pane(&studio), None);
 }
 
 #[test]
@@ -570,7 +644,11 @@ fn clicking_outside_palette_dismisses_without_a_command() {
 
 #[test]
 fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
-    for visuals in [egui::Visuals::light(), egui::Visuals::dark()] {
+    let dark = egui::Visuals {
+        text_edit_bg_color: Some(Color32::from_gray(24)),
+        ..egui::Visuals::dark()
+    };
+    for visuals in [egui::Visuals::light(), dark] {
         let ctx = egui::Context::default();
         ctx.set_visuals(visuals);
         let (mut studio, dir) = test_studio(&ctx);
@@ -594,6 +672,14 @@ fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
         let panel = egui::containers::panel::PanelState::load(&ctx, toolbar).unwrap();
         assert!((36.0..=40.0).contains(&panel.rect.height()));
 
+        let editor_position = text_position(&output, "Open Project Settings");
+        let visuals = &ctx.style().visuals;
+        let editor_fill = visuals.text_edit_bg_color();
+        assert_ne!(editor_fill, visuals.panel_fill);
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.rect.contains(editor_position) && rect.fill == editor_fill)
+        }));
         assert!(panel.rect.contains(text_position(&output, "Build Image")));
         let ellipsis = egui::pos2(panel.rect.right() - 24.0, panel.rect.center().y);
         click(&ctx, ellipsis, &mut draw);
@@ -618,6 +704,28 @@ fn workspace_toolbar_menus_and_recent_switch_work_in_both_themes() {
         );
 
         let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+        let output = frame(&ctx, vec![], &mut draw);
+        let version_field = text_position(&output, "0.1.0");
+        let (fill, border) = if ctx.style().visuals.dark_mode {
+            (40, 116)
+        } else {
+            (248, 135)
+        };
+        let fill = Color32::from_gray(fill);
+        assert_ne!(fill, editor_fill);
+        let has_field = |output: &egui::FullOutput, stroke| {
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.rect.contains(version_field) && rect.fill == fill && rect.stroke == stroke)
+            })
+        };
+        assert!(has_field(
+            &output,
+            egui::Stroke::new(1.0_f32, Color32::from_gray(border))
+        ));
+        click(&ctx, version_field, &mut draw);
+        let output = frame(&ctx, vec![], &mut draw);
+        assert!(has_field(&output, ctx.style().visuals.selection.stroke));
         click(&ctx, project, &mut draw);
         let output = frame(&ctx, vec![], &mut draw);
         click(&ctx, text_position(&output, "Recent Demo"), &mut draw);
@@ -1282,11 +1390,23 @@ fn source_context_menu_uses_editor_history_and_clipboard() {
     let path = Path::new("source.rs");
     fs::write(root.join(path), "éclair").unwrap();
     workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
-    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+    editor_frame_until(&mut studio, &ctx, |_, output| {
         find_text_position(output, "éclair").is_some()
     });
-    let position = text_position(&output, "éclair");
     let menu = |studio: &mut Studio, label| {
+        let session = studio.core.state().session;
+        let path = studio
+            .core
+            .workspace_mut()
+            .unwrap()
+            .active_tab
+            .as_deref()
+            .unwrap();
+        let position = ctx
+            .read_response(editor::source_id(session, path))
+            .expect("active source editor")
+            .rect
+            .center();
         let mut draw = |ctx: &egui::Context| draw_editor(studio, ctx);
         pointer_click(&ctx, position, PointerButton::Secondary, &mut draw);
         let output = frame(&ctx, vec![], &mut draw);
@@ -1384,14 +1504,14 @@ fn hovering_the_unfocused_source_editor_keeps_its_background_without_an_outline(
     assert!(response.hovered());
     assert!(!response.has_focus());
 
-    let fill = ctx.style().visuals.text_edit_bg_color();
+    let style = ctx.style();
+    let fill = style.visuals.text_edit_bg_color();
+    let editor_rect = response.rect.expand(style.interact(&response).expansion);
     let background = output
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.contains(position) => {
-                Some(rect)
-            }
+            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect == editor_rect => Some(rect),
             _ => None,
         })
         .expect("source editor background");
@@ -1527,28 +1647,101 @@ fn project_replace_stages_unopened_files_and_keeps_unsaved_text() {
             .iter()
             .any(|tab| tab == unopened)
     );
+    studio.open_settings(None);
+    assert!(studio.editor_command(Command::FindInProject));
+    frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    let output = frame(&ctx, vec![Event::Text("changed".into())], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    click(&ctx, text_position(&output, "Find"), |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "unopened.txt:1  changed on disk").is_some()
+    });
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    click(
+        &ctx,
+        text_position(&output, "unopened.txt:1  changed on disk"),
+        |ctx| draw_editor(&mut studio, ctx),
+    );
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "changed on disk").is_some()
+    });
+    text_position(&output, "Settings");
+    assert!(!studio.settings_active());
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(unopened)
+    );
+
     assert!(studio.editor_command(Command::CloseProject));
     assert!(studio.editor.close_pending());
     assert!(studio.core.state().project.is_some());
 }
 
 #[test]
-fn settings_search_shows_matching_controls() {
+fn settings_search_and_close_work_without_a_project() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);
-    studio.settings = Some(settings::Settings::default());
-    let _ = frame(&ctx, vec![], |ctx| studio.settings(ctx));
+    studio.open_settings(None);
+    let output = frame(&ctx, vec![], |ctx| studio.settings_page(ctx));
+    text_position(&output, "Settings");
+    text_position(&output, "Appearance");
     let output = frame(&ctx, vec![Event::Text("keyboard".into())], |ctx| {
-        studio.settings(ctx)
+        studio.settings_page(ctx)
     });
     text_position(&output, "Keyboard Shortcuts");
     text_position(&output, "Edit Shortcuts");
+    assert!(find_text_position(&output, "Appearance").is_none());
+    let output = frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
+        let command = studio.keyboard(ctx).unwrap();
+        assert_eq!(command, Command::CloseTab);
+        assert!(studio.editor_command(command));
+        studio.welcome(ctx);
+    });
+    text_position(&output, "Welcome to Mosaic Studio");
+    assert!(studio.settings.is_none());
+}
+
+#[test]
+fn settings_cycles_with_file_tabs_and_closing_it_keeps_the_file_open() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let path = std::path::Path::new("mosaic-project.json");
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), path);
+    studio.open_settings(None);
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    text_position(&output, "Project Settings");
+    text_position(&output, "Appearance");
+    assert!(!studio.availability(Command::SaveFile).is_enabled());
+    frame(&ctx, vec![key(Key::Tab, Modifiers::CTRL)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(!studio.settings_active());
+    frame(
+        &ctx,
+        vec![key(Key::Tab, Modifiers::CTRL.plus(Modifiers::SHIFT))],
+        |ctx| draw_editor(&mut studio, ctx),
+    );
+    assert!(studio.settings_active());
+    frame(&ctx, vec![key(Key::W, Modifiers::COMMAND)], |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    assert!(studio.settings.is_none());
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert_eq!(workspace.tabs, [path]);
+    assert_eq!(workspace.active_tab.as_deref(), Some(path));
 }
 
 #[test]
 fn welcome_and_about_show_release_branding_and_website() {
     let ctx = egui::Context::default();
-    let (studio, _dir) = test_studio(&ctx);
+    let (mut studio, _dir) = test_studio(&ctx);
     let version = format!("Version {VERSION}");
     let welcome = frame(&ctx, vec![], |ctx| {
         studio.welcome(ctx);
@@ -1578,6 +1771,72 @@ fn welcome_and_about_show_release_branding_and_website() {
     assert!(clicked.platform_output.commands.iter().any(|command| {
         matches!(command, egui::OutputCommand::OpenUrl(url) if url.url == "https://bozi.no")
     }));
+}
+
+#[test]
+fn welcome_upgrades_older_projects_only_after_confirmation() {
+    const PREVIOUS_RELEASE: &str = "0.2.0";
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let project = dir.path().join("demo");
+    studio
+        .core
+        .create_project(project.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+
+    let path = project.canonicalize().unwrap().join("mosaic-project.json");
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    document["mosaic_version"] = serde_json::json!(PREVIOUS_RELEASE);
+    let pinned = serde_json::to_vec_pretty(&document).unwrap();
+    std::fs::write(&path, &pinned).unwrap();
+
+    let Some(Effect::PickProject { request }) = studio.core.execute(Command::OpenProject) else {
+        panic!("expected project picker");
+    };
+    studio.core.project_picked(request, Some(path.clone()));
+    finish_work(&mut studio);
+    assert!(studio.core.state().project.is_none());
+    let mut draw = |ctx: &egui::Context| {
+        studio.welcome(ctx);
+    };
+    let output = frame(&ctx, vec![], &mut draw);
+    let upgrade = text_position(&output, "Upgrade Project…");
+    click(&ctx, upgrade, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(
+        &output,
+        &format!(
+            "Change the Mosaic version pin in mosaic-project.json from {PREVIOUS_RELEASE} to {VERSION} and open the project."
+        ),
+    );
+    let cancel = text_position(&output, "Cancel");
+    click(&ctx, cancel, &mut draw);
+    assert_eq!(std::fs::read(&path).unwrap(), pinned);
+    let output = frame(&ctx, vec![], &mut draw);
+    assert!(find_text_position(&output, "Upgrade and Open").is_none());
+    click(&ctx, upgrade, &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let confirm = text_position(&output, "Upgrade and Open");
+    click(&ctx, confirm, &mut draw);
+
+    finish_work(&mut studio);
+    let current: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(current["mosaic_version"], VERSION);
+    assert_eq!(current["version"], document["version"]);
+    assert_eq!(studio.core.state().project.as_ref().unwrap().name, "Demo");
+    workspace::open_tab(
+        studio.core.workspace_mut().unwrap(),
+        std::path::Path::new("mosaic-project.json"),
+    );
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    text_position(&output, "Project version");
+    text_position(&output, document["version"].as_str().unwrap());
+    text_position(&output, "Mosaic release");
+    text_position(&output, VERSION);
 }
 
 #[test]
@@ -1910,6 +2169,7 @@ fn external_layer_import_is_visible_and_inert() {
 #[test]
 fn custom_layer_dialog_previews_the_directory_it_creates() {
     let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
     let (mut studio, dir) = test_studio(&ctx);
     let root = dir.path().join("example");
     studio
@@ -1924,7 +2184,6 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
     frame(&ctx, vec![], &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     text_position(&output, "layers/meta-<name>");
-    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("custom-layer-name")));
     let output = frame(&ctx, vec![Event::Text("meta-board".into())], &mut draw);
     text_position(&output, "layers/meta-meta-board");
 
@@ -1946,6 +2205,38 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
         project_json["layers"],
         serde_json::json!(["layers/meta-board"])
     );
+
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let settings = text_position(&output, "Project Settings");
+    let no_bundles = text_position(&output, "No bundles");
+    let layer = text_position(&output, "meta-board");
+    assert!(settings.y < no_bundles.y && no_bundles.y < layer.y);
+
+    for label in ["meta-board", "conf", "layer.conf"] {
+        let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+            find_text_position(output, label).is_some()
+        });
+        click(&ctx, text_position(&output, label), |ctx| {
+            draw_editor(&mut studio, ctx);
+        });
+    }
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(std::path::Path::new("layers/meta-board/conf/layer.conf"))
+    );
+
+    studio
+        .core
+        .change_configuration(studio_core::ConfigurationChange::CreateBundle {
+            id: "example-app".into(),
+            template: studio_core::BundleTemplate::Draft,
+        });
+    finish_work(&mut studio);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let settings = text_position(&output, "Project Settings");
+    let bundles = text_position(&output, "Bundles");
+    let layer = text_position(&output, "meta-board");
+    assert!(settings.y < bundles.y && bundles.y < layer.y);
 }
 
 #[test]
@@ -1975,9 +2266,31 @@ fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
     );
     finish_work(&mut studio);
     studio.core.workspace_mut().unwrap().explorer_width = 80.0;
+    let explorer = egui::Id::new(("workspace", studio.core.state().session)).with("explorer");
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, explorer_more(&output, &ctx), &mut draw);
+    let more = explorer_more(&output, &ctx);
+    let panel = egui::containers::panel::PanelState::load(&ctx, explorer).unwrap();
+    let divider = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::LineSegment {
+                points: [left, right],
+                ..
+            } if left.y == right.y
+                && panel.rect.contains(*left)
+                && panel.rect.contains(*right)
+                && right.x - left.x >= panel.rect.width() - 20.0
+                && left.y > more.y =>
+            {
+                Some(left.y)
+            }
+            _ => None,
+        })
+        .expect("Explorer header divider");
+    assert!((more.y - (panel.rect.top() + divider) / 2.0).abs() <= 1.0);
+    click(&ctx, more, &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     for label in [
         "Refresh Explorer",

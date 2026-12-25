@@ -11,6 +11,37 @@ use studio_core::{Command, Profile, Workspace};
 const PROJECT_FILE: &str = "mosaic-project.json";
 
 impl Studio {
+    pub(super) fn auxiliary_pane_to_close(
+        &self,
+        ctx: &egui::Context,
+        terminal_focus: bool,
+    ) -> Option<Command> {
+        let state = self.core.state();
+        let workspace = &state.project.as_ref()?.workspace;
+        if ctx.memory(|memory| memory.top_modal_layer().is_some()) {
+            return None;
+        }
+        let details = Command::ToggleDetails;
+        let explorer = Command::ToggleProjectExplorer;
+        let last = self
+            .last_auxiliary_pane
+            .filter(|(session, _)| *session == state.session)
+            .map(|(_, command)| command);
+        terminal_focus
+            .then_some(details)
+            .into_iter()
+            .chain(last)
+            .chain([details, explorer])
+            .find(|&command| {
+                let visible = if command == details {
+                    workspace.details_visible
+                } else {
+                    workspace.explorer_visible
+                };
+                visible && self.availability(command).is_enabled()
+            })
+    }
+
     pub(super) fn workspace(&mut self, ctx: &egui::Context) {
         self.forms.poll_picker(ctx);
         if let Some(project) = self.core.state().project.as_ref() {
@@ -29,6 +60,20 @@ impl Studio {
         let mut toolbar_command = None;
         let mut recent_project = None;
         let mut details_action = None;
+        let mut project_settings_opened = false;
+        let pane_click = if ctx.memory(|memory| memory.top_modal_layer().is_none()) {
+            ctx.input(|input| {
+                input
+                    .pointer
+                    .interact_pos()
+                    .filter(|_| input.pointer.any_pressed())
+            })
+        } else {
+            None
+        };
+        if pane_click.is_some() {
+            self.last_auxiliary_pane = None;
+        }
         let style = ctx.style();
         let toolbar = egui::TopBottomPanel::top(session.with("toolbar"))
             .show_separator_line(false)
@@ -47,7 +92,7 @@ impl Studio {
                         toolbar_command = self.build_toolbar(ui, project, &mut workspace);
                     });
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        self.project_menu(
+                        project_settings_opened = self.project_menu(
                             ui,
                             project,
                             &mut workspace,
@@ -88,6 +133,9 @@ impl Studio {
                         !locked && !state.busy,
                     );
                 });
+            if pane_click.is_some_and(|pos| panel.response.rect.contains(pos)) {
+                self.last_auxiliary_pane = Some((state.session, Command::ToggleDetails));
+            }
             if workspace.details_height <= max_height
                 || panel.response.rect.height() < max_height - 1.0
             {
@@ -110,6 +158,7 @@ impl Studio {
             .inner;
 
         let mut file_change = None;
+        let mut file_opened = false;
         if workspace.explorer_visible {
             let min_width = 80.0;
             let max_width = (ctx.content_rect().width() * 0.46).clamp(min_width, 600.0);
@@ -122,7 +171,7 @@ impl Studio {
                     if locked {
                         ui.disable();
                     }
-                    file_change = self.explorer.show(
+                    (file_change, file_opened) = self.explorer.show(
                         ui,
                         &self.core,
                         project,
@@ -131,6 +180,9 @@ impl Studio {
                         self.forms.dirty_count() > 0 || self.editor.dirty_count() > 0,
                     );
                 });
+            if pane_click.is_some_and(|pos| panel.response.rect.contains(pos)) {
+                self.last_auxiliary_pane = Some((state.session, explorer_command));
+            }
             if workspace.explorer_width <= max_width
                 || panel.response.rect.width() < max_width - 1.0
             {
@@ -138,20 +190,39 @@ impl Studio {
             }
         }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if locked {
-                ui.disable();
-            }
-            editor(
-                ui,
-                &self.core,
-                &mut self.editor,
-                &mut self.forms,
-                session,
-                &mut workspace,
-            );
-        });
-        if workspace != project.workspace
+        let editor_frame =
+            egui::Frame::central_panel(&style).fill(style.visuals.text_edit_bg_color());
+        if (project_settings_opened || file_opened)
+            && let Some(settings) = &mut self.settings
+            && settings.active
+        {
+            settings.active = false;
+            self.editor.reveal_active_tab = true;
+        }
+        egui::CentralPanel::default()
+            .frame(editor_frame)
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!locked, |ui| {
+                    editor(
+                        ui,
+                        &self.core,
+                        &mut self.editor,
+                        &mut self.forms,
+                        session,
+                        &mut workspace,
+                        &mut self.settings,
+                    );
+                });
+                if self.settings_active() {
+                    self.settings(ui);
+                }
+            });
+        if self
+            .core
+            .state()
+            .project
+            .as_ref()
+            .is_some_and(|project| workspace != project.workspace)
             && let Some(current) = self.core.workspace_mut()
         {
             *current = workspace;
@@ -202,7 +273,8 @@ impl Studio {
         workspace: &mut Workspace,
         command: &mut Option<Command>,
         recent_project: &mut Option<PathBuf>,
-    ) {
+    ) -> bool {
+        let mut opened_settings = false;
         let name = RichText::new(&project.name).font(crate::fonts::medium_ui(ui.ctx(), 13.0));
         let button = dropdown_button(ui, egui::Button::new((name, chevron())));
         let can_switch = self.can_switch_project();
@@ -218,6 +290,7 @@ impl Studio {
                 .clicked()
             {
                 open_tab(workspace, Path::new(PROJECT_FILE));
+                opened_settings = true;
                 ui.close();
             }
             ui.separator();
@@ -283,6 +356,7 @@ impl Studio {
             }
         });
         button.on_hover_text(&project.name);
+        opened_settings
     }
 
     fn build_toolbar(
@@ -554,13 +628,16 @@ fn editor(
     forms: &mut super::forms::Forms,
     session: egui::Id,
     workspace: &mut Workspace,
+    settings: &mut Option<super::settings::Settings>,
 ) {
     let project = core.state().project.as_ref().expect("open project");
     let advanced = core.state().advanced;
     let reveal_active_tab = std::mem::take(&mut editor.reveal_active_tab);
     let mut activate = None;
     let mut close = None;
-    if !workspace.tabs.is_empty() {
+    let mut close_settings = false;
+    let mut settings_active = settings.as_ref().is_some_and(|settings| settings.active);
+    if !workspace.tabs.is_empty() || settings.is_some() {
         ui.scope(|ui| {
             ui.spacing_mut().scroll = egui::style::ScrollStyle {
                 bar_width: 4.0,
@@ -579,7 +656,8 @@ fn editor(
                             if editor.is_dirty(path) || forms.is_dirty(path) {
                                 title.push_str(" *");
                             }
-                            let selected = workspace.active_tab.as_ref() == Some(path);
+                            let selected =
+                                !settings_active && workspace.active_tab.as_ref() == Some(path);
                             let (tab, cross) =
                                 editor_tab(ui, session.with(("tab", path)), &title, selected);
                             if selected && reveal_active_tab {
@@ -592,6 +670,21 @@ fn editor(
                                 close = Some(path.clone());
                             }
                         }
+                        if settings.is_some() {
+                            let (tab, cross) = editor_tab(
+                                ui,
+                                session.with("settings-tab"),
+                                "Settings",
+                                settings_active,
+                            );
+                            if settings_active && reveal_active_tab {
+                                tab.scroll_to_me(None);
+                            }
+                            if tab.clicked() {
+                                settings_active = true;
+                            }
+                            close_settings = cross.clicked();
+                        }
                     });
                 });
         });
@@ -599,9 +692,16 @@ fn editor(
     }
     let activated = reveal_active_tab
         || activate.is_some()
-        || workspace.active_tab != project.workspace.active_tab;
+        || workspace.active_tab != project.workspace.active_tab
+        || (close_settings && settings_active);
     if let Some(path) = activate {
         workspace.active_tab = Some(path);
+        settings_active = false;
+    }
+    if close_settings {
+        *settings = None;
+    } else if let Some(settings) = settings {
+        settings.active = settings_active;
     }
     if let Some(path) = close
         && editor.availability(Command::CloseTab, core).is_enabled()
@@ -613,6 +713,9 @@ fn editor(
             forms.forget(&path);
             close_tab(workspace, &path);
         }
+    }
+    if settings.is_some() && settings_active {
+        return;
     }
     super::editor::editor_notice(ui, editor);
     if let Some(path) = workspace.active_tab.as_deref()
@@ -648,7 +751,7 @@ fn editor(
         });
 }
 
-fn editor_tab(
+pub(super) fn editor_tab(
     ui: &mut egui::Ui,
     id: egui::Id,
     title: &str,

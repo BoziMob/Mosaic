@@ -6,7 +6,7 @@ use std::{
 };
 use studio_core::{
     Command, Core, Effect, EntryKind, FileChange, Profile, QemuState, Template, Theme,
-    storage::UserStore,
+    ValidationResult, storage::UserStore, workspace::ProjectLock,
 };
 
 fn core(store: &Path) -> (Core, mpsc::Receiver<()>) {
@@ -171,11 +171,23 @@ fn rejects_incompatible_projects_without_writes_and_keeps_recent_on_failed_reloc
     assert!(!mismatch.join(".mosaic").exists());
     assert_eq!(fs::read_to_string(wrong_path).unwrap(), original);
 
+    let moved_path = moved.join("mosaic-project.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&moved_path).unwrap()).unwrap();
+    manifest["mosaic_version"] = "0.2.0".into();
+    fs::write(&moved_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     let Some(Effect::PickProject { request }) = core.locate_recent(old_recent) else {
         panic!("expected relocation picker");
     };
-    core.project_picked(request, Some(moved.join("mosaic-project.json")));
+    core.project_picked(request, Some(moved_path.clone()));
     settle(&mut core, &wake);
+    assert!(matches!(
+        core.state().result,
+        Some(ValidationResult::UpgradeAvailable { .. })
+    ));
+    core.upgrade_project(moved_path, "0.2.0".into());
+    settle(&mut core, &wake);
+    assert!(core.state().project.is_some());
     assert!(!path.exists());
     assert_eq!(core.state().recents.len(), 1);
     assert_eq!(
@@ -199,6 +211,69 @@ fn rejects_incompatible_projects_without_writes_and_keeps_recent_on_failed_reloc
     assert!(!core.state().advanced);
     assert_eq!(core.state().theme, Theme::System);
     assert_eq!(core.state().recents.len(), 1);
+}
+
+#[test]
+fn opening_an_upgrade_candidate_respects_the_project_lock_and_current_pin() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("demo");
+    mosaic_project::create(&root, Some("Demo"), Template::Empty).unwrap();
+    let path = root.join("mosaic-project.json");
+    let mut project: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let previous = "0.2.0";
+    project["mosaic_version"] = previous.into();
+    let original = serde_json::to_vec_pretty(&project).unwrap();
+    fs::write(&path, &original).unwrap();
+
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    let Some(Effect::PickProject { request }) = core.execute(Command::ValidateProject) else {
+        panic!("expected validation picker");
+    };
+    core.project_picked(request, Some(path.clone()));
+    settle(&mut core, &wake);
+    assert!(matches!(
+        &core.state().result,
+        Some(ValidationResult::UpgradeAvailable { path: candidate, mismatch })
+            if candidate == &path && mismatch.required == previous
+    ));
+    core.upgrade_project(path.clone(), "0.1.0".into());
+    assert!(!core.state().busy);
+
+    let lock = ProjectLock::acquire(&root).unwrap();
+    core.upgrade_project(path.clone(), previous.into());
+    settle(&mut core, &wake);
+    assert!(
+        core.state()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("already open")
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    drop(lock);
+
+    core.open_recent(path.clone());
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_none());
+    project["mosaic_version"] = "0.1.0".into();
+    let changed = serde_json::to_vec_pretty(&project).unwrap();
+    fs::write(&path, &changed).unwrap();
+    core.upgrade_project(path.clone(), previous.into());
+    settle(&mut core, &wake);
+    assert!(core.state().project.is_none());
+    assert!(core.state().error.is_some());
+    assert_eq!(fs::read(&path).unwrap(), changed);
+
+    core.open_recent(path.clone());
+    settle(&mut core, &wake);
+    core.upgrade_project(path, "0.1.0".into());
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_none());
+    assert_eq!(
+        core.state().project.as_ref().unwrap().mosaic_version,
+        mosaic_project::RELEASE
+    );
+    assert!(ProjectLock::acquire(&root).is_err());
 }
 
 #[test]

@@ -3,9 +3,10 @@ Portable Mosaic projects
 
 A project contains product configuration and its own application bundles and
 Yocto layers. Keep it outside the Mosaic installation and share it through
-Git. The project pins the exact Mosaic release in ``mosaic_version``. Opening
-with a different release fails until you use the matching installation or
-explicitly upgrade a supported project.
+Git. The project pins the exact Mosaic release in ``mosaic_version`` so
+collaborators can build with the same framework and default builder. Use the
+matching installation or explicitly upgrade the project when moving to a new
+release.
 
 Create and validate
 -------------------
@@ -95,8 +96,16 @@ In Studio, project settings edit the metadata and hardware lists. Create a
 local layer to register its directory automatically, then add a target by
 selecting that layer and supplying the Yocto machine name. Studio writes a
 multiconfig that selects the supplied machine. Edit the generated configuration
-in the layer for advanced hardware settings. External layer registration is
-not available in Studio.
+in the layer for advanced hardware settings.
+
+For a third-party BSP, check out the layer inside the project, for example
+at ``layers/meta-vendor``. A Git submodule lets the project record the layer's
+exact commit. Initialize the submodule before opening or building the project.
+In **Project Settings**, add the layer directory under **Custom layers** and
+add its machine name under **Targets** if the layer provides a matching
+``conf/machine/<target>.conf``. Register any required layers that the
+framework does not already provide. Keep product-specific overrides in a
+project-owned layer. Studio uses the checked-out directories on disk.
 
 Bundles and recovery
 ~~~~~~~~~~~~~~~~~~~~
@@ -162,14 +171,17 @@ Each v1 bundle requires an application. The v2 manifest also supports
 service-only bundles, explicit incomplete drafts and shared service references.
 Add new fields only when the corresponding schema version supports them.
 
-Run the following command to upgrade explicitly.
+In Studio, open the project from Welcome and choose **Upgrade Project…**
+when offered. Review the versions and confirm **Upgrade and Open**. From
+the CLI, run the following command.
 
 .. code-block:: bash
 
    mosaic project upgrade kitchen
 
 Schema 1 projects can upgrade from an older release in the same major
-version after project and variant validation. Projects already using the
+series after project and variant validation. A successful upgrade updates
+``mosaic_version`` in ``mosaic-project.json``. Projects already using the
 current release are validated without rewriting their pins. Install the
 matching Mosaic release to open a project with a newer or unsupported pin.
 

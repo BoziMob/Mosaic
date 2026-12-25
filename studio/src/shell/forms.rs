@@ -388,15 +388,27 @@ fn label(key: &str) -> &'static str {
 }
 
 fn project_fields(ui: &mut egui::Ui, value: &mut Value, focus: &mut Option<String>) {
-    for key in [
-        "name",
+    focused_field(ui, value, "name", label("name"), true, "name", focus);
+    focused_field(
+        ui,
+        value,
         "version",
-        "organization",
-        "description",
-        "author",
-        "license",
-    ] {
-        focused_field(ui, value, key, true, key, focus);
+        "Project version",
+        true,
+        "version",
+        focus,
+    );
+    ui.horizontal(|ui| {
+        ui.label("Mosaic release");
+        ui.label(
+            value
+                .get("mosaic_version")
+                .and_then(Value::as_str)
+                .unwrap_or("Unavailable"),
+        );
+    });
+    for key in ["organization", "description", "author", "license"] {
+        focused_field(ui, value, key, label(key), true, key, focus);
     }
     for key in ["targets", "layers", "bundles"] {
         super::icons::collapsing(
@@ -420,7 +432,6 @@ fn project_fields(ui: &mut egui::Ui, value: &mut Value, focus: &mut Option<Strin
             },
         );
     }
-    ui.weak("Mosaic release is pinned to the installed version.");
 }
 
 fn manifest_fields(
@@ -441,7 +452,7 @@ fn manifest_fields(
         ui.weak("Use Rename Bundle to change the ID and update references.");
     }
     for field in ["name", "version", "license", "license_file"] {
-        focused_field(ui, value, field, false, field, focus);
+        focused_field(ui, value, field, label(field), false, field, focus);
     }
     if value.get("app").is_some_and(Value::is_object) {
         egui::CollapsingHeader::new("Application")
@@ -508,8 +519,8 @@ fn manifest_fields(
                     continue;
                 }
                 ui.push_id(index, |ui| {
-                    string_field(ui, reference, "bundle", false);
-                    string_field(ui, reference, "service", false);
+                    string_field(ui, reference, "bundle", label("bundle"), false);
+                    string_field(ui, reference, "service", label("service"), false);
                     if let Some(bundle) = reference.get("bundle").and_then(Value::as_str)
                         && let Some(owner) = project.bundles.iter().find(|owner| owner.id == bundle)
                         && ui.button("Open owning manifest").clicked()
@@ -624,7 +635,7 @@ pub(super) fn profile_fields(ui: &mut egui::Ui, value: &mut Value, inputs: &mut 
                     let key = inputs.keys.entry(profile.into()).or_default();
                     ui.horizontal(|ui| {
                         ui.label("Setting name");
-                        ui.text_edit_singleline(key);
+                        form_text_edit(ui, egui::TextEdit::singleline(key));
                         if ui
                             .add_enabled(
                                 !key.trim().is_empty() && !settings.contains_key(key.as_str()),
@@ -671,6 +682,7 @@ fn object_fields(
                 ui,
                 object,
                 field,
+                label(field),
                 false,
                 &format!("{prefix}.{field}"),
                 focus,
@@ -715,7 +727,7 @@ fn object_fields(
     if object.get("unit").is_some() {
         ui.label(label("unit"));
         if object["unit"].is_string() {
-            string_field(ui, object, "unit", false);
+            string_field(ui, object, "unit", label("unit"), false);
         } else {
             list_field(ui, object, "unit");
         }
@@ -761,11 +773,12 @@ fn focused_field(
     ui: &mut egui::Ui,
     object: &mut Value,
     key: &str,
+    caption: &str,
     optional: bool,
     field: &str,
     focus: &mut Option<String>,
 ) {
-    let response = string_field(ui, object, key, optional);
+    let response = string_field(ui, object, key, caption, optional);
     if focus.as_deref() == Some(field) {
         response.request_focus();
         response.scroll_to_me(Some(egui::Align::Center));
@@ -777,6 +790,7 @@ fn string_field(
     ui: &mut egui::Ui,
     object: &mut Value,
     key: &str,
+    caption: &str,
     optional: bool,
 ) -> egui::Response {
     let mut text = object
@@ -785,8 +799,8 @@ fn string_field(
         .unwrap_or_default()
         .to_owned();
     ui.horizontal(|ui| {
-        ui.label(label(key));
-        let response = ui.text_edit_singleline(&mut text);
+        ui.label(caption);
+        let response = form_text_edit(ui, egui::TextEdit::singleline(&mut text));
         if response.changed() {
             object[key] = if optional && text.is_empty() {
                 Value::Null
@@ -797,6 +811,47 @@ fn string_field(
         response
     })
     .inner
+}
+
+pub(super) fn form_text_edit(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
+    let style = ui.style().clone();
+    let (fill, border) = if style.visuals.dark_mode {
+        (40, 116)
+    } else {
+        (248, 135)
+    };
+    let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(border));
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.bg_stroke = stroke;
+    widgets.hovered.bg_stroke = stroke;
+    widgets.active.bg_stroke = stroke;
+    let response = ui.add(edit.background_color(egui::Color32::from_gray(fill)));
+    ui.set_style(style);
+    response
+}
+
+#[derive(Default)]
+pub(super) struct DialogForm {
+    initial_focus_set: bool,
+}
+
+impl DialogForm {
+    pub(super) fn text_edit(
+        &mut self,
+        ui: &mut egui::Ui,
+        edit: egui::TextEdit<'_>,
+    ) -> egui::Response {
+        let response = form_text_edit(ui, edit);
+        // Egui disables an area's contents during its initial sizing pass.
+        if !self.initial_focus_set
+            && (response.enabled() || ui.is_sizing_pass())
+            && response.sense.is_focusable()
+        {
+            response.request_focus();
+            self.initial_focus_set = true;
+        }
+        response
+    }
 }
 
 fn bool_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {
@@ -818,7 +873,7 @@ fn list_field(ui: &mut egui::Ui, object: &mut Value, key: &str) {
         let mut text = item.as_str().unwrap_or_default().to_owned();
         ui.push_id(index, |ui| {
             ui.horizontal(|ui| {
-                if ui.text_edit_singleline(&mut text).changed() {
+                if form_text_edit(ui, egui::TextEdit::singleline(&mut text)).changed() {
                     *item = json!(text);
                 }
                 if ui.small_button("Remove").clicked() {

@@ -396,17 +396,16 @@ impl Editor {
         let id = source_id(session, path);
         let mut reload = false;
         let mut overwrite = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.weak(path.display().to_string());
-            if !source.writable {
-                ui.label("Read only");
-            } else if self.writing && self.search.is_none() {
+        if !source.writable {
+            ui.label("Read only");
+        } else if self.writing && self.search.is_none() {
+            ui.horizontal_wrapped(|ui| {
                 ui.spinner();
                 ui.label("Saving…");
-            } else if source.document.is_dirty() {
-                ui.label("Unsaved");
-            }
-        });
+            });
+        } else if source.document.is_dirty() {
+            ui.label("Unsaved");
+        }
         if let Some(conflict) = &source.conflict {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
@@ -662,22 +661,38 @@ fn source_context_menu(
 
 impl Studio {
     pub(super) fn editor_command(&mut self, command: Command) -> bool {
+        if command == Command::CloseTab && self.settings_active() {
+            self.settings = None;
+            self.editor.reveal_active_tab = true;
+            return true;
+        }
         if matches!(command, Command::NextTab | Command::PreviousTab) {
-            if let Some(workspace) = self.core.workspace_mut()
-                && workspace.tabs.len() > 1
-            {
-                let count = workspace.tabs.len();
-                let current = workspace
-                    .tabs
-                    .iter()
-                    .position(|path| Some(path) == workspace.active_tab.as_ref());
-                let next = if command == Command::PreviousTab {
-                    current.map_or(count - 1, |index| (index + count - 1) % count)
-                } else {
-                    current.map_or(0, |index| (index + 1) % count)
-                };
-                workspace.active_tab = Some(workspace.tabs[next].clone());
-                self.editor.reveal_active_tab = true;
+            let settings_active = self.settings_active();
+            if let Some(workspace) = self.core.workspace_mut() {
+                let file_count = workspace.tabs.len();
+                let count = file_count + usize::from(self.settings.is_some());
+                if count > 1 {
+                    let current = if settings_active {
+                        Some(file_count)
+                    } else {
+                        workspace
+                            .tabs
+                            .iter()
+                            .position(|path| Some(path) == workspace.active_tab.as_ref())
+                    };
+                    let next = if command == Command::PreviousTab {
+                        current.map_or(count - 1, |index| (index + count - 1) % count)
+                    } else {
+                        current.map_or(0, |index| (index + 1) % count)
+                    };
+                    if let Some(settings) = &mut self.settings {
+                        settings.active = next == file_count;
+                    }
+                    if let Some(path) = workspace.tabs.get(next) {
+                        workspace.active_tab = Some(path.clone());
+                    }
+                    self.editor.reveal_active_tab = true;
+                }
             }
             return true;
         }
@@ -758,7 +773,12 @@ impl Studio {
     }
 
     pub(super) fn editor_dialogs(&mut self, ctx: &egui::Context) {
-        self.editor.search_dialog(ctx, &mut self.core);
+        if self.editor.search_dialog(ctx, &mut self.core) {
+            if let Some(settings) = &mut self.settings {
+                settings.active = false;
+            }
+            self.editor.reveal_active_tab = true;
+        }
         let Some(target) = &self.editor.close else {
             return;
         };

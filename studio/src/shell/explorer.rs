@@ -1,4 +1,5 @@
 use super::{
+    forms::DialogForm,
     icons::{self, Icon},
     managed::Request,
     workspace::open_tab,
@@ -51,7 +52,7 @@ impl Explorer {
         session: egui::Id,
         workspace: &mut Workspace,
         configuration_blocked: bool,
-    ) -> Option<FileChange> {
+    ) -> (Option<FileChange>, bool) {
         if self.session != Some(session) {
             *self = Self {
                 session: Some(session),
@@ -82,6 +83,10 @@ impl Explorer {
         ui.ctx().request_repaint_after(STATUS_REFRESH);
 
         let busy = core.state().busy;
+        let separator_spacing = 6.0;
+        let panel_top = f32::from(egui::Frame::side_top_panel(ui.style()).inner_margin.top);
+        // Match the gap between the toolbar and the center of the divider.
+        ui.add_space(ui.spacing().item_spacing.y + separator_spacing / 2.0 - panel_top);
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center),
@@ -189,7 +194,7 @@ impl Explorer {
                 selector.on_hover_text(format!("Explorer view: {name}"));
             },
         );
-        ui.separator();
+        ui.add(egui::Separator::default().spacing(separator_spacing));
         let mut tree = Tree {
             project,
             workspace,
@@ -197,6 +202,7 @@ impl Explorer {
             statuses: &self.statuses,
             prompt: &mut self.prompt,
             directory_request: None,
+            file_opened: false,
             busy,
             configuration_blocked,
             request: &mut self.request,
@@ -214,7 +220,10 @@ impl Explorer {
             let pending = core.read_directory(directory.path.clone(), directory.framework);
             self.pending = Some((directory, pending));
         }
-        let prompt = self.prompt.as_mut()?;
+        let file_opened = tree.file_opened;
+        let Some(prompt) = self.prompt.as_mut() else {
+            return (None, file_opened);
+        };
         let (close, change) = prompt.show(ui.ctx(), busy);
         if close {
             self.prompt = None;
@@ -224,7 +233,7 @@ impl Explorer {
             self.pending = None;
             self.status_requested = None;
         }
-        change
+        (change, file_opened)
     }
     fn project_actions(&mut self, ui: &mut egui::Ui, core: &Core) {
         for (label, request, enabled) in [
@@ -273,6 +282,7 @@ struct Tree<'a> {
     statuses: &'a HashMap<PathBuf, GitStatus>,
     prompt: &'a mut Option<Prompt>,
     directory_request: Option<Directory>,
+    file_opened: bool,
     busy: bool,
     configuration_blocked: bool,
     request: &'a mut Option<Request>,
@@ -287,68 +297,16 @@ impl Tree<'_> {
                 "Project Settings",
                 false,
             );
-            if self.project.bundles.is_empty() {
-                ui.weak("No bundles");
-                return;
+            self.show_bundles(ui);
+            for layer in &self.project.layers {
+                let path = Path::new(layer);
+                if !self.project.file_policy().is_internal(path) {
+                    self.branch(ui, &file_name(path), path, false, true, |tree, ui| {
+                        tree.children(ui, path, false);
+                    })
+                    .on_hover_text(layer);
+                }
             }
-            self.branch(
-                ui,
-                "Bundles",
-                Path::new("apps"),
-                false,
-                false,
-                |tree, ui| {
-                    for bundle in &tree.project.bundles {
-                        let excluded = !bundle.selected
-                            || (tree.workspace.profile == studio_core::Profile::Prod
-                                && !bundle.include_in_prod);
-                        let label = if excluded {
-                            format!("{} (excluded)", bundle.name)
-                        } else {
-                            bundle.name.clone()
-                        };
-                        let directory = bundle.manifest.parent().expect("bundle has a directory");
-                        let response =
-                            tree.branch(ui, &label, directory, false, false, |tree, ui| {
-                                tree.file(ui, &bundle.manifest, "Manifest", false);
-                                if let Some(application) = &bundle.application {
-                                    tree.source(ui, "Application", application);
-                                }
-                                for service in &bundle.services {
-                                    let response = tree.source(ui, "Service", service);
-                                    tree.managed_menu(
-                                        &response,
-                                        &[
-                                            (
-                                                "Rename Service…",
-                                                Request::RenameService(
-                                                    bundle.id.clone(),
-                                                    service.name.clone(),
-                                                ),
-                                            ),
-                                            (
-                                                "Remove Service…",
-                                                Request::RemoveService(
-                                                    bundle.id.clone(),
-                                                    service.name.clone(),
-                                                ),
-                                            ),
-                                        ],
-                                    );
-                                }
-                            });
-                        tree.managed_menu(
-                            &response,
-                            &[
-                                ("Add Service…", Request::AddService(bundle.id.clone())),
-                                ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
-                                ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
-                                ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
-                            ],
-                        );
-                    }
-                },
-            );
         } else {
             self.children(ui, Path::new(""), false);
             if self.workspace.explorer_view == ExplorerView::FullFilesystem {
@@ -370,6 +328,70 @@ impl Tree<'_> {
                 }
             }
         }
+    }
+
+    fn show_bundles(&mut self, ui: &mut egui::Ui) {
+        if self.project.bundles.is_empty() {
+            ui.weak("No bundles");
+            return;
+        }
+        self.branch(
+            ui,
+            "Bundles",
+            Path::new("apps"),
+            false,
+            false,
+            |tree, ui| {
+                for bundle in &tree.project.bundles {
+                    let excluded = !bundle.selected
+                        || (tree.workspace.profile == studio_core::Profile::Prod
+                            && !bundle.include_in_prod);
+                    let label = if excluded {
+                        format!("{} (excluded)", bundle.name)
+                    } else {
+                        bundle.name.clone()
+                    };
+                    let directory = bundle.manifest.parent().expect("bundle has a directory");
+                    let response = tree.branch(ui, &label, directory, false, false, |tree, ui| {
+                        tree.file(ui, &bundle.manifest, "Manifest", false);
+                        if let Some(application) = &bundle.application {
+                            tree.source(ui, "Application", application);
+                        }
+                        for service in &bundle.services {
+                            let response = tree.source(ui, "Service", service);
+                            tree.managed_menu(
+                                &response,
+                                &[
+                                    (
+                                        "Rename Service…",
+                                        Request::RenameService(
+                                            bundle.id.clone(),
+                                            service.name.clone(),
+                                        ),
+                                    ),
+                                    (
+                                        "Remove Service…",
+                                        Request::RemoveService(
+                                            bundle.id.clone(),
+                                            service.name.clone(),
+                                        ),
+                                    ),
+                                ],
+                            );
+                        }
+                    });
+                    tree.managed_menu(
+                        &response,
+                        &[
+                            ("Add Service…", Request::AddService(bundle.id.clone())),
+                            ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
+                            ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
+                            ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
+                        ],
+                    );
+                }
+            },
+        );
     }
 
     fn source(&mut self, ui: &mut egui::Ui, kind: &str, source: &BundleSource) -> egui::Response {
@@ -559,6 +581,7 @@ impl Tree<'_> {
         );
         if response.clicked() {
             open_tab(self.workspace, tab);
+            self.file_opened = true;
         }
         if !framework {
             self.context_menu(&response, path, false);
@@ -584,10 +607,10 @@ impl Tree<'_> {
                         .add_enabled(can_rename, egui::Button::new("Rename…"))
                         .clicked()
                     {
-                        *self.prompt = Some(Prompt::Rename {
+                        *self.prompt = Some(Prompt::new(FileOperation::Rename {
                             path: path.to_owned(),
                             name: file_name(path),
-                        });
+                        }));
                         ui.close();
                     }
                     let delete = if directory {
@@ -599,10 +622,10 @@ impl Tree<'_> {
                         .add_enabled(can_delete, egui::Button::new(delete))
                         .clicked()
                     {
-                        *self.prompt = Some(Prompt::Delete {
+                        *self.prompt = Some(Prompt::new(FileOperation::Delete {
                             path: path.to_owned(),
                             directory,
-                        });
+                        }));
                         ui.close();
                     }
                 });
@@ -668,11 +691,11 @@ fn view_name(view: ExplorerView) -> &'static str {
 fn creation_menu(ui: &mut egui::Ui, path: &Path, prompt: &mut Option<Prompt>) {
     for (directory, label) in [(false, "New File…"), (true, "New Folder…")] {
         if ui.button(label).clicked() {
-            *prompt = Some(Prompt::Create {
+            *prompt = Some(Prompt::new(FileOperation::Create {
                 parent: path.to_owned(),
                 name: String::new(),
                 directory,
-            });
+            }));
             ui.close();
         }
     }
@@ -686,7 +709,12 @@ fn receive<T>(pending: &Receiver<Result<T, String>>) -> Option<Result<T, String>
     }
 }
 
-enum Prompt {
+struct Prompt {
+    operation: FileOperation,
+    form: DialogForm,
+}
+
+enum FileOperation {
     Create {
         parent: PathBuf,
         name: String,
@@ -703,17 +731,26 @@ enum Prompt {
 }
 
 impl Prompt {
+    fn new(operation: FileOperation) -> Self {
+        Self {
+            operation,
+            form: DialogForm::default(),
+        }
+    }
+
     fn show(&mut self, ctx: &egui::Context, busy: bool) -> (bool, Option<FileChange>) {
         let modal = egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
             ui.set_min_width(260.0_f32);
-            let (action, change) = match self {
-                Self::Create {
+            let (action, change) = match &mut self.operation {
+                FileOperation::Create {
                     parent,
                     name,
                     directory,
                 } => {
-                    ui.heading(if *directory { "New Folder" } else { "New File" });
-                    ui.text_edit_singleline(name);
+                    let title = ui.heading(if *directory { "New Folder" } else { "New File" });
+                    self.form
+                        .text_edit(ui, egui::TextEdit::singleline(name))
+                        .labelled_by(title.id);
                     let change = valid_name(name).then(|| {
                         if *directory {
                             FileChange::NewDirectory(parent.join(name))
@@ -723,10 +760,12 @@ impl Prompt {
                     });
                     ("Create", change)
                 }
-                Self::Rename { path, name } => {
-                    ui.heading("Rename");
+                FileOperation::Rename { path, name } => {
+                    let title = ui.heading("Rename");
                     ui.label(path.display().to_string());
-                    ui.text_edit_singleline(name);
+                    self.form
+                        .text_edit(ui, egui::TextEdit::singleline(name))
+                        .labelled_by(title.id);
                     let change = (valid_name(name)
                         && path.file_name().is_none_or(|file| file != name.as_str()))
                     .then(|| FileChange::Rename {
@@ -735,7 +774,7 @@ impl Prompt {
                     });
                     ("Rename", change)
                 }
-                Self::Delete { path, directory } => {
+                FileOperation::Delete { path, directory } => {
                     ui.heading(if *directory {
                         "Delete Empty Folder?"
                     } else {
@@ -769,6 +808,26 @@ fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_file_and_folder_accept_immediate_typing() {
+        for directory in [false, true] {
+            let ctx = egui::Context::default();
+            let mut prompt = Prompt::new(FileOperation::Create {
+                parent: PathBuf::new(),
+                name: String::new(),
+                directory,
+            });
+            let mut draw = |ctx: &egui::Context| {
+                prompt.show(ctx, false);
+            };
+            super::super::tests::frame(&ctx, vec![], &mut draw);
+            super::super::tests::frame(&ctx, vec![egui::Event::Text("board".into())], draw);
+            assert!(
+                matches!(prompt.operation, FileOperation::Create { name, .. } if name == "board")
+            );
+        }
+    }
 
     #[test]
     fn git_colors_are_readable_in_both_themes() {

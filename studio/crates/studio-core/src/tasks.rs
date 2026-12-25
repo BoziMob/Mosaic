@@ -176,11 +176,9 @@ fn validate(
         .is_some_and(|name| name == "mosaic-project.json")
     {
         let root = path.parent().unwrap_or_else(|| Path::new("."));
-        mosaic_project::open(root, selection)
-            .map(|project| project.project.name)
-            .map_err(|error| format!("{error:#}"))
+        mosaic_project::open(root, selection).map(|project| project.project.name)
     } else {
-        Err("Select a mosaic-project.json file".into())
+        Err(anyhow::anyhow!("Select a mosaic-project.json file"))
     };
     if cancelled.load(Ordering::Acquire) {
         return ValidationResult::Cancelled;
@@ -190,10 +188,7 @@ fn validate(
             path: path.to_owned(),
             name,
         },
-        Err(error) => ValidationResult::Failed {
-            path: path.to_owned(),
-            error,
-        },
+        Err(error) => ValidationResult::from_error(path.to_owned(), error),
     }
 }
 

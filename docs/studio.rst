@@ -118,6 +118,11 @@ Studio checks the project against its Mosaic release before opening it.
 Each Studio window holds one project, and a second instance reports an error
 if the same project is already open.
 
+If the project pins an older release that Studio can upgrade, Welcome shows
+**Upgrade Project…**. Review the current and new Mosaic versions, then
+choose **Upgrade and Open** to validate the project and its variants, update
+the release pin, and open the project.
+
 Successfully opened projects appear under **Recent Projects**. Select a
 project row to open it. When a project path is unavailable, choose
 **Locate…** and select ``mosaic-project.json`` at its new location. Studio
@@ -127,10 +132,15 @@ of a row to remove the entry and keep the project files.
 Use the workspace
 -----------------
 
-The Explorer opens in **Project** view. Expand **Bundles**, then a bundle,
-to see its manifest, application, and services. Select source files to open
-editor tabs. Excluded bundles remain available for editing.
+The Explorer opens in **Project** view. **Bundles** appears above registered
+Yocto layers. Expand **Bundles**, then a bundle, to see its manifest,
+application, and services. Select source files to open editor tabs. Excluded
+bundles remain available for editing.
 **Project Settings** and each **Manifest** open in specialized editing tabs.
+In **Project Settings**, **Project version** is your product's version.
+**Mosaic release** shows the framework version pinned by the project and
+updates when you upgrade it.
+
 Bundle settings apply to the entire bundle. Use **Enabled** and
 **Include in production** to control image selection while keeping sources
 available in the Explorer.
@@ -139,7 +149,8 @@ In **Project** view, open the Explorer’s **…** menu to create a bundle,
 generate a manifest for an existing directory under ``apps``, create a local
 layer or add a custom target.
 **Create Custom Layer** previews the directory as you type. Enter ``board``
-to create ``layers/meta-board``.
+to create ``layers/meta-board``. Expand **meta-board** in **Project** view
+to browse and edit the layer's files.
 For an existing bundle, open its context menu to add a service with a supplied
 systemd unit, regenerate its manifest, rename or remove it. Service context
 menus provide rename and removal. Renaming updates shared references, and
@@ -178,8 +189,9 @@ Use **Delete File…** to remove project-local ``.DS_Store`` files.
 
 Show or hide the tree with the Explorer icon at the left edge or
 **View > Toggle Project Explorer**. Use the minimize button at the right end
-of the Details tab bar to collapse the pane. Use **Details** in the status bar
-to reopen it.
+of the Details tab bar to collapse it and **Details** in the status bar to
+reopen it. Press **Shift+Esc** to close an open pane. From the editor,
+it closes Details first and then the Explorer.
 
 The build configuration picker on the right of the project toolbar shows
 the active profile and target selection. Open it to choose **Development**
@@ -261,8 +273,9 @@ press **Enter** to run it.
 Preferences
 -----------
 
-Open **View > Settings** to search preferences, choose the appearance,
-change the global advanced-mode preference, or view keyboard assignments.
+Choose **View > Settings**. In the Settings tab, search preferences,
+choose the appearance, change the global advanced-mode preference, or
+view keyboard assignments.
 Shortcut editing is disabled. **Reset Preferences…** restores preference
 defaults while keeping recent projects and per-project workspaces.
 **Clear Recent Projects…** clears only the recent-project list.

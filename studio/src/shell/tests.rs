@@ -2236,9 +2236,31 @@ fn project_actions_stay_on_one_line_in_a_narrow_explorer() {
     );
     finish_work(&mut studio);
     studio.core.workspace_mut().unwrap().explorer_width = 80.0;
+    let explorer = egui::Id::new(("workspace", studio.core.state().session)).with("explorer");
     let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, explorer_more(&output, &ctx), &mut draw);
+    let more = explorer_more(&output, &ctx);
+    let panel = egui::containers::panel::PanelState::load(&ctx, explorer).unwrap();
+    let divider = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::LineSegment {
+                points: [left, right],
+                ..
+            } if left.y == right.y
+                && panel.rect.contains(*left)
+                && panel.rect.contains(*right)
+                && right.x - left.x >= panel.rect.width() - 20.0
+                && left.y > more.y =>
+            {
+                Some(left.y)
+            }
+            _ => None,
+        })
+        .expect("Explorer header divider");
+    assert!((more.y - (panel.rect.top() + divider) / 2.0).abs() <= 1.0);
+    click(&ctx, more, &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     for label in [
         "Refresh Explorer",

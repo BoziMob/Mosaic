@@ -82,6 +82,10 @@ impl Explorer {
         ui.ctx().request_repaint_after(STATUS_REFRESH);
 
         let busy = core.state().busy;
+        let separator_spacing = 6.0;
+        let panel_top = f32::from(egui::Frame::side_top_panel(ui.style()).inner_margin.top);
+        // Match the gap between the toolbar and the center of the divider.
+        ui.add_space(ui.spacing().item_spacing.y + separator_spacing / 2.0 - panel_top);
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center),
@@ -189,7 +193,7 @@ impl Explorer {
                 selector.on_hover_text(format!("Explorer view: {name}"));
             },
         );
-        ui.separator();
+        ui.add(egui::Separator::default().spacing(separator_spacing));
         let mut tree = Tree {
             project,
             workspace,

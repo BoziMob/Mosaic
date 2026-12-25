@@ -1,6 +1,7 @@
 //! Local Docker builds for independent Mosaic projects.
 mod config;
 mod export;
+mod framework;
 mod process;
 mod terminal;
 
@@ -16,8 +17,10 @@ use std::{
     },
 };
 
-pub const DEFAULT_IMAGE: &str = "ghcr.io/bozimob/mosaic-builder:0.1.0";
+pub const DEFAULT_IMAGE: &str =
+    concat!("ghcr.io/bozimob/mosaic-builder:", env!("CARGO_PKG_VERSION"));
 use config::{Lock, Storage, check_disk, host_ids};
+pub use framework::framework_root;
 pub use terminal::BuilderTerminal;
 
 #[derive(Debug, Clone, Serialize)]
@@ -162,17 +165,8 @@ impl Backend {
     }
 
     pub fn discover() -> Result<Self> {
-        let framework = if let Some(root) = std::env::var_os("MOSAIC_ROOT") {
-            PathBuf::from(root)
-        } else {
-            let exe = std::env::current_exe()?;
-            let cwd = std::env::current_dir()?;
-            cwd.ancestors()
-                .chain(exe.ancestors())
-                .find(|p| p.join("setup-build-env").is_file())
-                .context("cannot locate framework; set MOSAIC_ROOT to the Mosaic installation")?
-                .to_path_buf()
-        };
+        let framework = framework_root()?
+            .context("cannot locate framework. Set MOSAIC_ROOT to the Mosaic installation")?;
         Ok(Self::new(framework, "docker".into()))
     }
 

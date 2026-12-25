@@ -1,4 +1,4 @@
-use super::{Shell, Status, Transcript};
+use super::{Input, Shell, Size, State, Status};
 use anyhow::{Context, Result};
 use std::{
     env,
@@ -23,8 +23,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 pub(super) fn run(
     shell: Shell,
-    input: Receiver<Vec<u8>>,
-    state: &Mutex<Transcript>,
+    input: Receiver<Input>,
+    state: &Mutex<State>,
     cancelled: &AtomicBool,
     wake: &impl Fn(),
 ) -> Result<Option<ExitStatus>> {
@@ -32,7 +32,11 @@ pub(super) fn run(
         Shell::Host(root) => {
             let shell = env::var_os("SHELL").filter(|shell| !shell.is_empty());
             let mut command = Command::new(shell.as_deref().unwrap_or("/bin/sh".as_ref()));
-            command.current_dir(root).arg("-i").env("TERM", "dumb");
+            command
+                .current_dir(root)
+                .arg("-i")
+                .env("TERM", "xterm-256color")
+                .env("COLORTERM", "truecolor");
             (None, command)
         }
         Shell::Builder(root, selection) => {
@@ -45,10 +49,24 @@ pub(super) fn run(
         return Ok(None);
     }
 
-    let (mut child, mut terminal) = spawn(command).context("opening shell on a pseudo-terminal")?;
-    state.lock().unwrap().status = Status::Running;
+    let size = state.lock().unwrap().requested_size;
+    let (mut child, mut terminal) =
+        spawn(command, size).context("opening shell on a pseudo-terminal")?;
+    {
+        let mut state = state.lock().unwrap();
+        state.emulator.resize(size);
+        state.status = Status::Running;
+    }
     wake();
-    let result = communicate(&mut child, &mut terminal, input, state, cancelled, wake);
+    let result = communicate(
+        &mut child,
+        &mut terminal,
+        input,
+        state,
+        cancelled,
+        wake,
+        size,
+    );
     drop(terminal);
     if !matches!(&result, Ok(Some(exit)) if exit.success()) {
         let _ = child.kill();
@@ -63,60 +81,124 @@ pub(super) fn run(
 fn communicate(
     child: &mut Child,
     terminal: &mut File,
-    input: Receiver<Vec<u8>>,
-    state: &Mutex<Transcript>,
+    input: Receiver<Input>,
+    state: &Mutex<State>,
     cancelled: &AtomicBool,
     wake: &impl Fn(),
+    mut size: Size,
 ) -> io::Result<Option<ExitStatus>> {
     let mut output = [0; 8192];
     let mut pending = Vec::new();
     let mut written = 0;
+    let mut responses = Vec::new();
     loop {
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
         }
         let exit = child.try_wait()?;
+        let requested = state.lock().unwrap().requested_size;
+        let mut changed = false;
+        let mut drained = false;
+        if requested != size && exit.is_none() {
+            resize(terminal, requested)?;
+            size = requested;
+            state.lock().unwrap().emulator.resize(size);
+            changed = true;
+        }
         // Read a bounded batch so a chatty program cannot starve input or cancellation.
         for _ in 0..8 {
             match terminal.read(&mut output) {
-                Ok(0) => break,
-                Ok(count) => state.lock().unwrap().append(&output[..count]),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                // On Linux the master returns EIO once the slave has closed.
-                Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
+                Ok(0) => {
+                    drained = true;
+                    break;
+                }
+                Ok(count) => {
+                    let mut state = state.lock().unwrap();
+                    state.emulator.advance(&output[..count]);
+                    state.emulator.append_responses(size, &mut responses);
+                    changed = true;
+                }
+                Err(error) if drained_output(&error) => {
+                    drained = true;
+                    break;
+                }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
             }
+        }
+        {
+            let mut state = state.lock().unwrap();
+            if state.emulator.flush_sync(drained && exit.is_some()) {
+                state.emulator.append_responses(size, &mut responses);
+                changed = true;
+            }
+        }
+        if changed {
             wake();
         }
         if exit.is_some() {
-            return Ok(exit);
+            if drained {
+                return Ok(exit);
+            }
+            continue;
         }
 
         if written == pending.len() {
-            let Ok(bytes) = input.recv_timeout(POLL_INTERVAL) else {
+            let event = input.try_recv().ok();
+            pending = if let Some(event) = event {
+                event.encode(state.lock().unwrap().emulator.mode())
+            } else if !responses.is_empty() {
+                std::mem::take(&mut responses)
+            } else if drained {
+                let Ok(event) = input.recv_timeout(POLL_INTERVAL) else {
+                    continue;
+                };
+                event.encode(state.lock().unwrap().emulator.mode())
+            } else {
                 continue;
             };
-            pending = bytes;
             written = 0;
         }
         match terminal.write(&pending[written..]) {
             Ok(count) => written += count,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL_INTERVAL),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.raw_os_error() == Some(libc::EIO) => {
+                // The slave can close between checking child status and writing.
+                written = pending.len();
+                thread::sleep(POLL_INTERVAL);
+            }
             Err(error) => return Err(error),
         }
     }
 }
 
-fn spawn(mut command: Command) -> io::Result<(Child, File)> {
-    let (mut master, mut slave) = (-1, -1);
-    let mut size = libc::winsize {
-        ws_row: 24,
-        ws_col: 120,
+fn drained_output(error: &io::Error) -> bool {
+    // On Linux the master returns EIO once the slave has closed.
+    error.kind() == io::ErrorKind::WouldBlock || error.raw_os_error() == Some(libc::EIO)
+}
+
+fn window_size(size: Size) -> libc::winsize {
+    libc::winsize {
+        ws_row: size.rows,
+        ws_col: size.columns,
         ws_xpixel: 0,
         ws_ypixel: 0,
-    };
+    }
+}
+
+fn resize(terminal: &File, size: Size) -> io::Result<()> {
+    let size = window_size(size);
+    // TIOCSWINSZ also notifies the slave's foreground process group with SIGWINCH.
+    if unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCSWINSZ as _, &size) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn spawn(mut command: Command, size: Size) -> io::Result<(Child, File)> {
+    let (mut master, mut slave) = (-1, -1);
+    let mut size = window_size(size);
     // openpty assigns two owned descriptors, which are immediately handed to File.
     unsafe {
         if libc::openpty(

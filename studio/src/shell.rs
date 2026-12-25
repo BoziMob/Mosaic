@@ -580,6 +580,13 @@ impl Studio {
             return None;
         }
         let local_text_focus = self.local_text_focus(ctx);
+        let terminal_focus = self
+            .core
+            .state()
+            .project
+            .as_ref()
+            .is_some_and(|project| project.workspace.details_visible)
+            && self.terminals.input_focused(ctx);
         let command = ctx.input_mut(|input| {
             for (command, modifiers, key) in SHORTCUTS {
                 if local_text_focus
@@ -590,6 +597,11 @@ impl Studio {
                 {
                     continue;
                 }
+                let reserve_control_for_terminal = terminal_focus
+                    && !matches!(
+                        command,
+                        Command::NextTab | Command::PreviousTab | Command::CommandPalette
+                    );
                 let mut found = false;
                 input.events.retain(|event| {
                     if let egui::Event::Key {
@@ -601,6 +613,7 @@ impl Studio {
                         && *event_key == key
                         && actual.matches_exact(modifiers)
                         && (key != egui::Key::Tab || !actual.mac_cmd)
+                        && (!reserve_control_for_terminal || !actual.ctrl || actual.mac_cmd)
                     {
                         found = true;
                         return false;

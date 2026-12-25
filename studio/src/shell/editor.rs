@@ -396,17 +396,16 @@ impl Editor {
         let id = source_id(session, path);
         let mut reload = false;
         let mut overwrite = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.weak(path.display().to_string());
-            if !source.writable {
-                ui.label("Read only");
-            } else if self.writing && self.search.is_none() {
+        if !source.writable {
+            ui.label("Read only");
+        } else if self.writing && self.search.is_none() {
+            ui.horizontal_wrapped(|ui| {
                 ui.spinner();
                 ui.label("Saving…");
-            } else if source.document.is_dirty() {
-                ui.label("Unsaved");
-            }
-        });
+            });
+        } else if source.document.is_dirty() {
+            ui.label("Unsaved");
+        }
         if let Some(conflict) = &source.conflict {
             ui.colored_label(
                 ui.visuals().warn_fg_color,

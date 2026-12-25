@@ -136,27 +136,25 @@ impl Terminals {
             }
             Tab::Validation => {
                 let mut validate = false;
-                egui::ScrollArea::vertical()
-                    .show(ui, |ui| {
-                        ui.heading("Project Validation");
-                        ui.horizontal(|ui| {
-                            validate = ui
-                                .add_enabled(
-                                    operations_available
-                                        && core.availability(Command::ValidateProject).is_enabled(),
-                                    egui::Button::new("Validate Project"),
-                                )
-                                .clicked();
-                            if let Some(TaskStatus::Running { progress, .. }) = &core.state().task {
-                                ui.spinner();
-                                ui.label(progress);
-                            }
-                        });
-                        if validation.is_some() || core.state().task.is_none() {
-                            validation_result(ui, validation);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.heading("Project Validation");
+                    ui.horizontal(|ui| {
+                        validate = ui
+                            .add_enabled(
+                                operations_available
+                                    && core.availability(Command::ValidateProject).is_enabled(),
+                                egui::Button::new("Validate Project"),
+                            )
+                            .clicked();
+                        if let Some(TaskStatus::Running { progress, .. }) = &core.state().task {
+                            ui.spinner();
+                            ui.label(progress);
                         }
-                    })
-                    .inner;
+                    });
+                    if validation.is_some() || core.state().task.is_none() {
+                        validation_result(ui, validation);
+                    }
+                });
                 if validate {
                     return Some(DetailsAction::Validate);
                 }

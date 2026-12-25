@@ -190,8 +190,8 @@ Use **Delete File…** to remove project-local ``.DS_Store`` files.
 Show or hide the tree with the Explorer icon at the left edge or
 **View > Toggle Project Explorer**. Use the minimize button at the right end
 of the Details tab bar to collapse it and **Details** in the status bar to
-reopen it. Press **Shift+Esc** to close an open pane. From the editor,
-it closes Details first and then the Explorer.
+reopen it. The default **Close Active Pane** shortcut is **Shift+Esc**.
+From the editor, it closes Details first and then the Explorer.
 
 The build configuration picker on the right of the project toolbar shows
 the active profile and target selection. Open it to choose **Development**
@@ -274,10 +274,24 @@ Preferences
 -----------
 
 Choose **View > Settings**. In the Settings tab, search preferences,
-choose the appearance, change the global advanced-mode preference, or
-view keyboard assignments.
-Shortcut editing is disabled. **Reset Preferences…** restores preference
-defaults while keeping recent projects and per-project workspaces.
+choose the appearance, or change the global advanced-mode preference.
+
+In **Keyboard Shortcuts**, search by command name or shortcut. Choose **Add**
+to bind an unassigned command or add an alternate shortcut. Choose **Edit**
+beside a shortcut to replace it. Press a key combination or a function key
+and save it. If another command already uses the combination, Studio shows
+the current assignment and lets you reassign it. **Remove** clears one
+shortcut. **Reset** restores a command's defaults when they are available.
+**Reset All Shortcuts** restores every default.
+
+Bindings apply to all projects for your Studio user account. Each binding
+uses one key combination. The desktop and clipboard retain their reserved
+shortcuts. When a terminal has focus, Studio passes through control keys
+except for tab switching and the command palette. Command availability still
+depends on the current workspace.
+
+**Reset Preferences…** restores preference defaults, including keyboard
+shortcuts, while keeping recent projects and per-project workspaces.
 **Clear Recent Projects…** clears only the recent-project list.
 
 Studio stores preferences and recent locations in ``studio.sqlite3`` beneath

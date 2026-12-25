@@ -34,12 +34,22 @@ fn drain_work(studio: &mut Studio) {
 pub(super) fn frame(
     ctx: &egui::Context,
     events: Vec<Event>,
+    draw: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
+    frame_with_modifiers(ctx, events, Modifiers::NONE, draw)
+}
+
+fn frame_with_modifiers(
+    ctx: &egui::Context,
+    events: Vec<Event>,
+    modifiers: Modifiers,
     mut draw: impl FnMut(&egui::Context),
 ) -> egui::FullOutput {
     ctx.run(
         RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(940.0, 660.0))),
             events,
+            modifiers,
             ..Default::default()
         },
         |ctx| draw(ctx),
@@ -161,28 +171,93 @@ fn details_host_terminal_sends_input_and_stops_the_shell() {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let output = frame(&ctx, vec![], &mut draw);
-        if find_text_position(&output, "Send").is_some() {
+        if output.platform_output.ime.is_some() {
             break;
         }
-        assert!(Instant::now() < deadline, "terminal input did not appear");
+        assert!(
+            Instant::now() < deadline,
+            "terminal screen did not gain focus"
+        );
         std::thread::sleep(Duration::from_millis(20));
     }
-    let path = project.join("terminal-test.txt");
-    frame(
-        &ctx,
-        vec![Event::Text("printf ready > terminal-test.txt".into())],
+    let command = |command: &str, draw: &mut _| {
+        frame(
+            &ctx,
+            vec![
+                Event::Text(command.into()),
+                key(Key::Enter, Modifiers::NONE),
+            ],
+            draw,
+        );
+    };
+    command(
+        "printf ready > terminal-test.txt; printf '\\033[32m\\121\\033[0m\\n'",
         &mut draw,
     );
-    frame(&ctx, vec![key(Key::Enter, Modifiers::NONE)], &mut draw);
-    while !std::fs::read_to_string(&path).is_ok_and(|content| content == "ready") {
-        assert!(Instant::now() < deadline, "terminal did not run its input");
+    loop {
+        let output = frame(&ctx, vec![], &mut draw);
+        let green_q = output.shapes.iter().any(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.job.text == "Q"
+            {
+                let color = text.galley.job.sections[0].format.color;
+                return color.g() > color.r() && color.g() > color.b();
+            }
+            false
+        });
+        if green_q {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "terminal did not render green output"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.join("terminal-test.txt")).unwrap(),
+        "ready"
+    );
+
+    command(
+        "sh -c 'printf waiting > terminal-sleep.txt; exec sleep 30'",
+        &mut draw,
+    );
+    while !project.join("terminal-sleep.txt").exists() {
+        assert!(Instant::now() < deadline, "terminal did not start sleep");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let control = Modifiers {
+        command: cfg!(target_os = "linux"),
+        ..Modifiers::CTRL
+    };
+    let interrupt = if cfg!(target_os = "linux") {
+        Event::Copy
+    } else {
+        key(Key::C, control)
+    };
+    frame_with_modifiers(&ctx, vec![interrupt], control, &mut draw);
+    command(
+        "sh -c 'cat > terminal-cat.txt; printf eof > terminal-eof.txt'",
+        &mut draw,
+    );
+    while !project.join("terminal-cat.txt").exists() {
+        assert!(Instant::now() < deadline, "Ctrl+C did not interrupt sleep");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    frame(&ctx, vec![key(Key::D, control)], &mut draw);
+    while !std::fs::read_to_string(project.join("terminal-eof.txt"))
+        .is_ok_and(|content| content == "eof")
+    {
+        assert!(Instant::now() < deadline, "Ctrl+D did not signal EOF");
         std::thread::sleep(Duration::from_millis(20));
     }
     let output = frame(&ctx, vec![], &mut draw);
-    click(&ctx, text_position(&output, "Stop Shell"), &mut draw);
+    click(&ctx, icon_position(&output, &ctx, "square"), &mut draw);
     loop {
         let output = frame(&ctx, vec![], &mut draw);
-        if find_text_position(&output, "Shell stopped").is_some() {
+        if find_text_position(&output, "Stopped").is_some() {
+            icon_position(&output, &ctx, "rotate-ccw");
             break;
         }
         assert!(Instant::now() < deadline, "terminal did not stop");

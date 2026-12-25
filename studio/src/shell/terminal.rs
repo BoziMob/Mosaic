@@ -2,15 +2,18 @@ use super::{
     build::{BuildPanel, BuildPanelAction},
     onboarding::validation_result,
 };
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use std::{
     thread,
     time::{Duration, Instant},
 };
 use studio_core::{
     Command, TaskStatus, Workspace,
-    terminal::{Input, Session, Shell, Status},
+    terminal::{Session, Shell, Status},
 };
+
+mod chrome;
+mod view;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tab {
@@ -41,6 +44,19 @@ impl Terminals {
             .session
             .as_ref()
             .is_some_and(|session| session.status().active())
+    }
+
+    pub(super) fn input_focused(&self, ctx: &egui::Context) -> bool {
+        let (terminal, id) = match self.tab {
+            Tab::Host => (&self.host, "host"),
+            Tab::Builder => (&self.builder, "builder"),
+            _ => return false,
+        };
+        ctx.memory(|memory| memory.has_focus(view::View::id(id)))
+            && terminal
+                .session
+                .as_ref()
+                .is_some_and(|session| matches!(session.status(), Status::Running))
     }
 
     pub(super) fn show_validation(&mut self) {
@@ -185,9 +201,8 @@ impl Terminals {
 struct Terminal {
     session: Option<Session>,
     retiring: bool,
-    input: String,
     error: Option<String>,
-    focus_input: bool,
+    view: view::View,
 }
 
 impl Terminal {
@@ -196,9 +211,8 @@ impl Terminal {
             session.stop();
             self.retiring = true;
         }
-        self.input.clear();
         self.error = None;
-        self.focus_input = false;
+        self.view = view::View::default();
     }
 
     fn show(
@@ -221,118 +235,37 @@ impl Terminal {
             self.retiring = false;
         }
         let status = self.session.as_ref().map(Session::status);
-        ui.horizontal_wrapped(|ui| {
-            if let Some(status) = &status
-                && status.active()
-            {
-                let session = self.session.as_ref().expect("active terminal session");
-                if ui
-                    .add_enabled(
-                        !matches!(status, Status::Stopping),
-                        egui::Button::new("Stop Shell"),
-                    )
-                    .clicked()
-                {
-                    session.stop();
-                }
-                match status {
-                    Status::Starting => {
-                        ui.label("Starting shell…");
-                    }
-                    Status::Stopping => {
-                        ui.label("Stopping shell…");
-                    }
-                    _ => {}
-                }
-            } else if ui
-                .add_enabled(can_start, egui::Button::new("Start Shell"))
-                .on_disabled_hover_text("Stop the build before starting the builder terminal.")
-                .clicked()
-            {
+        match chrome::header(ui, status.as_ref(), can_start) {
+            Some(chrome::Action::Start) => {
                 self.error = None;
-                self.input.clear();
                 let ctx = ui.ctx().clone();
-                match Session::start(shell(), move || ctx.request_repaint()) {
+                let size = view::View::available_size(ui);
+                match Session::start(shell(), size, move || ctx.request_repaint()) {
                     Ok(session) => {
                         self.session = Some(session);
-                        self.focus_input = true;
+                        self.view = view::View::default();
+                        self.view.focus_on_start();
                     }
                     Err(error) => self.error = Some(format!("Starting terminal: {error:#}")),
                 }
             }
-            match &status {
-                Some(Status::Stopped) => {
-                    ui.label("Shell stopped");
-                }
-                Some(Status::Exited(status)) => {
-                    ui.label(format!("Shell exited with {status}"));
-                }
-                Some(Status::Failed(error)) => {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                _ => {}
+            Some(chrome::Action::Stop) => {
+                self.session
+                    .as_ref()
+                    .expect("active terminal session")
+                    .stop();
             }
-        });
+            None => {}
+        }
         if let Some(error) = self.error.as_ref() {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        let Some(session) = &self.session else { return };
-        let running = matches!(session.status(), Status::Running);
-        let input_height = if running {
-            ui.spacing().interact_size.y + ui.spacing().item_spacing.y
-        } else {
-            0.0
+        let Some(session) = &self.session else {
+            chrome::empty(ui);
+            return;
         };
-        egui::ScrollArea::vertical()
-            .id_salt((id, "output"))
-            .stick_to_bottom(true)
-            .max_height((ui.available_height() - input_height).max(0.0_f32))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let output = session.output();
-                if !output.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(output).monospace()).selectable(true));
-                }
-            });
-        if running {
-            ui.horizontal_wrapped(|ui| {
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.input)
-                        .id_salt((id, "input"))
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("Shell input")
-                        .desired_width((ui.available_width() - 180.0_f32).max(8.0_f32)),
-                );
-                if std::mem::take(&mut self.focus_input) {
-                    response.request_focus();
-                }
-                let submitted =
-                    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                let send = ui.button("Send").clicked();
-                let interrupt = ui
-                    .button("Interrupt")
-                    .on_hover_text("Send Ctrl+C")
-                    .clicked();
-                let eof = ui.button("EOF").on_hover_text("Send Ctrl+D").clicked();
-                let event = if submitted || send {
-                    response.request_focus();
-                    Some(Input::Line(self.input.clone()))
-                } else if interrupt {
-                    Some(Input::Interrupt)
-                } else if eof {
-                    Some(Input::EndOfInput)
-                } else {
-                    None
-                };
-                if let Some(event) = event {
-                    let clear_input = matches!(event, Input::Line(_));
-                    let result = session.send(event);
-                    if clear_input && result.is_ok() {
-                        self.input.clear();
-                    }
-                    self.error = result.err().map(|error| error.to_string());
-                }
-            });
+        if let Some(result) = self.view.show(ui, id, session) {
+            self.error = result.err();
         }
     }
 }

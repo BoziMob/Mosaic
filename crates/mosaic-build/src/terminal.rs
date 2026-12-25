@@ -52,7 +52,8 @@ impl Backend {
             r#"{}
 usermod -o -u "$MOSAIC_HOST_UID" builder
 exec setpriv --reuid "$MOSAIC_HOST_UID" --regid "$MOSAIC_HOST_GID" --clear-groups \
-    env HOME=/home/builder TERM=dumb MOSAIC_INDEPENDENT=1 MOSAIC_PREBUILT_CLI=/usr/local/bin/mosaic \
+    env HOME=/home/builder TERM=xterm-256color COLORTERM=truecolor \
+        MOSAIC_INDEPENDENT=1 MOSAIC_PREBUILT_CLI=/usr/local/bin/mosaic \
         MOSAIC_PROJECT_DIR=/project /bin/bash -c \
         'source /workspace/setup-build-env && exec /bin/bash --noprofile --norc -i'
 "#,
@@ -167,6 +168,7 @@ esac
         let run_args: Vec<_> = run.get_args().collect();
         let shell = run_args.last().unwrap().to_string_lossy();
         assert!(shell.contains("source /workspace/setup-build-env"));
+        assert!(shell.contains("TERM=xterm-256color COLORTERM=truecolor"));
         assert!(shell.contains("MOSAIC_PREBUILT_CLI=/usr/local/bin/mosaic"));
         assert!(!shell.contains("build-internal"));
         let error = backend

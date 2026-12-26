@@ -15,6 +15,7 @@ mod explorer;
 mod forms;
 mod icons;
 mod keybindings;
+mod layers;
 mod managed;
 mod menu;
 mod onboarding;
@@ -801,7 +802,12 @@ impl eframe::App for Studio {
             }
         }
         self.creation(ctx, frame);
-        self.managed.show(ctx, &mut self.core);
+        self.managed.show(
+            ctx,
+            &mut self.core,
+            self.forms
+                .is_dirty(std::path::Path::new("mosaic-project.json")),
+        );
         self.build_dialogs(ctx);
         self.about(ctx);
         if let Some(command) = self.show_devices(ctx) {

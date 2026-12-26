@@ -2326,7 +2326,7 @@ fn fresh_manifest_profiles_can_be_added_without_changing_on_open() {
 }
 
 #[test]
-fn external_layer_import_is_visible_and_inert() {
+fn external_layer_import_opens_the_managed_layer_picker() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);
     studio.core.create_project(
@@ -2344,8 +2344,14 @@ fn external_layer_import_is_visible_and_inert() {
         text_position(&output, "Import External Layer…"),
         &mut draw,
     );
-    assert!(!studio.managed.pending());
+    assert!(studio.managed.pending());
     assert!(!studio.core.state().busy);
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Add Managed Layer");
+    click(&ctx, text_position(&output, "Cancel"), &mut draw);
+    assert!(!studio.managed.pending());
 }
 
 #[test]
@@ -2362,7 +2368,7 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
         .managed
         .open(managed::Request::CreateLayer, &mut studio.core);
 
-    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core);
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false);
     frame(&ctx, vec![], &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     text_position(&output, "layers/meta-<name>");

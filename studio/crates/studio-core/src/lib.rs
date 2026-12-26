@@ -4,6 +4,7 @@ mod configuration;
 pub mod discovery;
 mod explorer;
 mod git_status;
+mod layers;
 mod qemu;
 mod state;
 pub mod storage;
@@ -17,6 +18,7 @@ pub use build::{
     Diagnostic,
 };
 pub use configuration::ConfigurationChange;
+pub use layers::{CancellationToken, Candidate, Catalog, LayerRequest, ManagedSource, Plan};
 pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate, custom_layer_path};
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 

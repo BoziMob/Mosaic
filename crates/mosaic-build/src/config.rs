@@ -101,6 +101,11 @@ pub(crate) struct Storage {
     pub(crate) sstate: String,
 }
 
+pub(crate) enum BuildFiles<'a> {
+    Artifacts(Option<&'a Path>),
+    Validation(&'a Path),
+}
+
 impl Storage {
     pub(crate) fn new(
         framework: &Path,
@@ -182,7 +187,7 @@ impl Storage {
     pub(crate) fn compose_file(
         &self,
         root: &Path,
-        stage: Option<&Path>,
+        files: BuildFiles<'_>,
         image: &str,
         uid: u32,
         gid: u32,
@@ -198,13 +203,36 @@ impl Storage {
         let mut mounts = vec![
             json!({"type":"bind","source":compose_path(&self.framework)?,"target":"/workspace","read_only":true}),
             json!({"type":"bind","source":compose_path(root)?,"target":"/project","read_only":true}),
-            json!({"type":"volume","source":"project-build","target":"/build"}),
-            json!({"type":"volume","source":"downloads","target":"/downloads"}),
-            json!({"type":"volume","source":"sstate","target":"/sstate"}),
         ];
-        if let Some(stage) = stage {
-            mounts.push(json!({"type":"bind","source":compose_path(stage)?,"target":"/export"}));
-        }
+        let volumes = match files {
+            BuildFiles::Artifacts(stage) => {
+                mounts.extend([
+                    json!({"type":"volume","source":"project-build","target":"/build"}),
+                    json!({"type":"volume","source":"downloads","target":"/downloads"}),
+                    json!({"type":"volume","source":"sstate","target":"/sstate"}),
+                ]);
+                if let Some(stage) = stage {
+                    mounts.push(
+                        json!({"type":"bind","source":compose_path(stage)?,"target":"/export"}),
+                    );
+                }
+                json!({
+                    "project-build":{"external":true,"name":self.workspace},
+                    "downloads":{"external":true,"name":self.downloads},
+                    "sstate":{"external":true,"name":self.sstate},
+                })
+            }
+            BuildFiles::Validation(scratch) => {
+                for directory in ["build", "downloads", "sstate"] {
+                    let path = scratch.join(directory);
+                    fs::create_dir_all(&path)?;
+                    mounts.push(json!({"type":"bind","source":compose_path(&path)?,"target":format!("/{directory}")}));
+                }
+                let candidate = compose_path(&scratch.join("managed-layers.json"))?;
+                mounts.push(json!({"type":"bind","source":candidate,"target":"/mosaic-managed-layers.json","read_only":true}));
+                json!({})
+            }
+        };
         let value = json!({
             "services": {"builder": {
                 "image": image,
@@ -212,11 +240,7 @@ impl Storage {
                 "environment": {"MOSAIC_HOST_UID": uid.to_string(), "MOSAIC_HOST_GID": gid.to_string(), "MOSAIC_BUILD_DIR": "/build"},
                 "volumes": mounts
             }},
-            "volumes": {
-                "project-build":{"external":true,"name":self.workspace},
-                "downloads":{"external":true,"name":self.downloads},
-                "sstate":{"external":true,"name":self.sstate}
-            }
+            "volumes": volumes,
         });
         let mut file = tempfile::Builder::new().suffix(".json").tempfile()?;
         serde_json::to_writer(&mut file, &value)?;

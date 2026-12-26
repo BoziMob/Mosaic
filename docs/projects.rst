@@ -98,6 +98,13 @@ selecting that layer and supplying the Yocto machine name. Studio writes a
 multiconfig that selects the supplied machine. Edit the generated configuration
 in the layer for advanced hardware settings.
 
+Managed layers record the repository, tracked branch, pinned commit, layer
+subdirectories and variant scope in ``mosaic-project.json``. Commit this file to
+share the chosen revisions. The Studio and command-line build paths restore
+missing pins under the ignored ``.mosaic/`` directory before running Yocto. They
+reuse clean pinned checkouts when available. A project-wide layer applies to all
+variants, including variants that override their custom layer paths.
+
 For a third-party BSP, check out the layer inside the project, for example
 at ``layers/meta-vendor``. A Git submodule lets the project record the layer's
 exact commit. Initialize the submodule before opening or building the project.

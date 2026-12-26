@@ -122,12 +122,12 @@ fn mismatch_requires_explicit_supported_upgrade() {
     );
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
 
-    value["mosaic_version"] = "0.1.0".into();
+    value["mosaic_version"] = "0.3.0".into();
     std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
     let mismatch = mosaic(&["project", "validate", "example"], root);
     assert!(!mismatch.status.success());
     let diagnostic = String::from_utf8(mismatch.stderr).unwrap();
-    assert!(diagnostic.contains("requires Mosaic 0.1.0. This installation is Mosaic"));
+    assert!(diagnostic.contains("requires Mosaic 0.3.0. This installation is Mosaic"));
     assert!(diagnostic.contains("mosaic project upgrade"));
     assert!(
         mosaic(&["project", "upgrade", "example"], root)

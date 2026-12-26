@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path};
 
-use crate::{Selection, open, valid_name};
+use crate::{Selection, open_for_edit, valid_name};
 
 use super::files::{self, Edit, Undo};
 
@@ -15,7 +15,7 @@ pub fn custom_layer_path(name: &str) -> Result<String> {
 pub fn create_layer(root: &Path, name: &str) -> Result<Undo> {
     let layer = custom_layer_path(name)?;
     let root = root.canonicalize()?;
-    let mut project = open(&root, &Selection::default())?.project;
+    let mut project = open_for_edit(&root, &Selection::default())?.project;
     let project_path = files::safe_path(&root, Path::new("mosaic-project.json"))?;
     let before = fs::read(project_path)?;
     ensure!(
@@ -60,7 +60,7 @@ pub fn add_target(root: &Path, layer: &str, name: &str, machine: &str) -> Result
         "invalid target or machine name"
     );
     let root = root.canonicalize()?;
-    let mut project = open(&root, &Selection::default())?.project;
+    let mut project = open_for_edit(&root, &Selection::default())?.project;
     ensure!(
         project.layers.iter().any(|entry| entry == layer),
         "layer is not registered"

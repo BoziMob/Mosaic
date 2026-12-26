@@ -1,6 +1,7 @@
 //! Portable Mosaic project configuration and resolution.
 
 mod lifecycle;
+pub mod managed_layers;
 pub mod operations;
 mod schema;
 
@@ -62,6 +63,9 @@ pub struct Project {
     pub license: Option<String>,
     pub targets: Vec<String>,
     pub layers: Vec<String>,
+    /// Pinned sources restored into local workspace storage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub managed_layers: Vec<managed_layers::ManagedSource>,
     /// Bundle IDs. Omission selects all enabled bundles.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bundles: Option<Vec<String>>,
@@ -98,6 +102,8 @@ pub struct Selection {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResolvedProject {
     pub project: Project,
+    /// Effective project-relative layer paths, including selected managed checkouts.
+    pub layers: Vec<String>,
     pub profile: Profile,
     pub targets: Vec<String>,
     pub bundles: Vec<String>,
@@ -108,12 +114,35 @@ pub fn open(root: &Path, selection: &Selection) -> Result<ResolvedProject> {
     open_with_release(root, selection, RELEASE)
 }
 
+/// Open editable configuration even when managed sources have not been restored.
+/// The returned project retains its portable layer configuration.
+pub fn open_for_edit(root: &Path, selection: &Selection) -> Result<ResolvedProject> {
+    open_for_edit_with_manifests(root, selection).map(|(project, _)| project)
+}
+
+/// Open editable configuration and return the manifests validated during resolution.
+pub fn open_for_edit_with_manifests(
+    root: &Path,
+    selection: &Selection,
+) -> Result<(ResolvedProject, Vec<mosaic_manifest::Manifest>)> {
+    resolve(root, selection, RELEASE, false, None)
+}
+
+/// Strictly resolve a candidate set of managed sources without changing project files.
+pub fn open_with_managed_layers(
+    root: &Path,
+    selection: &Selection,
+    sources: &[managed_layers::ManagedSource],
+) -> Result<(ResolvedProject, Vec<mosaic_manifest::Manifest>)> {
+    resolve(root, selection, RELEASE, true, Some(sources))
+}
+
 /// Open a project and return every validated bundle manifest, including disabled bundles.
 pub fn open_with_manifests(
     root: &Path,
     selection: &Selection,
 ) -> Result<(ResolvedProject, Vec<mosaic_manifest::Manifest>)> {
-    resolve(root, selection, RELEASE)
+    resolve(root, selection, RELEASE, true, None)
 }
 
 pub(crate) fn open_with_release(
@@ -121,13 +150,15 @@ pub(crate) fn open_with_release(
     selection: &Selection,
     release: &str,
 ) -> Result<ResolvedProject> {
-    resolve(root, selection, release).map(|(project, _)| project)
+    resolve(root, selection, release, true, None).map(|(project, _)| project)
 }
 
 fn resolve(
     root: &Path,
     selection: &Selection,
     release: &str,
+    strict: bool,
+    sources: Option<&[managed_layers::ManagedSource]>,
 ) -> Result<(ResolvedProject, Vec<mosaic_manifest::Manifest>)> {
     let root = root.canonicalize().context("locating project directory")?;
     let path = contained(&root, Path::new("mosaic-project.json"))?;
@@ -147,7 +178,7 @@ fn resolve(
     }
     let base: Project = Project::deserialize(&data).context("invalid project configuration")?;
     validate_shape(&base)?;
-    let project = if let Some(name) = &selection.variant {
+    let mut project = if let Some(name) = &selection.variant {
         ensure!(valid_name(name), "invalid variant name {name:?}");
         let path = contained(&root, &Path::new("variants").join(format!("{name}.json")))?;
         let variant = read_json(&path)?;
@@ -161,6 +192,9 @@ fn resolve(
             match key.as_str() {
                 "schema_version" => {}
                 "mosaic_version" => bail!("variant cannot change mosaic_version"),
+                "managed_layers" => bail!(
+                    "managed_layers belongs in the base project; use layer variants for scope"
+                ),
                 _ => {
                     base.insert(key.clone(), value.clone());
                 }
@@ -172,7 +206,40 @@ fn resolve(
     } else {
         base
     };
-    validate_project(&root, &project)?;
+    if let Some(sources) = sources {
+        project.managed_layers = sources.to_vec();
+        managed_layers::validate(&project.managed_layers)?;
+    }
+    managed_layers::validate_scopes(&root, &project.managed_layers)?;
+    let mut layers = project.layers.clone();
+    if strict {
+        layers.extend(managed_layers::resolve_layers(
+            &root,
+            &project.managed_layers,
+            selection.variant.as_deref(),
+        )?);
+        unique(&layers, "layers")?;
+        let mut effective = project.clone();
+        effective.layers.clone_from(&layers);
+        validate_project(&root, &effective)?;
+    } else {
+        let (available, missing) = managed_layers::editable_layers(
+            &root,
+            &project.managed_layers,
+            selection.variant.as_deref(),
+        )?;
+        layers.extend(available);
+        unique(&layers, "layers")?;
+        let mut editable = project.clone();
+        editable.layers.clone_from(&layers);
+        if missing {
+            // Only an absent pinned checkout can explain an unavailable custom target.
+            editable
+                .targets
+                .retain(|target| BUILTIN_TARGETS.contains(&target.as_str()));
+        }
+        validate_project(&root, &editable)?;
+    }
     let targets = if selection.targets.is_empty() {
         project.targets.clone()
     } else {
@@ -190,6 +257,7 @@ fn resolve(
     Ok((
         ResolvedProject {
             project,
+            layers,
             profile: selection.profile,
             targets,
             bundles,
@@ -270,6 +338,7 @@ pub const BUILTIN_TARGETS: &[&str] = &[
 ];
 
 fn validate_shape(project: &Project) -> Result<()> {
+    managed_layers::validate(&project.managed_layers)?;
     ensure!(
         project.schema_version == 1,
         "unsupported project schema version {}",

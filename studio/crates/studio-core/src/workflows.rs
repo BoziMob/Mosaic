@@ -22,6 +22,9 @@ pub struct ProjectSession {
     pub manifest_text: BTreeMap<PathBuf, String>,
     pub bundles: Vec<Bundle>,
     pub layers: Vec<String>,
+    /// Portable managed sources and their checkout availability
+    pub managed_layers: Vec<mosaic_project::managed_layers::ManagedSource>,
+    pub managed_ready: Vec<bool>,
     pub workspace: Workspace,
     files: ProjectFiles,
     pub(crate) _lock: Option<ProjectLock>,
@@ -76,7 +79,7 @@ fn project_root(path: &Path) -> Result<PathBuf> {
 
 fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Option<String>)> {
     let (resolved, manifests) =
-        mosaic_project::open_with_manifests(&root, &mosaic_project::Selection::default())?;
+        mosaic_project::open_for_edit_with_manifests(&root, &mosaic_project::Selection::default())?;
     let lock = if acquire_lock {
         Some(ProjectLock::acquire(&root)?)
     } else {
@@ -185,7 +188,9 @@ fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Op
                 variant: Some(name.clone()),
                 ..Default::default()
             };
-            let targets = mosaic_project::open(&root, &selection).ok()?.targets;
+            let targets = mosaic_project::open_for_edit(&root, &selection)
+                .ok()?
+                .targets;
             Some((name, targets))
         })
         .collect();
@@ -203,6 +208,21 @@ fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Op
         .unwrap_or(&resolved.targets);
     workspace.sanitize_with_framework(&root, targets, files.framework_root());
     workspace.sanitize_framework(files.framework_root());
+    let managed_ready = resolved
+        .project
+        .managed_layers
+        .iter()
+        .map(|source| {
+            let checkout =
+                mosaic_project::managed_layers::checkout_path(&root, &source.url, &source.commit);
+            source.layers.iter().all(|layer| {
+                checkout
+                    .join(&layer.subdir)
+                    .join("conf/layer.conf")
+                    .is_file()
+            })
+        })
+        .collect();
     Ok((
         ProjectSession {
             root: root.clone(),
@@ -216,6 +236,8 @@ fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Op
             manifest_text,
             bundles,
             layers: resolved.project.layers,
+            managed_layers: resolved.project.managed_layers,
+            managed_ready,
             workspace,
             files,
             _lock: lock,

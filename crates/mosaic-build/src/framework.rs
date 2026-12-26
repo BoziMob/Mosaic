@@ -6,6 +6,35 @@ use std::{
 
 const RELEASE_FILE: &str = "MOSAIC_RELEASE";
 
+/// Read the framework layers enabled by the builder's default layer template.
+pub fn framework_layer_paths(framework: &Path) -> Result<Vec<PathBuf>> {
+    let template = framework
+        .join("yocto/layers/meta-mosaic-product/conf/templates/mosaic/bblayers.conf.sample");
+    let text = fs::read_to_string(&template)
+        .with_context(|| format!("reading framework layers from {}", template.display()))?;
+    let core = framework.join("yocto/sources/openembedded-core");
+    Ok(text
+        .split_whitespace()
+        .filter_map(|field| field.strip_prefix("##OEROOT##/"))
+        .map(|layer| core.join(layer))
+        .collect())
+}
+
+/// The Yocto series supported by the installed Mosaic product layer.
+pub fn yocto_series(framework: &Path) -> Result<String> {
+    let path = framework.join("yocto/layers/meta-mosaic-product/conf/layer.conf");
+    let config = fs::read_to_string(&path)
+        .with_context(|| format!("reading Yocto release from {}", path.display()))?;
+    let series = config
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim() == "LAYERSERIES_COMPAT_mosaic-product")
+        .and_then(|(_, value)| value.split('"').nth(1))
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_lowercase()))
+        .context("Mosaic product layer must declare one Yocto release")?;
+    Ok(series.to_owned())
+}
+
 /// Find the framework for the current executable. A checkout may lack a release marker.
 pub fn framework_root() -> Result<Option<PathBuf>> {
     if let Some(root) = env::var_os("MOSAIC_ROOT") {

@@ -14,6 +14,15 @@ use std::path::PathBuf;
 
 /// Changes that need project-wide validation or reference updates.
 pub enum ConfigurationChange {
+    SaveManagedLayers {
+        expected: String,
+        sources: Vec<mosaic_project::managed_layers::ManagedSource>,
+        cancel: mosaic_build::CancellationToken,
+        needs_bitbake: bool,
+    },
+    RestoreManagedLayers {
+        cancel: mosaic_build::CancellationToken,
+    },
     SaveProject {
         expected: String,
         json: String,
@@ -112,8 +121,58 @@ impl Core {
         {
             return;
         }
+        let settings = self.state.build.settings.clone();
         self.run_workflow(move |_| {
-            let undo = apply(&root, change, undo)?;
+            if let ConfigurationChange::SaveManagedLayers {
+                sources,
+                cancel,
+                needs_bitbake,
+                ..
+            } = &change
+            {
+                let backend = mosaic_build::Backend::discover()?;
+                let options = mosaic_build::BuildOptions {
+                    project: root.clone(),
+                    selection: Default::default(),
+                    jobs: settings.jobs,
+                    source: settings.source,
+                    image: settings.image,
+                };
+                if *needs_bitbake {
+                    let mut errors = std::collections::VecDeque::new();
+                    backend
+                        .validate_managed_layers(&options, sources, cancel, |event| {
+                            if let mosaic_build::BuildEvent::Log { line, stderr } = event
+                                && (stderr || line.contains("ERROR:"))
+                            {
+                                if errors.len() == 20 {
+                                    errors.pop_front();
+                                }
+                                errors.push_back(line);
+                            }
+                        })
+                        .with_context(|| {
+                            if errors.is_empty() {
+                                "Validating managed layers".to_owned()
+                            } else {
+                                errors.into_iter().collect::<Vec<_>>().join("\n")
+                            }
+                        })?;
+                }
+                anyhow::ensure!(!cancel.is_cancelled(), "Layer operation cancelled");
+            }
+            let locked = matches!(
+                change,
+                ConfigurationChange::SaveManagedLayers { .. }
+                    | ConfigurationChange::RestoreManagedLayers { .. }
+                    | ConfigurationChange::Undo
+                    | ConfigurationChange::Redo
+            );
+            let undo = if locked {
+                mosaic_build::with_project_build_lock(&root, || apply(&root, change, undo))?
+            } else {
+                apply(&root, change, undo)?
+            };
             let project = workflows::reload_project(&root)?;
             Ok(Outcome::ConfigurationChanged(Box::new(project), undo))
         });
@@ -141,6 +200,43 @@ fn apply(
     previous: Option<Undo>,
 ) -> Result<Option<Undo>> {
     Ok(match change {
+        ConfigurationChange::SaveManagedLayers {
+            expected,
+            sources,
+            cancel,
+            ..
+        } => {
+            anyhow::ensure!(!cancel.is_cancelled(), "Layer operation cancelled");
+            if mosaic_project::open_for_edit(root, &Default::default())?
+                .project
+                .managed_layers
+                == sources
+            {
+                return Ok(None);
+            }
+            Some(operations::save_managed_layers(
+                root,
+                expected.as_bytes(),
+                &sources,
+            )?)
+        }
+        ConfigurationChange::RestoreManagedLayers { cancel } => {
+            let project = mosaic_project::open_for_edit(root, &Default::default())?;
+            let sources = &project.project.managed_layers;
+            let variants: std::collections::BTreeSet<_> = sources
+                .iter()
+                .flat_map(|source| &source.layers)
+                .flat_map(|layer| &layer.variants)
+                .collect();
+            for variant in
+                std::iter::once(None).chain(variants.into_iter().map(|name| Some(name.as_str())))
+            {
+                mosaic_project::managed_layers::restore(root, sources, variant, &|| {
+                    cancel.is_cancelled()
+                })?;
+            }
+            None
+        }
         ConfigurationChange::SaveProject { expected, json } => {
             let project: Project = serde_json::from_str(&json).context("Invalid project JSON")?;
             Some(operations::save_project(

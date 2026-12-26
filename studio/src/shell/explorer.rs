@@ -237,6 +237,7 @@ impl Explorer {
     }
     fn project_actions(&mut self, ui: &mut egui::Ui, core: &Core) {
         for (label, request, enabled) in [
+            ("Import External Layer…", Request::AddExternal, true),
             ("New Bundle…", Request::CreateBundle, true),
             ("Generate Existing Manifest…", Request::Adopt, true),
             ("Create Custom Layer…", Request::CreateLayer, true),
@@ -262,10 +263,6 @@ impl Explorer {
                 ui.close();
             }
         }
-        ui.add_enabled(false, egui::Button::new("Import External Layer…"))
-            .on_disabled_hover_text(
-                "External layer import is unavailable. Create a local layer instead.",
-            );
     }
 }
 

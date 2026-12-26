@@ -388,6 +388,107 @@ fn validates_project_jobs_and_lock_before_docker() {
 }
 
 #[test]
+fn build_restores_pinned_layers_and_rebuild_reuses_them_offline() {
+    let fixture = Fixture::new();
+    let project = fixture.project("fresh");
+    let upstream = fixture.root.join("upstream");
+    fs::create_dir_all(upstream.join("meta-test/conf")).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&upstream)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-b", "wrynose"]);
+    let conf = upstream.join("meta-test/conf/layer.conf");
+    fs::write(&conf, "BBFILE_COLLECTIONS += \"test\"\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "pinned"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    fs::write(&conf, "BBFILE_COLLECTIONS += \"changed\"\n").unwrap();
+    git(&["commit", "-am", "upstream moved"]);
+
+    let manifest = project.join("mosaic-project.json");
+    let mut data: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    data["managed_layers"] = json!([{
+        "url": upstream.to_str().unwrap(),
+        "branch": "wrynose",
+        "commit": commit,
+        "layers": [{"name": "meta-test", "subdir": "meta-test", "variants": []}],
+    }]);
+    fs::write(&manifest, serde_json::to_vec(&data).unwrap()).unwrap();
+    let checkout = mosaic_project::managed_layers::checkout_path(
+        &project,
+        upstream.to_str().unwrap(),
+        &commit,
+    );
+    assert!(!checkout.exists());
+    let output = build_command(&fixture, &project).output().unwrap();
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains(&commit));
+    assert_eq!(
+        fs::read_to_string(checkout.join("meta-test/conf/layer.conf")).unwrap(),
+        "BBFILE_COLLECTIONS += \"test\"\n"
+    );
+
+    fs::rename(&upstream, fixture.root.join("offline-upstream")).unwrap();
+    let output = fixture
+        .command()
+        .args(["project", "rebuild"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let after: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(after, data);
+
+    let candidate = fixture.root.join("candidate.json");
+    fs::write(
+        &candidate,
+        serde_json::to_vec(&data["managed_layers"]).unwrap(),
+    )
+    .unwrap();
+    data.as_object_mut().unwrap().remove("managed_layers");
+    let before_parse = serde_json::to_vec(&data).unwrap();
+    fs::write(&manifest, &before_parse).unwrap();
+    let bitbake = fixture.bin.join("bitbake");
+    fs::write(&bitbake, "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = -p ]\n").unwrap();
+    fs::set_permissions(&bitbake, fs::Permissions::from_mode(0o755)).unwrap();
+    let build = fixture.root.join("parse-build");
+    let export = fixture.root.join("parse-export");
+    let framework = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let output = fixture
+        .command()
+        .args([
+            "project",
+            "build-internal",
+            "--profile",
+            "dev",
+            "--managed-layers",
+        ])
+        .arg(&candidate)
+        .env("MOSAIC_INDEPENDENT", "1")
+        .env("MOSAIC_ROOT", framework)
+        .env("MOSAIC_PROJECT_DIR", &project)
+        .env("MOSAIC_BUILD_DIR", &build)
+        .env("MOSAIC_EXPORT_DIR", &export)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    let layers = fs::read_to_string(build.join("conf/bblayers.conf")).unwrap();
+    assert!(layers.contains(checkout.join("meta-test").to_str().unwrap()));
+    assert_eq!(fs::read(&manifest).unwrap(), before_parse);
+    assert!(!export.exists());
+}
+
+#[test]
 fn pulls_missing_image_or_builds_from_source_and_preserves_mounts() {
     let fixture = Fixture::new();
     let project = fixture.project("one");

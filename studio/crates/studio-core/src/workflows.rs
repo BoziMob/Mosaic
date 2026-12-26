@@ -78,13 +78,8 @@ fn project_root(path: &Path) -> Result<PathBuf> {
 }
 
 fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Option<String>)> {
-    let resolved = mosaic_project::open_for_edit(&root, &mosaic_project::Selection::default())?;
-    let apps = root.join("apps");
-    let manifests = if apps.is_dir() {
-        mosaic_manifest::load_manifests(&apps)?
-    } else {
-        Vec::new()
-    };
+    let (resolved, manifests) =
+        mosaic_project::open_for_edit_with_manifests(&root, &mosaic_project::Selection::default())?;
     let lock = if acquire_lock {
         Some(ProjectLock::acquire(&root)?)
     } else {

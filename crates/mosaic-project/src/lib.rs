@@ -117,7 +117,15 @@ pub fn open(root: &Path, selection: &Selection) -> Result<ResolvedProject> {
 /// Open editable configuration even when managed sources have not been restored.
 /// The returned project retains its portable layer configuration.
 pub fn open_for_edit(root: &Path, selection: &Selection) -> Result<ResolvedProject> {
-    resolve(root, selection, RELEASE, false, None).map(|(project, _)| project)
+    open_for_edit_with_manifests(root, selection).map(|(project, _)| project)
+}
+
+/// Open editable configuration and return the manifests validated during resolution.
+pub fn open_for_edit_with_manifests(
+    root: &Path,
+    selection: &Selection,
+) -> Result<(ResolvedProject, Vec<mosaic_manifest::Manifest>)> {
+    resolve(root, selection, RELEASE, false, None)
 }
 
 /// Strictly resolve a candidate set of managed sources without changing project files.

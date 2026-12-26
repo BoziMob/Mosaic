@@ -119,6 +119,22 @@ fn run(directory: &Path, args: &[&str], cancel: &dyn Fn() -> bool) -> Result<Str
     Ok(stdout.trim().to_owned())
 }
 
+/// List actual remote branch names without creating a repository or checkout.
+pub fn branches(root: &Path, url: &str, cancel: &dyn Fn() -> bool) -> Result<Vec<String>> {
+    ensure!(valid_url(url), "invalid managed Git URL");
+    let root = root.canonicalize()?;
+    let output = run(&root, &["ls-remote", "--heads", "--", url], cancel)?;
+    let mut branches: Vec<String> = output
+        .lines()
+        .filter_map(|line| line.split_once('\t')?.1.strip_prefix("refs/heads/"))
+        .filter(|branch| valid_branch(branch))
+        .map(str::to_owned)
+        .collect();
+    branches.sort();
+    branches.dedup();
+    Ok(branches)
+}
+
 fn prepare(root: &Path, url: &str, cancel: &dyn Fn() -> bool) -> Result<PathBuf> {
     ensure!(!cancel(), "managed layer operation cancelled");
     ensure!(valid_url(url), "invalid managed Git URL");

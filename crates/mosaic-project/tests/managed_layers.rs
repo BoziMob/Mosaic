@@ -1,7 +1,7 @@
 use mosaic_project::{
     Selection, Template, create,
     managed_layers::{
-        ManagedLayer, ManagedSource, checkout_branch, checkout_path, is_ancestor, restore,
+        ManagedLayer, ManagedSource, branches, checkout_branch, checkout_path, is_ancestor, restore,
     },
     open, open_for_edit, open_with_managed_layers,
     operations::save_managed_layers,
@@ -237,4 +237,87 @@ fn cached_sources_restore_offline_and_project_can_move() {
     let checkout = checkout_path(&moved, &source.url, &source.commit);
     assert!(checkout.join(".git").is_dir());
     assert!(!checkout.join(".git/objects/info/alternates").exists());
+}
+
+#[test]
+fn editable_resolution_checks_custom_targets_when_pinned_checkouts_exist() {
+    let temp = tempfile::tempdir().unwrap();
+    let remote = temp.path().join("remote");
+    let root = temp.path().join("project");
+    repository(&remote);
+    fs::create_dir_all(remote.join("meta-example/conf/machine")).unwrap();
+    fs::write(
+        remote.join("meta-example/conf/machine/board.conf"),
+        "# machine\n",
+    )
+    .unwrap();
+    git(&remote, &["add", "."]);
+    git(&remote, &["commit", "-m", "board"]);
+    let source = source(&remote, git(&remote, &["rev-parse", "HEAD"]));
+    create(&root, None, Template::Empty).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut config = open(&root, &Selection::default()).unwrap().project;
+    config.targets = vec!["board".into()];
+    config.managed_layers = vec![source.clone()];
+    fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
+    // A missing pinned checkout permits editing before restoration.
+    assert!(open_for_edit(&root, &Selection::default()).is_ok());
+    restore(&root, std::slice::from_ref(&source), None, &|| false).unwrap();
+    let resolved = open_for_edit(&root, &Selection::default()).unwrap();
+    assert_eq!(resolved.targets, ["board"]);
+    assert_eq!(resolved.layers.len(), 1);
+    config.targets = vec!["typo".into()];
+    fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(
+        open_for_edit(&root, &Selection::default())
+            .unwrap_err()
+            .to_string()
+            .contains("unknown target")
+    );
+    let checkout = checkout_path(&root, &source.url, &source.commit);
+    fs::write(checkout.join("local-change"), "dirty").unwrap();
+    // Dirty content does not excuse an unrelated invalid target.
+    assert!(open_for_edit(&root, &Selection::default()).is_err());
+    config.targets = vec!["board".into()];
+    fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
+    assert!(open_for_edit(&root, &Selection::default()).is_ok());
+    assert!(open(&root, &Selection::default()).is_err());
+    fs::remove_file(checkout.join("local-change")).unwrap();
+    git(&checkout, &["checkout", "HEAD~1"]);
+    config.targets = vec!["qemu".into()];
+    fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
+    // A stale checkout remains editable; strict resolution reports its changed revision.
+    assert!(open_for_edit(&root, &Selection::default()).is_ok());
+    assert!(
+        open(&root, &Selection::default())
+            .unwrap_err()
+            .to_string()
+            .contains("revision changed")
+    );
+}
+
+#[test]
+fn remote_branches_are_sorted_and_listing_creates_no_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let remote = temp.path().join("remote");
+    let root = temp.path().join("project");
+    repository(&remote);
+    git(&remote, &["branch", "release/stable"]);
+    git(&remote, &["branch", "alpha"]);
+    git(&remote, &["tag", "not-a-branch"]);
+    create(&root, None, Template::Empty).unwrap();
+    let url = remote.to_str().unwrap();
+    assert_eq!(
+        branches(&root, url, &|| false).unwrap(),
+        ["alpha", "main", "release/stable"]
+    );
+    assert!(!root.join(".mosaic/layers").exists());
+    assert!(branches(&root, "--upload-pack=invalid", &|| false).is_err());
+    assert!(
+        branches(&root, url, &|| true)
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled")
+    );
+    assert!(!root.join(".mosaic/layers").exists());
 }

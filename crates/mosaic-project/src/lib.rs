@@ -215,14 +215,22 @@ fn resolve(
         effective.layers.clone_from(&layers);
         validate_project(&root, &effective)?;
     } else {
-        // A custom target can live in a managed layer that has not been restored.
-        let mut local = project.clone();
-        if managed_layers::has_selected(&project.managed_layers, selection.variant.as_deref()) {
-            local
+        let (available, missing) = managed_layers::editable_layers(
+            &root,
+            &project.managed_layers,
+            selection.variant.as_deref(),
+        )?;
+        layers.extend(available);
+        unique(&layers, "layers")?;
+        let mut editable = project.clone();
+        editable.layers.clone_from(&layers);
+        if missing {
+            // Only an absent pinned checkout can explain an unavailable custom target.
+            editable
                 .targets
                 .retain(|target| BUILTIN_TARGETS.contains(&target.as_str()));
         }
-        validate_project(&root, &local)?;
+        validate_project(&root, &editable)?;
     }
     let targets = if selection.targets.is_empty() {
         project.targets.clone()

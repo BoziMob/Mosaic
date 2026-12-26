@@ -3,7 +3,7 @@
 mod git;
 pub mod index;
 
-pub use git::{checkout_branch, checkout_path, is_ancestor, restore};
+pub use git::{branches, checkout_branch, checkout_path, is_ancestor, restore};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -177,11 +177,53 @@ fn selected(layer: &ManagedLayer, variant: Option<&str>) -> bool {
     layer.variants.is_empty() || variant.is_some_and(|v| layer.variants.iter().any(|s| s == v))
 }
 
-pub(crate) fn has_selected(sources: &[ManagedSource], variant: Option<&str>) -> bool {
-    sources
-        .iter()
-        .flat_map(|s| &s.layers)
-        .any(|l| selected(l, variant))
+// Editor resolution uses filesystem checks only. Git integrity remains a build/operation check.
+pub(crate) fn editable_layers(
+    root: &Path,
+    sources: &[ManagedSource],
+    variant: Option<&str>,
+) -> Result<(Vec<String>, bool)> {
+    let mut layers = Vec::new();
+    let mut missing = false;
+    for source in sources {
+        if !source.layers.iter().any(|layer| selected(layer, variant)) {
+            continue;
+        }
+        let checkout = checkout_path(root, &source.url, &source.commit);
+        git::safe_cache_path(root, checkout.strip_prefix(root)?)?;
+        if !checkout.try_exists()? {
+            missing = true;
+            continue;
+        }
+        for layer in source
+            .layers
+            .iter()
+            .filter(|layer| selected(layer, variant))
+        {
+            let relative = layer_path(root, &checkout, layer)?;
+            if root.join(&relative).join("conf/layer.conf").is_file() {
+                layers.push(relative);
+            }
+        }
+    }
+    Ok((layers, missing))
+}
+
+fn layer_path(root: &Path, checkout: &Path, layer: &ManagedLayer) -> Result<String> {
+    let path = if layer.subdir == "." {
+        checkout.to_owned()
+    } else {
+        checkout.join(&layer.subdir)
+    };
+    let relative = path
+        .strip_prefix(root)
+        .context("managed checkout escapes project")?;
+    git::safe_cache_path(root, relative)?;
+    git::safe_cache_path(root, &relative.join("conf/layer.conf"))?;
+    Ok(relative
+        .to_str()
+        .context("non-UTF-8 managed layer path")?
+        .to_owned())
 }
 
 pub(crate) fn resolve_layers(
@@ -196,28 +238,13 @@ pub(crate) fn resolve_layers(
         }
         let checkout = git::verified_checkout(root, &source.url, &source.commit)?;
         for layer in source.layers.iter().filter(|l| selected(l, variant)) {
-            let path = if layer.subdir == "." {
-                checkout.clone()
-            } else {
-                checkout.join(&layer.subdir)
-            };
-            let relative = path
-                .strip_prefix(root)
-                .context("managed checkout escapes project")?;
-            git::safe_cache_path(root, relative)?;
-            let conf = relative.join("conf/layer.conf");
-            git::safe_cache_path(root, &conf)?;
+            let relative = layer_path(root, &checkout, layer)?;
             ensure!(
-                root.join(&conf).is_file(),
+                root.join(&relative).join("conf/layer.conf").is_file(),
                 "managed layer {:?} lacks conf/layer.conf",
                 layer.name
             );
-            result.push(
-                relative
-                    .to_str()
-                    .context("non-UTF-8 managed layer path")?
-                    .to_owned(),
-            );
+            result.push(relative);
         }
     }
     Ok(result)

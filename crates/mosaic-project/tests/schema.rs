@@ -14,6 +14,7 @@ fn project_schema_covers_serialized_defaults() {
         license: None,
         targets: vec!["qemu".into()],
         layers: vec![],
+        managed_layers: vec![],
         bundles: None,
     };
     let data = serde_json::to_value(project).unwrap();

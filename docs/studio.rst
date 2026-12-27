@@ -399,7 +399,8 @@ Run QEMU and discover devices
 Open a project and include **QEMU** in its active target selection. Build an
 image for the profile and variant you want to run. Install host QEMU with the
 ``qemu-system-aarch64`` executable and graphical display support (Cocoa on
-macOS or GTK on Linux), then choose **Tools > Devices > Launch QEMU**.
+macOS or GTK on Linux), then choose **Launch QEMU** under **Tools > Devices**
+or **Settings > Devices**.
 QEMU opens the image in a separate window and keeps guest writes temporary.
 Guest networking is disabled.
 Close that window to launch it again. Closing the project also stops QEMU.
@@ -409,9 +410,10 @@ the ``qemu`` target and the active profile. It must contain ``Image`` and
 ``mosaic-image-<profile>-qemuarm64.rootfs.ext4``. Rebuild the QEMU image if an
 older export has only a compressed root filesystem.
 
-**Tools > Devices** shows readable Mosaic root filesystems mounted locally
-on the host. On Linux, Studio checks local block-backed ext filesystems. On
-macOS, the root filesystem needs a driver that mounts it as a local volume.
+Both Devices views share discovery results and QEMU status. Discovery shows
+readable Mosaic root filesystems mounted locally on the host. On Linux,
+Studio checks local block-backed ext filesystems. On macOS, the root
+filesystem needs a driver that mounts it as a local volume.
 Mount the root partition of your device media on the host, then select
 **Refresh Discovery**. Studio shows the mount path and reports the Mosaic
 distro version when the volume provides it. An empty list means Studio

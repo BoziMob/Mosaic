@@ -6,7 +6,7 @@ SRC_URI = "file://mosaic-device file://50-mosaic-device.conf"
 inherit features_check
 REQUIRED_DISTRO_FEATURES = "systemd"
 
-RDEPENDS:${PN} = "python3-core python3-json python3-crypt systemd openssh-sshd"
+RDEPENDS:${PN} = "python3-core python3-json python3-crypt python3-io python3-shell systemd openssh-sshd"
 
 do_install() {
     install -d ${D}${bindir} ${D}${sysconfdir}/ssh/sshd_config.d \

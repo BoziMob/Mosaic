@@ -402,7 +402,10 @@ image for the profile and variant you want to run. Install host QEMU with the
 macOS or GTK on Linux), then choose **Launch QEMU** under **Tools > Devices**
 or **Settings > Devices**.
 QEMU opens the image in a separate window and keeps guest writes temporary.
-Guest networking is disabled.
+Guest networking is disabled by default. To connect from Studio, select
+**Forward QEMU SSH to localhost** before launching and choose an unused host
+port. The guest must have SSH and the Mosaic device management service
+configured. The forwarding binds to the host loopback interface.
 Close that window to launch it again. Closing the project also stops QEMU.
 
 Use **Build > Build Artifacts** to find the export for the active variant,
@@ -410,7 +413,8 @@ the ``qemu`` target and the active profile. It must contain ``Image`` and
 ``mosaic-image-<profile>-qemuarm64.rootfs.ext4``. Rebuild the QEMU image if an
 older export has only a compressed root filesystem.
 
-Both Devices views share discovery results and QEMU status. Discovery shows
+Both Devices views share discovery results, connection settings, live device
+status and management operations. Discovery shows
 readable Mosaic root filesystems mounted locally on the host. On Linux,
 Studio checks local block-backed ext filesystems. On macOS, the root
 filesystem needs a driver that mounts it as a local volume.
@@ -419,8 +423,21 @@ Mount the root partition of your device media on the host, then select
 distro version when the volume provides it. An empty list means Studio
 found no readable Mosaic roots.
 
-Connection, deployment, app and service control, live logs, terminal,
-monitoring, debugging and image flashing are disabled in Devices.
+Enter the SSH host, port, user, trusted known hosts file, expected device ID
+and matching Mosaic version under **Connection**. An identity file is optional
+when SSH authentication is already configured. Use **Save Connection** to
+retain the non-secret settings, then **Connect** to verify the target.
+Unknown host keys are never accepted automatically.
+
+The connected view shows resource metrics and installed items. Service actions,
+deployment and rollback are enabled only when the target advertises support.
+Application lifecycle remains under the Mosaic shell. Device and item logs
+can be streamed, and **Remote Terminal** opens an interactive session.
+Debugging is limited to logs and the terminal. Image flashing remains a
+separate workflow.
+
+See :doc:`device-management` for target setup, security boundaries and
+development and production capabilities.
 
 Use the terminals
 -----------------

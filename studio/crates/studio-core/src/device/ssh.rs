@@ -1,6 +1,6 @@
 //! OpenSSH subprocess transport. No shell interprets user-supplied arguments.
 use super::DeviceConfig;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
     fs,
@@ -271,7 +271,14 @@ fn run_progress(
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => bail!("SSH output readers stopped"),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // The pipes may close just before the child exits.
+                    ensure!(
+                        output_done && error_done && written,
+                        "SSH output readers stopped"
+                    );
+                    thread::sleep(Duration::from_millis(10));
+                }
             }
         }
         Ok(())

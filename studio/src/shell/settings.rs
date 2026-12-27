@@ -237,7 +237,7 @@ impl Studio {
                     ui.heading("About");
                     self.about_content(ui);
                 }
-                if visible(Section::Build, "build jobs parallelism docker image source published builder storage log retention history") {
+                if visible(Section::Build, "build jobs parallelism docker image source published builder storage log retention history server ssh remote host") {
                     matched = true;
                     ui.heading("Build");
                     let build = settings
@@ -252,7 +252,24 @@ impl Studio {
                             }
                             ui.weak("0 uses the builder default");
                         });
-                        ui.heading("Docker");
+                        ui.heading("Build Servers");
+                        ui.weak("Use an OpenSSH host alias or user@host. Choose the build location in the project toolbar.");
+                        let mut remove = None;
+                        for (index, host) in build.servers.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                form_text_edit(ui, egui::TextEdit::singleline(host).hint_text("SSH host"));
+                                if ui.button("Remove").clicked() {
+                                    remove = Some(index);
+                                }
+                            });
+                        }
+                        if let Some(index) = remove {
+                            build.servers.remove(index);
+                        }
+                        if ui.button("Add Build Server").clicked() {
+                            build.servers.push(String::new());
+                        }
+                        ui.heading("Local Docker");
                         ui.radio_value(&mut build.source, false, "Published builder image");
                         ui.radio_value(&mut build.source, true, "Build from framework source");
                         ui.add_enabled_ui(!build.source, |ui| {

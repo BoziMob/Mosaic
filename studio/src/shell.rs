@@ -421,7 +421,18 @@ impl Studio {
             ui.horizontal_wrapped(|ui| {
                 if let Some(active) = &self.core.state().build.active {
                     ui.spinner();
-                    ui.label(&active.phase);
+                    match &self.core.state().build.remote_connection {
+                        Some(studio_core::RemoteConnection::Disconnected(error)) => {
+                            ui.label("Remote build disconnected").on_hover_text(error);
+                        }
+                        _ => { ui.label(&active.phase); }
+                    }
+                    if let Some(error) = &self.core.state().build.remote_cancel_error {
+                        ui.label("Remote cancellation unconfirmed").on_hover_text(error);
+                    }
+                    if active.cancelling && self.core.watching_remote_build() {
+                        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+                    }
                     if let Some(percent) = active.percent {
                         ui.add(
                             egui::ProgressBar::new(f32::from(percent) / 100.0).show_percentage(),

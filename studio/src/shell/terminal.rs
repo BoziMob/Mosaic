@@ -101,6 +101,10 @@ impl Terminals {
     ) -> Option<DetailsAction> {
         let project = core.state().project.as_ref().expect("open project");
         let validation = core.state().result.as_ref();
+        let local_builder = core.state().build.server.is_none();
+        if !local_builder && self.tab == Tab::Builder {
+            self.tab = Tab::Builds;
+        }
         ui.add_space(5.5);
         let minimize = ui
             .allocate_ui_with_layout(
@@ -132,7 +136,10 @@ impl Terminals {
                             ui.selectable_value(&mut self.tab, Tab::Validation, "Validation");
                             ui.selectable_value(&mut self.tab, Tab::Builds, "Builds");
                             ui.selectable_value(&mut self.tab, Tab::Host, "Host Terminal");
-                            ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal");
+                            ui.add_enabled_ui(local_builder, |ui| {
+                                ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal")
+                                    .on_disabled_hover_text("The Builder Terminal is available for local builds.");
+                            });
                         },
                     );
                     response.on_hover_text("Minimize Details Pane").clicked()

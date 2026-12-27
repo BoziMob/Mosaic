@@ -233,6 +233,11 @@ fn run_progress(
             match rx.recv_timeout(Duration::from_millis(25)) {
                 Ok(Pipe::Output(bytes)) => {
                     if let Some(callback) = &mut stream {
+                        const TAIL: usize = 4096;
+                        result.extend_from_slice(&bytes);
+                        if result.len() > TAIL {
+                            result.drain(..result.len() - TAIL);
+                        }
                         callback(bytes);
                     } else {
                         ensure!(
@@ -289,7 +294,7 @@ fn run_progress(
         "SSH device operation failed ({status}): {}{}",
         String::from_utf8_lossy(&errors).trim(),
         if stream.is_some() {
-            String::from_utf8_lossy(&result)
+            format!("\n{}", String::from_utf8_lossy(&result).trim())
         } else {
             "".into()
         }

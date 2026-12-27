@@ -181,3 +181,24 @@ fn cancellation_reaps_a_running_process() {
     let error = worker.join().unwrap().unwrap_err();
     assert!(error.to_string().contains("cancelled"));
 }
+
+#[test]
+fn streaming_failure_reports_helper_diagnostics() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args([
+        "-c",
+        r#"echo '{"ok":false,"error":"Device identity changed"}'; exit 1"#,
+    ]);
+    let cancel = AtomicBool::new(false);
+    let mut output = Vec::new();
+    let error = run(
+        cmd,
+        json!({}),
+        &cancel,
+        None,
+        Some(&mut |bytes| output.extend(bytes)),
+    )
+    .unwrap_err();
+    assert!(String::from_utf8_lossy(&output).contains("Device identity changed"));
+    assert!(error.to_string().contains("Device identity changed"));
+}

@@ -1989,7 +1989,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-build"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "mosaic-manifest",
@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-manifest"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "regex",
  "serde",
@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-project"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "mosaic-manifest",
@@ -2041,7 +2041,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-studio"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -2058,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-yocto"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "md5",
@@ -3239,7 +3239,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "studio-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "studio-editor"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "studio-core",

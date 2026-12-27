@@ -1,6 +1,7 @@
 //! UI-independent Studio commands, projects, and background tasks.
 mod build;
 mod configuration;
+pub mod device;
 pub mod discovery;
 mod explorer;
 mod git_status;

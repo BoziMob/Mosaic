@@ -28,7 +28,7 @@ pub(super) fn run(
     cancelled: &AtomicBool,
     wake: &impl Fn(),
 ) -> Result<Option<ExitStatus>> {
-    let (builder, command) = match shell {
+    let (builder, command, initial) = match shell {
         Shell::Host(root) => {
             let shell = env::var_os("SHELL").filter(|shell| !shell.is_empty());
             let mut command = Command::new(shell.as_deref().unwrap_or("/bin/sh".as_ref()));
@@ -37,12 +37,16 @@ pub(super) fn run(
                 .arg("-i")
                 .env("TERM", "xterm-256color")
                 .env("COLORTERM", "truecolor");
-            (None, command)
+            (None, command, Vec::new())
+        }
+        Shell::Remote(config) => {
+            let (command, initial) = crate::device::terminal_command(&config, cancelled)?;
+            (None, command, initial)
         }
         Shell::Builder(root, selection) => {
             let (builder, command) =
                 mosaic_build::Backend::discover()?.terminal(&root, &selection, cancelled)?;
-            (Some(builder), command)
+            (Some(builder), command, Vec::new())
         }
     };
     if cancelled.load(Ordering::Acquire) {
@@ -65,7 +69,7 @@ pub(super) fn run(
         state,
         cancelled,
         wake,
-        size,
+        (size, initial),
     );
     drop(terminal);
     if !matches!(&result, Ok(Some(exit)) if exit.success()) {
@@ -85,10 +89,11 @@ fn communicate(
     state: &Mutex<State>,
     cancelled: &AtomicBool,
     wake: &impl Fn(),
-    mut size: Size,
+    setup: (Size, Vec<u8>),
 ) -> io::Result<Option<ExitStatus>> {
+    let (mut size, initial) = setup;
     let mut output = [0; 8192];
-    let mut pending = Vec::new();
+    let mut pending = initial;
     let mut written = 0;
     let mut responses = Vec::new();
     loop {

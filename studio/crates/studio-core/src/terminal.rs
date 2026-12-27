@@ -41,6 +41,8 @@ impl Size {
 pub enum Shell {
     Host(PathBuf),
     Builder(PathBuf, Selection),
+    /// SSH shell with pinned host key and target identity verification.
+    Remote(crate::device::DeviceConfig),
 }
 
 #[derive(Clone)]

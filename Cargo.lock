@@ -3243,6 +3243,7 @@ version = "0.5.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "base64",
  "libc",
  "mosaic-build",
  "mosaic-manifest",
@@ -3251,6 +3252,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
 ]

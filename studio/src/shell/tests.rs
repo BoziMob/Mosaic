@@ -1832,6 +1832,44 @@ fn settings_sections_search_and_close_work_without_a_project() {
 }
 
 #[test]
+fn settings_devices_is_searchable_without_opening_the_tools_dialog() {
+    let ctx = egui::Context::default();
+    let (mut studio, _dir) = test_studio(&ctx);
+    studio.open_settings(None);
+    frame(&ctx, vec![], |ctx| studio.settings_page(ctx));
+    let output = frame(&ctx, vec![Event::Text("launch qemu".into())], |ctx| {
+        studio.settings_page(ctx)
+    });
+    text_position(&output, "Refresh Discovery");
+    text_position(&output, "Launch QEMU");
+    text_position(&output, "Device Actions");
+    assert!(!studio.availability(Command::LaunchQemu).is_enabled());
+    assert!(!studio.devices.is_open());
+    assert!(studio.settings_active());
+}
+
+#[test]
+fn settings_devices_launch_keeps_settings_open_in_the_workspace() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    studio.core.workspace_mut().unwrap().targets = vec!["qemu".into()];
+    assert!(studio.availability(Command::LaunchQemu).is_enabled());
+    studio.open_settings(None);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Devices"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Launch QEMU"), &mut draw);
+    assert!(studio.settings_active());
+    assert!(!studio.devices.is_open());
+    assert_eq!(studio.core.state().qemu, studio_core::QemuState::Starting);
+}
+
+#[test]
 fn narrow_settings_uses_a_section_dropdown() {
     let ctx = egui::Context::default();
     let (mut studio, _dir) = test_studio(&ctx);

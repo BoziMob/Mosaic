@@ -41,6 +41,7 @@ pub(crate) struct QemuJob {
 impl QemuJob {
     pub(crate) fn start(
         project: &ProjectSession,
+        ssh_port: Option<u16>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self> {
         let root = project.root.clone();
@@ -63,7 +64,8 @@ impl QemuJob {
                 let launched = (|| {
                     let disk = check_export(&root, &artifacts, profile)?;
                     let program = find_program()?;
-                    let command = command_for(&program, &artifacts, &disk, profile, display());
+                    let command =
+                        command_for(&program, &artifacts, &disk, profile, display(), ssh_port);
                     run(command, stopping, || send(QemuState::Running))
                 })();
                 send(match launched {
@@ -173,6 +175,7 @@ fn command_for(
     disk: &str,
     profile: Profile,
     display: &str,
+    ssh_port: Option<u16>,
 ) -> Command {
     let append = match profile {
         Profile::Dev => "root=/dev/vda rw rootwait console=tty0",
@@ -209,8 +212,12 @@ fn command_for(
         "none",
         "-serial",
         "null",
-        "-nic",
-        "none",
+    ]);
+    command.arg("-nic").arg(match ssh_port {
+        Some(port) => format!("user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{port}-:22"),
+        None => "none".into(),
+    });
+    command.args([
         "-kernel",
         KERNEL,
         "-append",
@@ -324,7 +331,7 @@ mod tests {
     fn launch_arguments_keep_the_export_path_outside_qemu_option_values() {
         let export = Path::new("/project , with spaces/build/artifacts/base/qemu/prod");
         let disk = "mosaic-image-prod-qemuarm64.rootfs.ext4";
-        let command = command_for(Path::new(PROGRAM), export, disk, Profile::Prod, "gtk");
+        let command = command_for(Path::new(PROGRAM), export, disk, Profile::Prod, "gtk", None);
         let args: Vec<_> = command
             .get_args()
             .map(|arg| arg.to_str().unwrap())
@@ -341,6 +348,28 @@ mod tests {
         ));
         assert!(args.contains(&"-snapshot"));
         assert!(args.windows(2).any(|pair| pair == ["-nic", "none"]));
+    }
+
+    #[test]
+    fn ssh_forwarding_is_opt_in_and_bound_to_loopback() {
+        let command = command_for(
+            Path::new(PROGRAM),
+            Path::new("/tmp"),
+            "disk",
+            Profile::Dev,
+            "gtk",
+            Some(2222),
+        );
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
+        assert!(args.windows(2).any(|pair| pair
+            == [
+                "-nic",
+                "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22"
+            ]));
+        assert!(!args.contains(&"none") || args.windows(2).all(|pair| pair != ["-nic", "none"]));
     }
 
     #[test]

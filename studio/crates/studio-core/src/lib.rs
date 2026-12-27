@@ -154,6 +154,30 @@ impl Core {
         self.state.availability(command)
     }
 
+    /// Launch QEMU offline by default, or forward a loopback TCP port to guest SSH.
+    pub fn launch_qemu_with_ssh(&mut self, port: Option<u16>) -> Option<Effect> {
+        if !self.availability(Command::LaunchQemu).is_enabled() {
+            return None;
+        }
+        let project = self.state.project.as_ref().expect("an open project");
+        if port == Some(0) {
+            self.state.error = Some("Choose a host SSH port between 1 and 65535".into());
+            return None;
+        }
+        if port.is_some() && project.workspace.profile != Profile::Dev {
+            self.state.error = Some("SSH forwarding requires a development image".into());
+            return None;
+        }
+        self.state.qemu = match qemu::QemuJob::start(project, port, self.wake.clone()) {
+            Ok(job) => {
+                self.qemu_job = Some(job);
+                QemuState::Starting
+            }
+            Err(error) => QemuState::Failed(format!("{error:#}")),
+        };
+        Some(Effect::Devices)
+    }
+
     /// Rechecks availability before changing state or returning a host effect.
     pub fn execute(&mut self, command: Command) -> Option<Effect> {
         if command == Command::Cancel && self.availability(command).is_enabled() {
@@ -178,17 +202,7 @@ impl Core {
                 self.build_command(command);
                 None
             }
-            Command::LaunchQemu => {
-                let project = self.state.project.as_ref().expect("an open project");
-                self.state.qemu = match qemu::QemuJob::start(project, self.wake.clone()) {
-                    Ok(job) => {
-                        self.qemu_job = Some(job);
-                        QemuState::Starting
-                    }
-                    Err(error) => QemuState::Failed(format!("{error:#}")),
-                };
-                Some(Effect::Devices)
-            }
+            Command::LaunchQemu => self.launch_qemu_with_ssh(None),
             Command::OpenProject => Some(self.pick_open(None)),
             Command::CloseProject => {
                 self.close_project();

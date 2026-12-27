@@ -169,19 +169,22 @@ pub(crate) fn check_disk(root: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn require_sources(framework: &Path) -> Result<()> {
+    ensure!(
+        framework
+            .join("yocto/sources/openembedded-core/oe-init-build-env")
+            .is_file()
+            && framework
+                .join("yocto/sources/bitbake/bin/bitbake")
+                .is_file(),
+        "framework sources are not prepared; initialize the pinned Yocto submodules in the framework installation"
+    );
+    Ok(())
+}
+
 impl Storage {
     pub(crate) fn require_sources(&self) -> Result<()> {
-        ensure!(
-            self.framework
-                .join("yocto/sources/openembedded-core/oe-init-build-env")
-                .is_file()
-                && self
-                    .framework
-                    .join("yocto/sources/bitbake/bin/bitbake")
-                    .is_file(),
-            "framework sources are not prepared; initialize the pinned Yocto submodules in the framework installation"
-        );
-        Ok(())
+        require_sources(&self.framework)
     }
 
     pub(crate) fn compose_file(

@@ -1,4 +1,4 @@
-//! Local build controls and diagnostics.
+//! Build controls and diagnostics.
 
 use super::Studio;
 use eframe::egui::{self, RichText};
@@ -6,7 +6,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use studio_core::{BuildAction, BuildStatus, Command};
+use studio_core::{BuildAction, BuildStatus, Command, RemoteConnection};
 
 pub(super) fn action(command: Command) -> Option<BuildAction> {
     BuildAction::from_command(command)
@@ -16,7 +16,10 @@ pub(super) fn action(command: Command) -> Option<BuildAction> {
 pub(super) struct BuildUi {
     confirm: Option<Command>,
     confirm_close: bool,
+    delete_artifacts: Option<i64>,
+    confirm_remote_force: bool,
     closing_project: bool,
+    detaching: bool,
     preparing: Option<Command>,
     waiting_count: Option<usize>,
     error: Option<String>,
@@ -28,6 +31,10 @@ pub(super) struct BuildUi {
 }
 
 impl BuildUi {
+    pub(super) fn confirm_delete_artifacts(&mut self, id: i64) {
+        self.delete_artifacts = Some(id);
+    }
+
     pub(super) fn locked(&self) -> bool {
         self.preparing.is_some() || self.closing_project
     }
@@ -54,6 +61,10 @@ impl Studio {
             && (self.build.locked() || self.core.build_close_confirmation())
         {
             self.build.confirm_close = true;
+            return true;
+        }
+        if command == Command::ForceStopBuild && self.core.watching_remote_build() {
+            self.build.confirm_remote_force = true;
             return true;
         }
         if matches!(command, Command::BuildHistory | Command::BuildArtifacts) {
@@ -94,6 +105,11 @@ impl Studio {
     /// Save drafts one at a time. A failed or conflicting save aborts dispatch.
     pub(super) fn advance_build(&mut self) {
         if self.build.closing_project {
+            if !self.build.detaching && self.remote_cancellation_unconfirmed() {
+                self.build.closing_project = false;
+                self.build.confirm_close = true;
+                return;
+            }
             if !self.core.state().busy && !self.editor.writing() {
                 self.build.closing_project = false;
                 if !self.editor_command(Command::CloseProject) {
@@ -164,24 +180,64 @@ impl Studio {
     }
 
     pub(super) fn build_dialogs(&mut self, ctx: &egui::Context) {
-        if self.build.confirm_close {
-            let mut stop = false;
-            let mut cancel = false;
-            let response =
-                egui::Modal::new(egui::Id::new("close-project-during-build")).show(ctx, |ui| {
-                    ui.heading("Stop Build and Close Project?");
-                    ui.label("Closing the project stops its local build.");
-                    ui.horizontal(|ui| {
-                        cancel = ui.button("Keep Project Open").clicked();
-                        stop = ui.button("Stop and Close").clicked();
-                    });
-                });
+        if self.build.confirm_remote_force {
+            let response = egui::Modal::new(egui::Id::new("force-remote-build")).show(ctx, |ui| {
+                ui.heading("Force Stop Remote Build?");
+                ui.label("Force stopping the job may leave its build workspace requiring cleanup.");
+                ui.horizontal(|ui| {
+                    let dismiss = ui.button("Return to Studio").clicked();
+                    let stop = ui.button("Force Stop").clicked();
+                    (dismiss, stop)
+                })
+                .inner
+            });
+            let (dismiss, stop) = response.inner;
+            if dismiss || stop || response.should_close() {
+                self.build.confirm_remote_force = false;
+            }
             if stop {
+                self.core.execute(Command::ForceStopBuild);
+            }
+        }
+        if let Some(id) = self.build.delete_artifacts {
+            let response = egui::Modal::new(egui::Id::new("delete-remote-artifacts")).show(ctx, |ui| {
+                ui.heading("Delete Remote Artifacts?");
+                ui.label("Permanently delete the server's artifacts for this build. Downloaded files are kept.");
+                ui.horizontal(|ui| {
+                    let dismiss = ui.button("Cancel").clicked();
+                    let delete = ui.button("Delete").clicked();
+                    (dismiss, delete)
+                }).inner
+            });
+            let (dismiss, delete) = response.inner;
+            if dismiss || delete || response.should_close() {
+                self.build.delete_artifacts = None;
+            }
+            if delete {
+                self.core.delete_remote_artifacts(id);
+            }
+        }
+        if self.build.confirm_close {
+            let remote = self.core.watching_remote_build();
+            let (stop, detach, cancel, closed) = close_build_dialog(
+                ctx,
+                remote,
+                self.core.state().build.remote_transferring,
+                true,
+            );
+            if stop || detach {
                 self.build.confirm_close = false;
                 self.build.cancel_preparation();
-                self.core.execute(Command::CancelBuild);
+                if detach {
+                    self.core.detach_remote_build();
+                } else if remote {
+                    self.core.cancel_remote_build_and_detach();
+                } else {
+                    self.core.execute(Command::CancelBuild);
+                }
+                self.build.detaching = detach;
                 self.build.closing_project = true;
-            } else if cancel || response.should_close() {
+            } else if cancel || closed {
                 self.build.confirm_close = false;
             }
         }
@@ -262,6 +318,10 @@ impl Studio {
         });
     }
 
+    pub(super) fn remote_cancellation_unconfirmed(&self) -> bool {
+        self.core.state().build.remote_cancel_error.is_some()
+    }
+
     pub(super) fn show_details(&mut self) {
         if self
             .core
@@ -303,6 +363,8 @@ pub(super) struct BuildPanel {
 
 pub(super) enum BuildPanelAction {
     OpenLog(i64),
+    Fetch(i64),
+    Delete(i64),
     ClearLogs,
 }
 
@@ -355,6 +417,30 @@ impl BuildPanel {
             BuildTab::Output => {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if let Some(active) = &build.active {
+                        if let Some(connection) = &build.remote_connection {
+                            match connection {
+                                RemoteConnection::Connecting => {
+                                    ui.label("Connecting to build server");
+                                }
+                                RemoteConnection::Connected => {
+                                    ui.label("Connected to build server");
+                                }
+                                RemoteConnection::Disconnected(error) => {
+                                    ui.colored_label(
+                                        ui.visuals().error_fg_color,
+                                        format!(
+                                            "Connection lost. Reconnecting automatically. {error}"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        if let Some(error) = &build.remote_cancel_error {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                format!("Cancellation could not be confirmed. {error}"),
+                            );
+                        }
                         ui.label(&active.phase);
                         if let Some(percent) = active.percent {
                             ui.add(
@@ -366,7 +452,10 @@ impl BuildPanel {
                     } else if let Some(record) = build.history.first() {
                         ui.label(format!("Build {}: {:?}", record.id, record.status));
                         ui.label(RichText::new(&record.command).monospace());
-                        if record.status == BuildStatus::Failed {
+                        if matches!(
+                            record.status,
+                            BuildStatus::Failed | BuildStatus::Interrupted
+                        ) {
                             if let Some(diagnostic) = build.diagnostics.first() {
                                 ui.colored_label(ui.visuals().error_fg_color, &diagnostic.message);
                                 if let Some(explanation) = &diagnostic.explanation {
@@ -392,7 +481,10 @@ impl BuildPanel {
                         ui.weak("No build history yet.");
                     }
                     for record in &build.history {
-                        if self.tab == BuildTab::Artifacts && record.artifacts.is_empty() {
+                        if self.tab == BuildTab::Artifacts
+                            && record.artifacts.is_empty()
+                            && !record.has_remote_artifacts()
+                        {
                             continue;
                         }
                         ui.horizontal_wrapped(|ui| {
@@ -415,6 +507,38 @@ impl BuildPanel {
                                 action = Some(BuildPanelAction::OpenLog(record.id));
                             }
                         });
+                        if let Some(remote) = &record.remote {
+                            ui.label(format!("Remote · {} · {}", remote.host, remote.job.job));
+                            if record.has_remote_artifacts() {
+                                ui.horizontal_wrapped(|ui| {
+                                    if record.artifacts.is_empty() {
+                                        ui.weak("Available to download");
+                                    } else {
+                                        ui.weak("Downloaded");
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            operations_available,
+                                            egui::Button::new("Download"),
+                                        )
+                                        .clicked()
+                                    {
+                                        action = Some(BuildPanelAction::Fetch(record.id));
+                                    }
+                                    if ui
+                                        .add_enabled(
+                                            operations_available,
+                                            egui::Button::new("Delete from server"),
+                                        )
+                                        .clicked()
+                                    {
+                                        action = Some(BuildPanelAction::Delete(record.id));
+                                    }
+                                });
+                            } else if remote.artifacts_deleted {
+                                ui.weak("Remote artifacts deleted");
+                            }
+                        }
                         if self.tab == BuildTab::History {
                             ui.weak(format!(
                                 "Product {}  Mosaic {}  Revision {}  Variant {}",
@@ -544,4 +668,46 @@ fn reveal_path(path: &Path) {
         "xdg-open"
     };
     let _ = std::process::Command::new(program).arg(target).spawn();
+}
+
+pub(super) fn close_build_dialog(
+    ctx: &egui::Context,
+    remote: bool,
+    transferring: bool,
+    project: bool,
+) -> (bool, bool, bool, bool) {
+    let mut stop = false;
+    let mut detach = false;
+    let mut cancel = false;
+    let response = egui::Modal::new(egui::Id::new("close-during-build")).show(ctx, |ui| {
+        match (remote, project) {
+            (true, _) => ui.heading("Remote Build in Progress"),
+            (false, true) => ui.heading("Stop Build and Close Project?"),
+            (false, false) => ui.heading("Stop Build and Close?"),
+        };
+        ui.label(match (remote, transferring, project) {
+            (true, true, _) => "Studio is still synchronizing and submitting the build. If the server accepted the job, you can reconnect when you reopen the project.",
+            (true, false, true) => "You can reconnect to the build when you reopen this project.",
+            (true, false, false) => {
+                "You can reconnect to the build the next time you open this project in Studio."
+            }
+            (false, _, true) => "Closing the project stops its local build.",
+            (false, _, false) => "Closing Studio stops the local build and saves the workspace.",
+        });
+        ui.horizontal_wrapped(|ui| {
+            if remote {
+                cancel = ui.button("Return to Studio").clicked();
+                if transferring {
+                    detach = ui.button("Cancel Transfer and Close").clicked();
+                } else {
+                    stop = ui.button("Cancel and Close").clicked();
+                    detach = ui.button("Leave Running").clicked();
+                }
+            } else {
+                cancel = ui.button(if project { "Keep Project Open" } else { "Keep Studio Open" }).clicked();
+                stop = ui.button("Stop and Close").clicked();
+            }
+        });
+    });
+    (stop, detach, cancel, response.should_close())
 }

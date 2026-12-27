@@ -57,6 +57,37 @@ GUI launch, clean-host dependencies, image builds and boots, SDK execution,
 device discovery and the hardware acceptance checks below require separate
 evidence. The automated onboarding smoke check does not cover them.
 
+Remote build acceptance
+-----------------------
+
+Host Rust tests use controlled fixtures and simulated commands. They do
+not establish a real network connection, container build, or detached
+systemd service's behavior on a real server.
+
+Before promoting a remote-build release, follow :doc:`remote-builds` using
+a clean Linux builder and both supported desktop platforms:
+
+* Build the Hello World QEMU development image from a client without
+  local Docker. Download and boot it. Modify an uncommitted source,
+  rebuild, and verify updated behavior and cache reuse.
+* Start a job, disconnect SSH and close Studio. Reopen and confirm the
+  same job ID and log cursor resume. Cancel another job and verify its
+  containers stop. Exercise force cancellation scoped to that job.
+* Use independent same-name projects and distinct trusted accounts.
+  Check that ordinary client operations cannot overwrite another
+  project's workspace or outputs.
+* Generate a production image and SDK, download them, and exercise a
+  multi-target build. A failed build, interrupted download or corrupt
+  transfer must not replace a good local export.
+* Exercise managed-layer validation remotely. A failed candidate check
+  must preserve the local project configuration.
+* Check server disk usage, log and artifact retention, and worker
+  reconciliation after a restart. Record the release, commit, client
+  and server versions, command, actual result and evidence.
+
+These require a real server. Host tests and a draft pull request are not
+release acceptance.
+
 Image dependencies
 ------------------
 

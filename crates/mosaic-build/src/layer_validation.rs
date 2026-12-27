@@ -79,13 +79,9 @@ impl Backend {
                 Profile::Prod => "prod",
             };
             let mut run = self.compose_command(&framework, &compose, &root);
+            run.args(["run", "-T", "--rm", "--no-deps", "--name", &name]);
+            self.label_remote_container(&mut run);
             run.args([
-                "run",
-                "-T",
-                "--rm",
-                "--no-deps",
-                "--name",
-                &name,
                 "builder",
                 "--managed-layers",
                 "/mosaic-managed-layers.json",

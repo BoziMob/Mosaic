@@ -6,6 +6,7 @@ pub(super) enum Quit {
     Idle,
     ConfirmBuild,
     StoppingBuild,
+    DetachingBuild,
     Saving,
     Failed,
     Closing,
@@ -31,9 +32,13 @@ impl Studio {
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 }
             }
-            Quit::StoppingBuild => {
+            Quit::StoppingBuild | Quit::DetachingBuild => {
                 if requested {
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                }
+                if self.quit == Quit::StoppingBuild && self.remote_cancellation_unconfirmed() {
+                    self.quit = Quit::ConfirmBuild;
+                    return;
                 }
                 if !self.core.state().busy && !self.editor.writing() {
                     self.quit = Quit::Idle;
@@ -76,21 +81,28 @@ impl Studio {
 
     pub(super) fn quit_recovery(&mut self, ctx: &egui::Context) {
         if self.quit == Quit::ConfirmBuild {
-            let mut stop = false;
-            let mut cancel = false;
-            let response = egui::Modal::new(egui::Id::new("close-during-build")).show(ctx, |ui| {
-                ui.heading("Stop Build and Close?");
-                ui.label("Closing Studio stops the local build and saves the workspace.");
-                ui.horizontal(|ui| {
-                    cancel = ui.button("Keep Studio Open").clicked();
-                    stop = ui.button("Stop and Close").clicked();
-                });
-            });
-            if stop {
+            let remote = self.core.watching_remote_build();
+            let (stop, detach, cancel, closed) = super::build::close_build_dialog(
+                ctx,
+                remote,
+                self.core.state().build.remote_transferring,
+                false,
+            );
+            if stop || detach {
                 self.build.cancel_preparation();
-                self.core.execute(studio_core::Command::CancelBuild);
-                self.quit = Quit::StoppingBuild;
-            } else if cancel || response.should_close() {
+                if detach {
+                    self.core.detach_remote_build();
+                } else if remote {
+                    self.core.cancel_remote_build_and_detach();
+                } else {
+                    self.core.execute(studio_core::Command::CancelBuild);
+                }
+                self.quit = if detach {
+                    Quit::DetachingBuild
+                } else {
+                    Quit::StoppingBuild
+                };
+            } else if cancel || closed {
                 self.quit = Quit::Idle;
             }
             return;

@@ -33,6 +33,7 @@ See :doc:`applications` for the toolkit and display integration contract.
    building
    projects
    studio
+   remote-builds
    applications
    notifications
    app-generation

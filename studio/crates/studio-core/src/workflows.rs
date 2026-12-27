@@ -274,6 +274,7 @@ pub(crate) enum Outcome {
         Option<String>,
         Option<Vec<RecentProject>>,
         Vec<crate::BuildRecord>,
+        Option<String>,
     ),
     OpenFailed {
         result: crate::ValidationResult,
@@ -286,6 +287,8 @@ pub(crate) enum Outcome {
     ShortcutOverrides(BTreeMap<String, Vec<Shortcut>>),
     ShortcutConflict(BTreeMap<String, Vec<Shortcut>>),
     BuildSettings(crate::BuildSettings),
+    BuildLocation(Option<String>),
+    RemoteArtifacts(Vec<crate::BuildRecord>),
     BuildLogsCleared {
         history: Vec<crate::BuildRecord>,
         error: Option<String>,

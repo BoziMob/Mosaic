@@ -290,7 +290,11 @@ impl State {
                 Availability::Enabled
             }
             Command::ForceStopBuild
-                if self.build.active.as_ref().is_some_and(|job| job.cancelling) =>
+                if self.build.active.as_ref().is_some_and(|job| job.cancelling)
+                    && self
+                        .build
+                        .remote_force_after
+                        .is_none_or(|deadline| deadline <= std::time::Instant::now()) =>
             {
                 Availability::Enabled
             }

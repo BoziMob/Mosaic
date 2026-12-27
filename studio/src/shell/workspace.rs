@@ -58,6 +58,8 @@ impl Studio {
         let mut workspace = project.workspace.clone();
         let locked = self.build.locked() || state.build.active.is_some();
         let mut toolbar_command = None;
+        let mut server_changed = None;
+        let mut build_server_settings_opened = false;
         let mut recent_project = None;
         let mut details_action = None;
         let mut project_settings_opened = false;
@@ -90,6 +92,33 @@ impl Studio {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(!locked, |ui| {
                         toolbar_command = self.build_toolbar(ui, project, &mut workspace);
+                        let mut host = state.build.server.clone();
+                        ui.add_enabled_ui(!state.busy && !self.terminals.builder_active(), |ui| {
+                            egui::ComboBox::from_id_salt("build-location")
+                                .selected_text(host.as_deref().unwrap_or("Local"))
+                                .width(84.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut host, None, "Local");
+                                    for server in &state.build.settings.servers {
+                                        ui.selectable_value(
+                                            &mut host,
+                                            Some(server.clone()),
+                                            server,
+                                        );
+                                    }
+                                    ui.separator();
+                                    if ui.selectable_label(false, "+ Add remote builder").clicked()
+                                    {
+                                        build_server_settings_opened = true;
+                                        ui.close();
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Build location");
+                        });
+                        if host != state.build.server {
+                            server_changed = Some(host);
+                        }
                     });
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         project_settings_opened = self.project_menu(
@@ -199,6 +228,9 @@ impl Studio {
             settings.active = false;
             self.editor.reveal_active_tab = true;
         }
+        if build_server_settings_opened {
+            self.open_build_server_settings();
+        }
         egui::CentralPanel::default()
             .frame(editor_frame)
             .show(ctx, |ui| {
@@ -263,10 +295,19 @@ impl Studio {
             Some(DetailsAction::Build(BuildPanelAction::OpenLog(id))) => {
                 self.core.open_build_log(id)
             }
+            Some(DetailsAction::Build(BuildPanelAction::Fetch(id))) => {
+                self.core.fetch_remote_artifacts(id);
+            }
+            Some(DetailsAction::Build(BuildPanelAction::Delete(id))) => {
+                self.build.confirm_delete_artifacts(id);
+            }
             Some(DetailsAction::Build(BuildPanelAction::ClearLogs)) => {
                 toolbar_command = Some(Command::ClearBuildLogs);
             }
             None => {}
+        }
+        if let Some(host) = server_changed {
+            self.core.set_build_server(host);
         }
         self.pending_command = toolbar_command;
         if let Some(path) = recent_project {

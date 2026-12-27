@@ -329,6 +329,8 @@ relative, Linux uses ``~/.local/share/mosaic-studio/``.
 Build an image
 --------------
 
+For SSH-connected Linux build servers, see :doc:`remote-builds`.
+
 Open the build configuration in the project toolbar to select a profile,
 variant and targets. Choose **Build Image** to build the selected targets
 together. The **Build actions** menu and the **Build** menu also provide

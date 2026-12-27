@@ -1877,6 +1877,7 @@ fn builder_picker_opens_build_server_settings() {
     let output = click(&ctx, add, &mut draw);
     text_position(&output, "Build Servers");
     text_position(&output, "Add Build Server");
+    text_position(&output, "Yocto Mirrors");
     assert!(studio.settings_active());
     assert!(studio.core.state().build.server.is_none());
 }

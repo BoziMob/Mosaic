@@ -69,6 +69,8 @@ pub struct JobRequest {
     pub action: RemoteAction,
     pub selection: Selection,
     pub jobs: Option<usize>,
+    #[serde(default, skip_serializing_if = "crate::BuildMirrors::is_empty")]
+    pub mirrors: crate::BuildMirrors,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,7 +168,7 @@ pub enum Response {
     Artifacts {
         path: String,
         manifest: InputManifest,
-        request: JobRequest,
+        request: Box<JobRequest>,
         targets: Vec<String>,
     },
     Ok,

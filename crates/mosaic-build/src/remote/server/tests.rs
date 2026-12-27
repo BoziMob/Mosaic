@@ -12,6 +12,7 @@ fn request(number: u32, action: RemoteAction) -> JobRequest {
         action,
         selection: Selection::default(),
         jobs: None,
+        mirrors: Default::default(),
     }
 }
 
@@ -223,7 +224,11 @@ fn retained_artifacts_match_download_layout_and_survive_workspace_changes() {
 #[test]
 fn validation_uses_a_candidate_workspace_and_rejects_request_mismatch() {
     let server = tempfile::tempdir().unwrap();
-    let request = request(7, RemoteAction::ValidateLayers);
+    let mut request = request(7, RemoteAction::ValidateLayers);
+    request
+        .mirrors
+        .sstate
+        .push("https://cache.example.com/sstate".into());
     let project = Project::open(server.path(), &request.id.project).unwrap();
     let source = tempfile::tempdir().unwrap();
     fs::write(source.path().join("input"), "validation input").unwrap();
@@ -234,13 +239,20 @@ fn validation_uses_a_candidate_workspace_and_rejects_request_mismatch() {
             .is_err()
     );
     let response = project
-        .prepare(request.clone(), manifest, Some(Vec::new()))
+        .prepare(request.clone(), manifest.clone(), Some(Vec::new()))
         .unwrap();
     let Response::Prepared { path } = response else {
         panic!("expected prepared response");
     };
     fs::copy(source.path().join("input"), Path::new(&path).join("input")).unwrap();
 
+    let mut changed = request.clone();
+    changed.mirrors.sstate.clear();
+    assert!(
+        project
+            .prepare(changed, manifest, Some(Vec::new()))
+            .is_err()
+    );
     let job = project.job(&request.id, false).unwrap();
     project.submit(&job, |_| Ok(())).unwrap();
     assert!(!project.workspace.exists());
@@ -249,6 +261,7 @@ fn validation_uses_a_candidate_workspace_and_rejects_request_mismatch() {
         "validation input"
     );
     assert_eq!(job.prepared().unwrap().candidate, Some(Vec::new()));
+    assert_eq!(job.prepared().unwrap().request.mirrors, request.mirrors);
 }
 
 #[test]

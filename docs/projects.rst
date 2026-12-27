@@ -278,6 +278,33 @@ configuration. Add ``--shared-cache`` only when you intend to remove the
 compatible downloads and shared state as well. Other projects using these
 caches will need to fetch and rebuild missing content.
 
+.. _yocto-mirrors:
+
+Yocto mirrors
+~~~~~~~~~~~~~
+
+Use a shared-state mirror to reuse compatible task output and a source mirror
+to fetch recipe downloads before trying their original locations. Mosaic
+adds shared-state locations to ``SSTATE_MIRRORS`` and source locations to
+``PREMIRRORS``. The builder continues to use its local writable caches.
+With hash equivalence enabled, you can also query an upstream service that
+matches the shared-state mirror.
+
+.. code-block:: bash
+
+   mosaic project build kitchen --target qemu \
+       --sstate-mirror https://cache.example.com/sstate \
+       --source-mirror https://cache.example.com/sources \
+       --hash-server-upstream hash.example.com:8686
+
+Repeat either mirror flag to add more locations. Use HTTP, HTTPS, FTP or an
+absolute ``file:///`` URL and omit credentials, query strings and fragments.
+Enter the shared-state base directory and Mosaic supplies BitBake's ``PATH``
+mapping. File URLs refer to paths inside the builder container. For a local
+builder, mount a host directory read-only with a Compose override before
+referencing it with a file URL. An upstream hash server accepts
+``host:port``, ``ws://`` or ``wss://``. Use mirrors and hash servers you trust.
+
 Build kinds and rebuilds
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

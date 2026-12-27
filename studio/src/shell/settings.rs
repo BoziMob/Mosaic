@@ -246,7 +246,7 @@ impl Studio {
                     ui.heading("About");
                     self.about_content(ui);
                 }
-                if visible(Section::Build, "build jobs parallelism docker image source published builder storage log retention history server ssh remote host") {
+                if visible(Section::Build, "build jobs parallelism docker image source published builder storage log retention history server ssh remote host mirrors shared state sstate cache downloads hash equivalence upstream") {
                     matched = true;
                     ui.heading("Build");
                     let build = settings
@@ -264,6 +264,20 @@ impl Studio {
                         ui.heading("Build Servers");
                         ui.weak("Use an OpenSSH host alias or user@host. Choose the build location in the project toolbar.");
                         location_fields(ui, &mut build.servers, "SSH host", "Add Build Server");
+                        ui.heading("Yocto Mirrors");
+                        ui.weak("Mirror URLs must be reachable from the selected builder.");
+                        ui.label("Shared-state cache");
+                        location_fields(ui, &mut build.mirrors.sstate, "https://cache.example.com/sstate", "Add shared-state mirror");
+                        ui.label("Source downloads");
+                        location_fields(ui, &mut build.mirrors.sources, "https://cache.example.com/sources", "Add source mirror");
+                        let label = ui.label("Upstream hash equivalence server");
+                        let mut server = build.mirrors.hash_server_upstream.clone().unwrap_or_default();
+                        if form_text_edit(ui, egui::TextEdit::singleline(&mut server).hint_text("Optional host:port or WebSocket URL"))
+                            .labelled_by(label.id)
+                            .changed()
+                        {
+                            build.mirrors.hash_server_upstream = (!server.is_empty()).then_some(server);
+                        }
                         ui.heading("Local Docker");
                         ui.radio_value(&mut build.source, false, "Published builder image");
                         ui.radio_value(&mut build.source, true, "Build from framework source");

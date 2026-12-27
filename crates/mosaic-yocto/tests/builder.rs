@@ -21,8 +21,11 @@ fn config_selects_profiles_and_custom_machines() {
         &build,
         &["layers/meta-board".into()],
         &["qemu".into(), "board".into()],
-        "prod",
-        Some(3),
+        mosaic_yocto::BuildConfiguration {
+            profile: "prod",
+            jobs: Some(3),
+            mirrors: &Default::default(),
+        },
     )
     .unwrap();
     assert_eq!(configs, ["qemu-prod", "board-prod"]);

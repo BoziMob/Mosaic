@@ -135,6 +135,7 @@ impl Core {
                     project: root.clone(),
                     selection: Default::default(),
                     jobs: settings.jobs,
+                    mirrors: settings.mirrors,
                     source: settings.source,
                     image: settings.image,
                 };

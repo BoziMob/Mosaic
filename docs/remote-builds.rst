@@ -60,6 +60,9 @@ Open the builder picker in the project toolbar and choose
 Add the SSH host alias or ``user@host`` and choose **Save Build Settings**.
 Select the saved server in the builder picker to submit jobs there.
 
+Any configured Yocto mirror URLs must be reachable from the remote builder
+container. See :ref:`yocto-mirrors` for supported formats.
+
 Use the normal image, SDK, rebuild and cleanup actions. The Builds view
 shows progress and diagnostics while connected. If the connection is
 interrupted, leave the job running and reconnect rather than resubmit it.
@@ -96,7 +99,8 @@ Use the printed job ID in the following commands:
 
 For SDKs use ``--action sdk`` or ``--action image-and-sdk``.
 The same target, variant, profile and job-count options apply to the remote
-submission. Use ``--action rebuild``, ``clean-selected`` or
+submission. The :ref:`Yocto mirror flags <yocto-mirrors>` also apply. Use
+``--action rebuild``, ``clean-selected`` or
 ``clean-project`` for the respective server-side operations.
 
 Disconnecting or closing the client is not cancellation. Use an explicit

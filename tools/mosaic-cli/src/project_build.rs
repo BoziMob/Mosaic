@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Args, ValueEnum};
-use mosaic_build::{Backend, BuildKind, BuildOptions, CancellationToken, DEFAULT_IMAGE};
+use mosaic_build::{
+    Backend, BuildKind, BuildMirrors, BuildOptions, CancellationToken, DEFAULT_IMAGE,
+};
 use mosaic_project::{Profile, Selection};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -29,6 +31,29 @@ pub(super) enum Scope {
 }
 
 #[derive(Args)]
+pub(super) struct MirrorArgs {
+    /// Shared-state cache base URL (repeatable).
+    #[arg(long = "sstate-mirror")]
+    sstate: Vec<String>,
+    /// Source download mirror base URL (repeatable).
+    #[arg(long = "source-mirror")]
+    sources: Vec<String>,
+    /// Upstream hash equivalence server (host:port or WebSocket URL).
+    #[arg(long)]
+    hash_server_upstream: Option<String>,
+}
+
+impl From<MirrorArgs> for BuildMirrors {
+    fn from(args: MirrorArgs) -> Self {
+        Self {
+            sstate: args.sstate,
+            sources: args.sources,
+            hash_server_upstream: args.hash_server_upstream,
+        }
+    }
+}
+
+#[derive(Args)]
 pub(super) struct Build {
     dir: PathBuf,
     #[arg(long, value_enum, default_value = "image")]
@@ -41,6 +66,8 @@ pub(super) struct Build {
     targets: Vec<String>,
     #[arg(long)]
     jobs: Option<usize>,
+    #[command(flatten)]
+    mirrors: MirrorArgs,
     /// Build the builder image from the local framework source.
     #[arg(long)]
     source: bool,
@@ -60,6 +87,7 @@ impl Build {
                 targets: self.targets,
             },
             jobs: self.jobs,
+            mirrors: self.mirrors.into(),
             source: self.source,
             image: self.image,
         };
@@ -129,6 +157,7 @@ impl Clean {
                         project: self.dir,
                         selection,
                         jobs: None,
+                        mirrors: BuildMirrors::default(),
                         source: self.source,
                         image: self.image.unwrap_or_else(|| DEFAULT_IMAGE.into()),
                     };

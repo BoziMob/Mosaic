@@ -91,9 +91,18 @@ mod lifecycle_tests {
         settle(&mut core);
         core.set_build_settings(BuildSettings {
             log_limit: 3,
+            mirrors: mosaic_build::BuildMirrors {
+                sstate: vec![" https://cache.example.com/sstate ".into(), "".into()],
+                ..Default::default()
+            },
             ..Default::default()
         });
         settle(&mut core);
+        assert!(
+            core.preview_build_command(BuildAction::Image)
+                .unwrap()
+                .contains("--sstate-mirror 'https://cache.example.com/sstate'")
+        );
 
         core.start_build(Command::BuildImage, successful);
         settle(&mut core);
@@ -159,6 +168,10 @@ mod lifecycle_tests {
         settle(&mut reopened);
         assert_eq!(reopened.state.build.history.len(), 4);
         assert_eq!(reopened.state.build.settings.log_limit, 3);
+        assert_eq!(
+            reopened.state.build.settings.mirrors.sstate,
+            ["https://cache.example.com/sstate"]
+        );
         assert!(
             reopened
                 .state

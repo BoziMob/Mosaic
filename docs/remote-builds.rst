@@ -9,44 +9,45 @@ workspace when using a remote server.
 Server setup
 ------------
 
-Prepare a dedicated, non-root Linux account on a systemd-based x86-64 host:
+Prepare a dedicated non-root Linux account on a systemd-based x86-64 host:
 
 * Install OpenSSH, rsync, Git, Docker Engine with Compose, and the exact
   Mosaic release used by the client.
-* Ensure the server's non-interactive SSH environment can find the
-  ``mosaic`` executable, and its framework has prepared, pinned Yocto
-  sources. Use the release distribution or a matching source checkout with
-  all submodules initialized.
+* Ensure the non-interactive SSH environment can find the ``mosaic``
+  executable and its matching framework has prepared pinned Yocto sources.
 * Ensure the build account can run Docker without interactive authentication.
-  A Docker-capable account has extensive host privileges. Only allow
-  trusted users; this is not an isolation boundary for hostile tenants.
-* Ensure the systemd user manager remains available when the last login
-  session closes. An administrator can configure user lingering for this
-  account using ``loginctl enable-linger <build-user>``. Test this on
-  your actual host before relying on detached jobs.
-* Provision sufficient storage for the Yocto workspace, download and
-  shared-state caches, and retained images and SDKs. Monitor free space and
-  limit simultaneous builds to the capacity of your host. By default the
-  server retains the last five successful artifact sets per project. Set
-  ``MOSAIC_REMOTE_KEEP_ARTIFACTS`` to a positive number in the server
-  account environment to change this limit.
+  Docker-capable accounts have extensive host privileges; this is a trusted
+  development service, not a hostile multi-tenant isolation boundary.
+* An administrator must configure user lingering for the build account
+  with ``loginctl enable-linger <build-user>``, so the systemd user manager
+  remains available after logout. Verify this on your actual server.
+* Provision adequate storage for Yocto workspaces, downloads, sstate,
+  and retained images and SDKs. The server checks for at least 10 GiB free
+  in its workspace filesystem; that minimum is not a full build-space estimate.
+  Limit simultaneous work to the server capacity.
+
+The default server root is ``$XDG_DATA_HOME/mosaic-remote`` or
+``$HOME/.local/share/mosaic-remote``. Path components must use ASCII letters,
+digits, dots, underscores or hyphens to support macOS rsync. By default the
+server retains the last five successful artifact sets per project; set
+``MOSAIC_REMOTE_KEEP_ARTIFACTS`` to a positive number in the build account's
+non-interactive SSH environment to change this limit. Event logs have bounded
+retention and may report a gap when older events expire.
 
 Use an SSH configuration alias, for example ``mosaic-builder``, with
-your usual SSH key or agent. Establish and verify the SSH host key before
-using Mosaic. The client uses OpenSSH authentication and does not store
-private keys or passwords. Do not expose the Docker API to the network.
-Server data paths must use ASCII letters, digits, dots, underscores and
-hyphens in each path component for compatibility with macOS rsync.
+your normal SSH key or agent. Establish and verify the SSH host key before
+using Mosaic. The client enforces SSH host-key checking and does not save
+passwords or private keys. Do not expose the Docker API to the network.
 
-On the development machine, ensure ``ssh`` and ``rsync`` are
-available and test the configured server:
+On the development machine, ensure ``ssh`` and ``rsync`` are installed,
+and test the server:
 
 .. code-block:: bash
 
    mosaic remote check mosaic-builder
 
-The client requires an exact release match. Upgrade independently created
-0.4.0 projects explicitly before using a 0.5.0 installation:
+The client and server must have the exact same release. A 0.4.0 project
+requires an explicit upgrade before using 0.5.0:
 
 .. code-block:: bash
 
@@ -55,41 +56,44 @@ The client requires an exact release match. Upgrade independently created
 Build from Studio
 -----------------
 
-Open the builder picker in the project toolbar and choose
+In the project toolbar, open the builder picker and choose
 **+ Add remote builder** to open **Settings > Build > Build Servers**.
-Add the SSH host alias or ``user@host`` and choose **Save Build Settings**.
+Add the SSH alias or ``user@host`` and choose **Save Build Settings**.
 Select the saved server in the builder picker to submit jobs there.
+Use the existing image, SDK, rebuild and cleanup actions.
 
-Any configured Yocto mirror URLs must be reachable from the remote builder
+Configured Yocto mirror URLs must be reachable from the remote builder
 container. See :ref:`yocto-mirrors` for supported formats.
 
-Use the normal image, SDK, rebuild and cleanup actions. The Builds view
-shows progress and diagnostics while connected. If the connection is
-interrupted, leave the job running and reconnect rather than resubmit it.
-Closing Studio during a remote job offers the choice to leave the job
-running or cancel it before closing. Opening the same project again
-reattaches to the recorded remote job.
+The Builds view displays the connection, progress and logs. Closing during
+synchronization can cancel the transfer. After submission, choose Leave
+Running to detach without cancelling the server job, or Cancel and Close
+to request cancellation. Reopening the project resumes the recorded job.
+The managed-layer candidate check uses the selected backend before applying
+new pins locally. The builder terminal is only available for Local builds.
+The remote server uses the matching published builder image; custom images,
+source builds and local Compose overrides are not supported in remote mode.
 
-Choose Download from the remote history/artifact entry to retrieve the
-completed output set. Previous local outputs remain available until a
-verified download replaces them. Managed-layer changes that require a BitBake candidate check use the
-selected builder. The remote builder terminal is unavailable.
+Select Download from a completed remote history or artifact entry to
+retrieve the job's complete retained output set. The remote build result
+and local artifact availability are separate. A failed download cannot
+replace the previous good local export.
 
 Build from the command line
 ---------------------------
 
-On the client, start a remote image job:
+Submit a development image job:
 
 .. code-block:: bash
 
    mosaic remote start mosaic-builder ./my-project --target qemu --profile dev
 
-The command prints the project and job identifiers before submitting the
-job. Keep the job ID. If the connection is lost during submission, inspect
-that same job before deciding to submit another. Retry with the same
-``--job`` ID and unchanged inputs rather than blindly creating a second job.
+The command prints the project and job identifiers before submission.
+Keep the job ID. If a connection fails during submission, inspect that
+same job first. Retry with the same ``--job`` ID and unchanged inputs
+rather than blindly creating a second job.
 
-Use the printed job ID in the following commands:
+Inspect, follow and fetch the job:
 
 .. code-block:: bash
 
@@ -98,48 +102,47 @@ Use the printed job ID in the following commands:
    mosaic remote fetch mosaic-builder ./my-project <job-id>
 
 For SDKs use ``--action sdk`` or ``--action image-and-sdk``.
-The same target, variant, profile and job-count options apply to the remote
-submission. The :ref:`Yocto mirror flags <yocto-mirrors>` also apply. Use
-``--action rebuild``, ``clean-selected`` or
-``clean-project`` for the respective server-side operations.
+The same target, variant, profile and job-count options apply, along with the
+:ref:`Yocto mirror flags <yocto-mirrors>`. Use
+``--action rebuild``, ``clean-selected`` or ``clean-project`` for
+server-side rebuild or scoped cleanup.
 
-Disconnecting or closing the client is not cancellation. Use an explicit
-request to stop the job:
+Closing the client or interrupting the status follower does not cancel the
+server job. Use an explicit cancellation request:
 
 .. code-block:: bash
 
    mosaic remote cancel mosaic-builder ./my-project <job-id>
 
-Force cancellation is available with ``--force``; use it only when
-cooperative cancellation does not complete. Follow the job status to
-confirm its actual outcome.
+Use ``--force`` only when cooperative cancellation does not complete.
+Follow job status to determine the confirmed outcome.
 
 Synchronization and artifacts
 -----------------------------
 
-Remote builds use the working-tree files, not just committed Git content.
-Keep required application code, custom layers and initialized submodules
-inside the independent project. The server restores managed layers from
-their pinned metadata. Local build state, VCS internals and exports are
-not copied. Standard credential filenames, environment files and common
-private-key extensions are excluded, and relative symlinks must point
-to included content inside the project. Local Compose overrides are not
-supported in remote mode.
-Never put authentication secrets into the project tree or rely on
-synchronization to sanitize sensitive source files.
+Remote builds use current working-tree files, including uncommitted and
+untracked sources that are not ignored. Keep required application code,
+custom layers and initialized submodules inside the independent project.
+For non-Git projects, ordinary project files are included. The server
+restores pinned managed layers from metadata; local managed checkouts,
+VCS metadata, local workspace data and build exports are not copied.
+Environment files, standard credential filenames and common private-key
+extensions are excluded. Relative symlinks must resolve to included files
+or directories inside the project. Never put authentication secrets into
+the project tree or rely on exclusion rules to sanitize sensitive data.
 
-The client validates the transferred contents and receives the remote job's
-artifact manifest. Downloading is separate from building. A failed build
-or interrupted download does not replace the previous good local export.
-Downloaded files use the existing project artifact hierarchy described in
-:doc:`projects`; QEMU requires a downloaded image. A successful remote job
-can be deleted on the server after retrieving its outputs:
+The client verifies the transferred file manifest. The remote job retains
+its artifact set, and downloading is separate from building. Downloads are
+verified and published into the existing project artifact hierarchy in
+:doc:`projects`. QEMU requires a downloaded image.
+
+After retrieving a job's outputs, remove its remote retained artifacts:
 
 .. code-block:: bash
 
    mosaic remote delete-artifacts mosaic-builder ./my-project <job-id>
 
-No automatic privileged setup, public build service, remote builder
-terminal, distributed scheduling or device deployment is included. Live
-remote execution, host-specific systemd persistence, boot and SDK behavior
-must be verified using a dedicated builder before promoting a release.
+No automatic privileged setup, public build server, distributed scheduling,
+remote builder terminal, or device deployment is included. Live remote
+execution, host-specific systemd persistence, boot and SDK behavior must
+be verified on a dedicated Linux builder before promoting a release.

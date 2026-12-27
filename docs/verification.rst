@@ -60,32 +60,33 @@ evidence. The automated onboarding smoke check does not cover them.
 Remote build acceptance
 -----------------------
 
-Host-side Rust tests use controlled inputs, simulated commands, and isolated
-temporary directories. They do not establish an actual network connection,
-container build, or detached systemd service's behavior on a real server.
+Host Rust tests use controlled fixtures and simulated commands. They do
+not establish a real network connection, container build, or detached
+systemd service's behavior on a real server.
 
 Before promoting a remote-build release, follow :doc:`remote-builds` using
 a clean Linux builder and both supported desktop platforms:
 
-* Build the Hello World QEMU development image from a client that has no
-  local Docker engine. Download and boot it. Modify an uncommitted source,
-  rebuild, and verify the updated behavior and reuse of server caches.
-* Start a build; disconnect SSH and close Studio. Reopen it and confirm the
-  same job ID and log cursor resume. Cancel another build, verify its
-  containers stop, and check force cancellation only on that job.
-* Use two independent projects with the same name and separate account
-  workspaces. Verify one cannot overwrite another project's inputs or artifacts.
+* Build the Hello World QEMU development image from a client without
+  local Docker. Download and boot it. Modify an uncommitted source,
+  rebuild, and verify updated behavior and cache reuse.
+* Start a job, disconnect SSH and close Studio. Reopen and confirm the
+  same job ID and log cursor resume. Cancel another job and verify its
+  containers stop. Exercise force cancellation scoped to that job.
+* Use independent same-name projects and distinct trusted accounts.
+  Check that ordinary client operations cannot overwrite another
+  project's workspace or outputs.
 * Generate a production image and SDK, download them, and exercise a
-  multi-target build. Test a failed build, interrupted download and
-  deliberately corrupted transfer: none may replace a good local export.
-* Add or update a managed layer through the remote candidate check. Verify
-  failed validation preserves the local project configuration.
-* Check server disk usage, log and artifact retention, and behavior after
-  a server restart. Record actual result, revision, server/client versions
-  and hardware or VM evidence.
+  multi-target build. A failed build, interrupted download or corrupt
+  transfer must not replace a good local export.
+* Exercise managed-layer validation remotely. A failed candidate check
+  must preserve the local project configuration.
+* Check server disk usage, log and artifact retention, and worker
+  reconciliation after a restart. Record the release, commit, client
+  and server versions, command, actual result and evidence.
 
-All these checks require a real dedicated server. Passing the host tests or
-creating a draft PR is not release acceptance.
+These require a real server. Host tests and a draft pull request are not
+release acceptance.
 
 Image dependencies
 ------------------

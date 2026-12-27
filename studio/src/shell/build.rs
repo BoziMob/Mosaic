@@ -704,13 +704,7 @@ pub(super) fn close_build_dialog(
                     detach = ui.button("Leave Running").clicked();
                 }
             } else {
-                cancel = ui
-                    .button(if project {
-                        "Keep Project Open"
-                    } else {
-                        "Keep Studio Open"
-                    })
-                    .clicked();
+                cancel = ui.button(if project { "Keep Project Open" } else { "Keep Studio Open" }).clicked();
                 stop = ui.button("Stop and Close").clicked();
             }
         });

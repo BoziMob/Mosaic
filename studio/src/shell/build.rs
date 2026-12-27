@@ -188,7 +188,8 @@ impl Studio {
                     let dismiss = ui.button("Return to Studio").clicked();
                     let stop = ui.button("Force Stop").clicked();
                     (dismiss, stop)
-                }).inner
+                })
+                .inner
             });
             let (dismiss, stop) = response.inner;
             if dismiss || stop || response.should_close() {
@@ -218,7 +219,12 @@ impl Studio {
         }
         if self.build.confirm_close {
             let remote = self.core.watching_remote_build();
-            let (stop, detach, cancel, closed) = close_build_dialog(ctx, remote, self.core.state().build.remote_transferring, true);
+            let (stop, detach, cancel, closed) = close_build_dialog(
+                ctx,
+                remote,
+                self.core.state().build.remote_transferring,
+                true,
+            );
             if stop || detach {
                 self.build.confirm_close = false;
                 self.build.cancel_preparation();
@@ -413,15 +419,27 @@ impl BuildPanel {
                     if let Some(active) = &build.active {
                         if let Some(connection) = &build.remote_connection {
                             match connection {
-                                RemoteConnection::Connecting => { ui.label("Connecting to build server"); }
-                                RemoteConnection::Connected => { ui.label("Connected to build server"); }
+                                RemoteConnection::Connecting => {
+                                    ui.label("Connecting to build server");
+                                }
+                                RemoteConnection::Connected => {
+                                    ui.label("Connected to build server");
+                                }
                                 RemoteConnection::Disconnected(error) => {
-                                    ui.colored_label(ui.visuals().error_fg_color, format!("Connection lost. Reconnecting automatically. {error}"));
+                                    ui.colored_label(
+                                        ui.visuals().error_fg_color,
+                                        format!(
+                                            "Connection lost. Reconnecting automatically. {error}"
+                                        ),
+                                    );
                                 }
                             }
                         }
                         if let Some(error) = &build.remote_cancel_error {
-                            ui.colored_label(ui.visuals().error_fg_color, format!("Cancellation could not be confirmed. {error}"));
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                format!("Cancellation could not be confirmed. {error}"),
+                            );
                         }
                         ui.label(&active.phase);
                         if let Some(percent) = active.percent {
@@ -434,7 +452,10 @@ impl BuildPanel {
                     } else if let Some(record) = build.history.first() {
                         ui.label(format!("Build {}: {:?}", record.id, record.status));
                         ui.label(RichText::new(&record.command).monospace());
-                        if matches!(record.status, BuildStatus::Failed | BuildStatus::Interrupted) {
+                        if matches!(
+                            record.status,
+                            BuildStatus::Failed | BuildStatus::Interrupted
+                        ) {
                             if let Some(diagnostic) = build.diagnostics.first() {
                                 ui.colored_label(ui.visuals().error_fg_color, &diagnostic.message);
                                 if let Some(explanation) = &diagnostic.explanation {
@@ -460,7 +481,10 @@ impl BuildPanel {
                         ui.weak("No build history yet.");
                     }
                     for record in &build.history {
-                        if self.tab == BuildTab::Artifacts && record.artifacts.is_empty() && !record.has_remote_artifacts() {
+                        if self.tab == BuildTab::Artifacts
+                            && record.artifacts.is_empty()
+                            && !record.has_remote_artifacts()
+                        {
                             continue;
                         }
                         ui.horizontal_wrapped(|ui| {
@@ -492,10 +516,22 @@ impl BuildPanel {
                                     } else {
                                         ui.weak("Downloaded");
                                     }
-                                    if ui.add_enabled(operations_available, egui::Button::new("Download")).clicked() {
+                                    if ui
+                                        .add_enabled(
+                                            operations_available,
+                                            egui::Button::new("Download"),
+                                        )
+                                        .clicked()
+                                    {
                                         action = Some(BuildPanelAction::Fetch(record.id));
                                     }
-                                    if ui.add_enabled(operations_available, egui::Button::new("Delete from server")).clicked() {
+                                    if ui
+                                        .add_enabled(
+                                            operations_available,
+                                            egui::Button::new("Delete from server"),
+                                        )
+                                        .clicked()
+                                    {
                                         action = Some(BuildPanelAction::Delete(record.id));
                                     }
                                 });
@@ -633,7 +669,6 @@ fn reveal_path(path: &Path) {
     };
     let _ = std::process::Command::new(program).arg(target).spawn();
 }
-
 
 pub(super) fn close_build_dialog(
     ctx: &egui::Context,

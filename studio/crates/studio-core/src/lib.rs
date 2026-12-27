@@ -244,7 +244,10 @@ impl Core {
         };
         let path = path.expect("selected path");
         self.upgrade_relocated_from = None;
-        if let Err(error) = self.tasks.validate(id, path.clone(), Selection::default(), false) {
+        if let Err(error) = self
+            .tasks
+            .validate(id, path.clone(), Selection::default(), false)
+        {
             self.state
                 .finish(id, ValidationResult::Failed { path, error });
         }
@@ -527,7 +530,12 @@ impl Core {
             profile: project.workspace.profile,
         };
         let id = self.state.start_validation();
-        if let Err(error) = self.tasks.validate(id, path.clone(), selection, self.state.build.server.is_some()) {
+        if let Err(error) = self.tasks.validate(
+            id,
+            path.clone(),
+            selection,
+            self.state.build.server.is_some(),
+        ) {
             self.state
                 .finish(id, ValidationResult::Failed { path, error });
         }

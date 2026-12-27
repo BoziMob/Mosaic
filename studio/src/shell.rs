@@ -425,10 +425,13 @@ impl Studio {
                         Some(studio_core::RemoteConnection::Disconnected(error)) => {
                             ui.label("Remote build disconnected").on_hover_text(error);
                         }
-                        _ => { ui.label(&active.phase); }
+                        _ => {
+                            ui.label(&active.phase);
+                        }
                     }
                     if let Some(error) = &self.core.state().build.remote_cancel_error {
-                        ui.label("Remote cancellation unconfirmed").on_hover_text(error);
+                        ui.label("Remote cancellation unconfirmed")
+                            .on_hover_text(error);
                     }
                     if active.cancelling && self.core.watching_remote_build() {
                         ctx.request_repaint_after(std::time::Duration::from_secs(1));

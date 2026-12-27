@@ -82,7 +82,12 @@ impl Studio {
     pub(super) fn quit_recovery(&mut self, ctx: &egui::Context) {
         if self.quit == Quit::ConfirmBuild {
             let remote = self.core.watching_remote_build();
-            let (stop, detach, cancel, closed) = super::build::close_build_dialog(ctx, remote, self.core.state().build.remote_transferring, false);
+            let (stop, detach, cancel, closed) = super::build::close_build_dialog(
+                ctx,
+                remote,
+                self.core.state().build.remote_transferring,
+                false,
+            );
             if stop || detach {
                 self.build.cancel_preparation();
                 if detach {
@@ -92,7 +97,11 @@ impl Studio {
                 } else {
                     self.core.execute(studio_core::Command::CancelBuild);
                 }
-                self.quit = if detach { Quit::DetachingBuild } else { Quit::StoppingBuild };
+                self.quit = if detach {
+                    Quit::DetachingBuild
+                } else {
+                    Quit::StoppingBuild
+                };
             } else if cancel || closed {
                 self.quit = Quit::Idle;
             }

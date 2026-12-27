@@ -7,7 +7,10 @@ use crate::{Command, Core, storage::UserStore, workflows::Outcome};
 use anyhow::{Context, Result, ensure};
 use mosaic_build::{
     BuildEvent, BuildOptions, CancellationToken,
-    remote::{JobId, JobRequest, JobState, RemoteAction, RemoteClient, RemoteServerError, new_id, project_id},
+    remote::{
+        JobId, JobRequest, JobState, RemoteAction, RemoteClient, RemoteServerError, new_id,
+        project_id,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -198,17 +201,27 @@ impl Monitor {
 }
 
 fn job_missing(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<RemoteServerError>().is_some_and(|error| {
-        error.message.starts_with("unknown remote build job")
-            || error.message.starts_with("remote job has not been submitted")
-    })
+    error
+        .downcast_ref::<RemoteServerError>()
+        .is_some_and(|error| {
+            error.message.starts_with("unknown remote build job")
+                || error
+                    .message
+                    .starts_with("remote job has not been submitted")
+        })
 }
 
 impl BuildRecord {
     pub fn has_remote_artifacts(&self) -> bool {
         self.status == BuildStatus::Success
-            && self.remote.as_ref().is_some_and(|remote| !remote.artifacts_deleted)
-            && !matches!(self.action, BuildAction::CleanSelected | BuildAction::CleanProject)
+            && self
+                .remote
+                .as_ref()
+                .is_some_and(|remote| !remote.artifacts_deleted)
+            && !matches!(
+                self.action,
+                BuildAction::CleanSelected | BuildAction::CleanProject
+            )
     }
 }
 
@@ -244,7 +257,10 @@ impl Core {
         let Some(project) = &self.state.project else {
             return;
         };
-        if host.as_ref().is_some_and(|host| !self.state.build.settings.servers.contains(host)) {
+        if host
+            .as_ref()
+            .is_some_and(|host| !self.state.build.settings.servers.contains(host))
+        {
             return;
         }
         let root = project.root.clone();
@@ -268,9 +284,14 @@ impl Core {
     }
 
     pub(crate) fn resume_remote_build(&mut self) {
-        let Some(record) = self.state.build.history.iter().find(|record| {
-            record.status == BuildStatus::Running && record.remote.is_some()
-        }).cloned() else {
+        let Some(record) = self
+            .state
+            .build
+            .history
+            .iter()
+            .find(|record| record.status == BuildStatus::Running && record.remote.is_some())
+            .cloned()
+        else {
             return;
         };
         let project = self.state.project.as_ref().expect("project");
@@ -285,7 +306,9 @@ impl Core {
         let Some(control) = &self.remote_control else {
             return false;
         };
-        if control.send(RemoteControl::Cancel { force, detach }).is_ok()
+        if control
+            .send(RemoteControl::Cancel { force, detach })
+            .is_ok()
             && let Some(active) = &mut self.state.build.active
         {
             if let Some(token) = &self.build_token {
@@ -293,7 +316,8 @@ impl Core {
             }
             active.cancelling = true;
             active.phase = "Requesting cancellation".into();
-            self.state.build.remote_force_after = Some(std::time::Instant::now() + Duration::from_secs(10));
+            self.state.build.remote_force_after =
+                Some(std::time::Instant::now() + Duration::from_secs(10));
             self.state.build.remote_cancel_error = None;
         }
         true
@@ -332,11 +356,17 @@ impl Core {
             mosaic_version: project.mosaic_version.clone(),
             command: describe(&host, &options, action),
             artifacts: Vec::new(),
-            started: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+            started: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
             has_log: false,
             remote: Some(RemoteBuild {
                 host,
-                job: JobId { project: String::new(), job: String::new() },
+                job: JobId {
+                    project: String::new(),
+                    job: String::new(),
+                },
                 cursor: 0,
                 artifacts_deleted: false,
                 observed: false,
@@ -357,7 +387,12 @@ impl Core {
         self.build_log_request = None;
         self.state.build.active = Some(ActiveBuild {
             kind: record.action,
-            phase: if submit.is_some() { "Preparing remote build" } else { "Reconnecting to remote build" }.into(),
+            phase: if submit.is_some() {
+                "Preparing remote build"
+            } else {
+                "Reconnecting to remote build"
+            }
+            .into(),
             percent: None,
             command: record.command.clone(),
             cancelling: false,
@@ -476,7 +511,9 @@ impl Core {
         let root = project.root.clone();
         self.run_workflow(move |path| {
             let store = path.open()?;
-            let mut record = store.build_history(&root)?.into_iter()
+            let mut record = store
+                .build_history(&root)?
+                .into_iter()
                 .find(|record| record.id == id && record.has_remote_artifacts())
                 .context("Remote artifacts are unavailable")?;
             let remote = record.remote.as_mut().expect("remote job");
@@ -485,7 +522,8 @@ impl Core {
                 client.delete_artifacts(&remote.job)?;
                 remote.artifacts_deleted = true;
             } else {
-                record.artifacts = client.fetch(&root, &remote.job, &CancellationToken::default())?;
+                record.artifacts =
+                    client.fetch(&root, &remote.job, &CancellationToken::default())?;
             }
             store.finish_build(&root, &record)?;
             Ok(Outcome::RemoteArtifacts(store.build_history(&root)?))
@@ -536,7 +574,9 @@ mod tests {
         let mut remote = example_record(true);
         remote.id = store.begin_build(&project, &remote).unwrap();
         remote.remote.as_mut().unwrap().cursor = 11;
-        store.checkpoint_remote_build(&remote, "remote log\n").unwrap();
+        store
+            .checkpoint_remote_build(&remote, "remote log\n")
+            .unwrap();
         store.set_build_location(&project, Some("builder")).unwrap();
         drop(store);
 
@@ -547,7 +587,10 @@ mod tests {
         assert_eq!(history[1].id, local_id);
         assert_eq!(history[1].status, BuildStatus::Failed);
         assert_eq!(store.read_log(remote.id).unwrap(), "remote log\n");
-        assert_eq!(store.build_location(&project).unwrap().as_deref(), Some("builder"));
+        assert_eq!(
+            store.build_location(&project).unwrap().as_deref(),
+            Some("builder")
+        );
         assert_eq!(store.build_location(&other).unwrap(), None);
     }
 

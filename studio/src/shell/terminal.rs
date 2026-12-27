@@ -137,8 +137,14 @@ impl Terminals {
                             ui.selectable_value(&mut self.tab, Tab::Builds, "Builds");
                             ui.selectable_value(&mut self.tab, Tab::Host, "Host Terminal");
                             ui.add_enabled_ui(local_builder, |ui| {
-                                ui.selectable_value(&mut self.tab, Tab::Builder, "Builder Terminal")
-                                    .on_disabled_hover_text("The Builder Terminal is available for local builds.");
+                                ui.selectable_value(
+                                    &mut self.tab,
+                                    Tab::Builder,
+                                    "Builder Terminal",
+                                )
+                                .on_disabled_hover_text(
+                                    "The Builder Terminal is available for local builds.",
+                                );
                             });
                         },
                     );

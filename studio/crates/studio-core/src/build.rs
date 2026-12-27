@@ -13,9 +13,9 @@ use std::{
 mod log;
 mod remote;
 use log::{RetainedLog, compact};
+pub use mosaic_build::BuildKind;
 pub(crate) use remote::RemoteControl;
 pub use remote::{RemoteBuild, RemoteConnection};
-pub use mosaic_build::BuildKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BuildAction {
@@ -675,7 +675,12 @@ impl Core {
             self.state.error = Some("Build settings require a builder image, positive jobs and at least one retained log".into());
             return;
         }
-        settings.servers = settings.servers.into_iter().map(|host| host.trim().to_owned()).filter(|host| !host.is_empty()).collect();
+        settings.servers = settings
+            .servers
+            .into_iter()
+            .map(|host| host.trim().to_owned())
+            .filter(|host| !host.is_empty())
+            .collect();
         settings.servers.sort();
         settings.servers.dedup();
         for host in &settings.servers {

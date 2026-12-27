@@ -69,7 +69,8 @@ impl Tasks {
                 let allow_unrestored_layers = work.allow_unrestored_layers;
                 let result = tokio::task::spawn_blocking(move || {
                     validate(&path, &selection, allow_unrestored_layers, &cancelled)
-                }).await;
+                })
+                .await;
                 let result = match result {
                     Ok(result) => result,
                     Err(error) => ValidationResult::Failed {
@@ -210,7 +211,12 @@ mod tests {
     fn validation_reports_bad_paths_and_cancellation() {
         let cancelled = AtomicBool::new(false);
         assert!(matches!(
-            validate(Path::new("wrong.json"), &Default::default(), false, &cancelled),
+            validate(
+                Path::new("wrong.json"),
+                &Default::default(),
+                false,
+                &cancelled
+            ),
             ValidationResult::Failed { .. }
         ));
         assert!(matches!(
@@ -224,7 +230,12 @@ mod tests {
         ));
         cancelled.store(true, Ordering::Release);
         assert_eq!(
-            validate(Path::new("wrong.json"), &Default::default(), false, &cancelled),
+            validate(
+                Path::new("wrong.json"),
+                &Default::default(),
+                false,
+                &cancelled
+            ),
             ValidationResult::Cancelled
         );
     }

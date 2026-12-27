@@ -47,11 +47,11 @@ impl UserStore {
     }
 
     pub(crate) fn read_log(&self, id: i64) -> Result<String> {
-        let remote_log: Option<String> = self.0.query_row(
-            "SELECT remote_log FROM builds WHERE id = ?1",
-            [id],
-            |row| row.get(0),
-        )?;
+        let remote_log: Option<String> =
+            self.0
+                .query_row("SELECT remote_log FROM builds WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })?;
         if let Some(log) = remote_log {
             return Ok(log);
         }
@@ -70,11 +70,14 @@ impl UserStore {
     }
 
     pub(crate) fn build_location(&self, project: &Path) -> Result<Option<String>> {
-        Ok(self.0.query_row(
-            "SELECT host FROM build_locations WHERE project = ?1",
-            [project.as_os_str().as_bytes()],
-            |row| row.get(0),
-        ).optional()?)
+        Ok(self
+            .0
+            .query_row(
+                "SELECT host FROM build_locations WHERE project = ?1",
+                [project.as_os_str().as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub(crate) fn set_build_location(&self, project: &Path, host: Option<&str>) -> Result<()> {
@@ -86,7 +89,8 @@ impl UserStore {
                 params![project, host],
             )?;
         } else {
-            self.0.execute("DELETE FROM build_locations WHERE project = ?1", [project])?;
+            self.0
+                .execute("DELETE FROM build_locations WHERE project = ?1", [project])?;
         }
         Ok(())
     }
@@ -152,7 +156,11 @@ impl UserStore {
             .0
             .prepare("SELECT id, record, remote_log IS NOT NULL FROM builds WHERE project = ?1 ORDER BY id DESC")?;
         let rows = query.query_map([project.as_os_str().as_bytes()], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
         })?;
         rows.map(|row| {
             let (id, json, remote_log) = row?;
@@ -180,7 +188,8 @@ impl UserStore {
     }
 
     fn remove_log(&self, id: i64) -> Result<()> {
-        self.0.execute("UPDATE builds SET remote_log = NULL WHERE id = ?1", [id])?;
+        self.0
+            .execute("UPDATE builds SET remote_log = NULL WHERE id = ?1", [id])?;
         let path = self.log_directory().join(format!("{id}.log"));
         match fs::remove_file(path) {
             Ok(()) => Ok(()),

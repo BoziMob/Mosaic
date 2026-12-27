@@ -156,13 +156,13 @@ impl Core {
                         None => mosaic_build::Backend::discover()?
                             .validate_managed_layers(&options, sources, cancel, emit),
                     }
-                        .with_context(|| {
-                            if errors.is_empty() {
-                                "Validating managed layers".to_owned()
-                            } else {
-                                errors.into_iter().collect::<Vec<_>>().join("\n")
-                            }
-                        })?;
+                    .with_context(|| {
+                        if errors.is_empty() {
+                            "Validating managed layers".to_owned()
+                        } else {
+                            errors.into_iter().collect::<Vec<_>>().join("\n")
+                        }
+                    })?;
                 }
                 anyhow::ensure!(!cancel.is_cancelled(), "Layer operation cancelled");
             }

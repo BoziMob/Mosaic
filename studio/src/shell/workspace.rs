@@ -99,7 +99,11 @@ impl Studio {
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(&mut host, None, "Local");
                                     for server in &state.build.settings.servers {
-                                        ui.selectable_value(&mut host, Some(server.clone()), server);
+                                        ui.selectable_value(
+                                            &mut host,
+                                            Some(server.clone()),
+                                            server,
+                                        );
                                     }
                                 })
                                 .response

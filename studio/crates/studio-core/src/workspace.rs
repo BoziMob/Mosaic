@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// place so competing instances always lock the same file.
 #[derive(Debug)]
 pub struct ProjectLock {
-    _file: File,
+    file: File,
 }
 
 impl ProjectLock {
@@ -30,12 +30,20 @@ impl ProjectLock {
             .open(&path)
             .with_context(|| format!("open Studio lock {}", path.display()))?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             Err(TryLockError::WouldBlock) => {
                 bail!("project is already open in another Studio session")
             }
             Err(error) => Err(error).with_context(|| format!("lock project {}", root.display())),
         }
+    }
+}
+
+impl Drop for ProjectLock {
+    fn drop(&mut self) {
+        // Explicitly release the lock even if another thread forked a child
+        // that temporarily inherited this descriptor before exec.
+        let _ = self.file.unlock();
     }
 }
 
@@ -239,5 +247,21 @@ fn ensure_regular_or_missing(path: &Path) -> Result<bool> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error).with_context(|| format!("inspect {}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn dropping_project_lock_releases_inherited_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        let lock = ProjectLock::acquire(root.path()).unwrap();
+        let inherited = lock.file.try_clone().unwrap();
+        assert!(ProjectLock::acquire(root.path()).is_err());
+        drop(lock);
+        let reopened = ProjectLock::acquire(root.path()).unwrap();
+        drop((reopened, inherited));
     }
 }

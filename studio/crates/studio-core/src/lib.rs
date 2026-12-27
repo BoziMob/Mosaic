@@ -15,7 +15,7 @@ pub mod workspace;
 
 pub use build::{
     ActiveBuild, BuildAction, BuildKind, BuildRecord, BuildSettings, BuildState, BuildStatus,
-    Diagnostic,
+    Diagnostic, RemoteBuild, RemoteConnection,
 };
 pub use configuration::ConfigurationChange;
 pub use layers::{CancellationToken, Candidate, Catalog, LayerRequest, ManagedSource, Plan};
@@ -69,6 +69,7 @@ pub struct Core {
     build_events: blocking_channel::Receiver<build::Update>,
     build_logs_sender: blocking_channel::SyncSender<(u64, String)>,
     build_logs: blocking_channel::Receiver<(u64, String)>,
+    remote_control: Option<blocking_channel::Sender<build::RemoteControl>>,
     build_token: Option<mosaic_build::CancellationToken>,
     build_run: Option<u64>,
     build_log_request: Option<u64>,
@@ -119,6 +120,7 @@ impl Core {
             build_logs_sender,
             build_logs,
             build_token: None,
+            remote_control: None,
             build_run: None,
             build_log_request: None,
             qemu_job: None,
@@ -242,7 +244,7 @@ impl Core {
         };
         let path = path.expect("selected path");
         self.upgrade_relocated_from = None;
-        if let Err(error) = self.tasks.validate(id, path.clone(), Selection::default()) {
+        if let Err(error) = self.tasks.validate(id, path.clone(), Selection::default(), false) {
             self.state
                 .finish(id, ValidationResult::Failed { path, error });
         }
@@ -525,7 +527,7 @@ impl Core {
             profile: project.workspace.profile,
         };
         let id = self.state.start_validation();
-        if let Err(error) = self.tasks.validate(id, path.clone(), selection) {
+        if let Err(error) = self.tasks.validate(id, path.clone(), selection, self.state.build.server.is_some()) {
             self.state
                 .finish(id, ValidationResult::Failed { path, error });
         }
@@ -584,15 +586,15 @@ impl Core {
                     )
                 }
             };
-            let history = store
-                .open()
-                .and_then(|store| store.recover_build_history(&project.root))
-                .unwrap_or_default();
+            let preferences = store.open()?;
+            let history = preferences.recover_build_history(&project.root)?;
+            let server = preferences.build_location(&project.root)?;
             Ok(Outcome::Opened(
                 Box::new(project),
                 warning,
                 recents,
                 history,
+                server,
             ))
         });
     }
@@ -649,15 +651,17 @@ impl Core {
                 self.state.shortcut_overrides = overrides;
                 self.state.error = warning;
             }
-            Ok(Outcome::Opened(project, warning, recents, history)) => {
+            Ok(Outcome::Opened(project, warning, recents, history, server)) => {
                 self.configuration_undo.clear();
                 self.configuration_redo.clear();
                 self.configuration_archive.clear();
                 self.replace_session();
                 self.state.project = Some(*project);
-                self.validate_current_project();
                 self.load_build_history(history);
+                self.state.build.server = server;
+                self.validate_current_project();
                 self.state.error = warning;
+                self.resume_remote_build();
                 if let Some(recents) = recents {
                     self.state.recents = recents;
                 }
@@ -682,6 +686,7 @@ impl Core {
             Ok(Outcome::Closed) => {
                 self.state.project = None;
                 self.load_build_history(Vec::new());
+                self.state.build.server = None;
                 self.replace_session();
             }
             Ok(Outcome::Preferences(preferences)) => self.apply_preferences(preferences),
@@ -698,6 +703,11 @@ impl Core {
                 );
             }
             Ok(Outcome::BuildSettings(settings)) => self.state.build.settings = settings,
+            Ok(Outcome::BuildLocation(host)) => {
+                self.state.build.server = host;
+                self.validate_current_project();
+            }
+            Ok(Outcome::RemoteArtifacts(history)) => self.state.build.history = history,
             Ok(Outcome::BuildLogsCleared { history, error }) => {
                 self.load_build_history(history);
                 self.state.error = error;

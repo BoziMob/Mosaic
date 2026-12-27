@@ -11,7 +11,10 @@ use std::{
 };
 
 mod log;
+mod remote;
 use log::{RetainedLog, compact};
+pub(crate) use remote::RemoteControl;
+pub use remote::{RemoteBuild, RemoteConnection};
 pub use mosaic_build::BuildKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +55,7 @@ pub enum BuildStatus {
     Success,
     Failed,
     Cancelled,
+    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +73,8 @@ pub struct BuildRecord {
     /// Only outputs still owned by this build appear here.
     pub artifacts: Vec<PathBuf>,
     pub started: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteBuild>,
     /// Derived from storage when loading history, since retention can remove logs.
     #[serde(skip)]
     pub has_log: bool,
@@ -98,6 +104,7 @@ pub struct BuildSettings {
     pub jobs: Option<usize>,
     /// Number of most recent logs to retain. History metadata remains available.
     pub log_limit: usize,
+    pub servers: Vec<String>,
 }
 
 impl Default for BuildSettings {
@@ -107,6 +114,7 @@ impl Default for BuildSettings {
             image: mosaic_build::DEFAULT_IMAGE.into(),
             jobs: None,
             log_limit: 50,
+            servers: Vec::new(),
         }
     }
 }
@@ -120,12 +128,22 @@ pub struct BuildState {
     pub log_revision: u64,
     pub diagnostics: Vec<Diagnostic>,
     pub settings: BuildSettings,
+    pub server: Option<String>,
+    pub remote_connection: Option<RemoteConnection>,
+    pub remote_transferring: bool,
+    pub remote_cancel_error: Option<String>,
+    pub(crate) remote_force_after: Option<std::time::Instant>,
 }
 
 pub(crate) enum Update {
     Event(u64, BuildEvent),
     Finished(u64, Result<Completion, String>),
     LogLoaded(u64, i64, Result<String, String>),
+    RemoteConnection(u64, RemoteConnection),
+    RemoteCancellationFailed(u64, String),
+    RemoteWatching(u64),
+    RemoteDetached(u64),
+    RemoteLog(u64, String),
 }
 
 pub(crate) struct Completion {
@@ -266,7 +284,10 @@ impl Core {
 
     pub fn preview_build_command(&self, action: BuildAction) -> Option<String> {
         self.build_options()
-            .map(|options| command_for(&options, action))
+            .map(|options| match &self.state.build.server {
+                Some(host) => remote::describe(host, &options, action),
+                None => command_for(&options, action),
+            })
     }
 
     fn build_options(&self) -> Option<BuildOptions> {
@@ -287,6 +308,9 @@ impl Core {
     }
 
     pub(crate) fn build_command(&mut self, command: Command) {
+        if self.remote_build_command(command) {
+            return;
+        }
         self.start_build(command, execute_backend);
     }
 
@@ -397,6 +421,7 @@ impl Core {
                         .unwrap_or_default()
                         .as_secs(),
                     has_log: false,
+                    remote: None,
                 };
                 record.id = store.begin_build(&options.project, &record)?;
                 let mut log_error = None;
@@ -515,6 +540,32 @@ impl Core {
                 }
             }
             Update::Finished(run, result) => self.finish_build(run, result),
+            Update::RemoteConnection(run, connection) if self.build_run == Some(run) => {
+                if matches!(connection, RemoteConnection::Disconnected(_))
+                    && let Some(active) = &mut self.state.build.active
+                {
+                    active.percent = None;
+                }
+                self.state.build.remote_connection = Some(connection);
+            }
+            Update::RemoteCancellationFailed(run, error) if self.build_run == Some(run) => {
+                if let Some(active) = &mut self.state.build.active {
+                    active.cancelling = false;
+                }
+                self.state.build.remote_cancel_error = Some(error);
+            }
+            Update::RemoteWatching(run) if self.build_run == Some(run) => {
+                self.state.build.remote_transferring = false;
+            }
+            Update::RemoteDetached(run) if self.build_run == Some(run) => {
+                self.finish_build(run, Err("Remote job detached".into()));
+                self.state.error = None;
+            }
+            Update::RemoteLog(run, log) if self.build_run == Some(run) => {
+                self.state.build.diagnostics = diagnostics(&log);
+                self.state.build.log = log;
+                self.state.build.log_revision = self.state.build.log_revision.wrapping_add(1);
+            }
             Update::LogLoaded(request, id, result) if self.build_log_request == Some(request) => {
                 self.build_log_request = None;
                 match result {
@@ -538,6 +589,11 @@ impl Core {
         }
         self.build_run = None;
         self.build_token = None;
+        self.remote_control = None;
+        self.state.build.remote_connection = None;
+        self.state.build.remote_transferring = false;
+        self.state.build.remote_cancel_error = None;
+        self.state.build.remote_force_after = None;
         self.state.build.active = None;
         self.state.busy = false;
         match result {
@@ -611,13 +667,22 @@ impl Core {
         });
     }
 
-    pub fn set_build_settings(&mut self, settings: BuildSettings) {
+    pub fn set_build_settings(&mut self, mut settings: BuildSettings) {
         if self.state.busy || self.state.stopping {
             return;
         }
         if settings.jobs == Some(0) || settings.image.trim().is_empty() || settings.log_limit == 0 {
             self.state.error = Some("Build settings require a builder image, positive jobs and at least one retained log".into());
             return;
+        }
+        settings.servers = settings.servers.into_iter().map(|host| host.trim().to_owned()).filter(|host| !host.is_empty()).collect();
+        settings.servers.sort();
+        settings.servers.dedup();
+        for host in &settings.servers {
+            if let Err(error) = mosaic_build::remote::RemoteClient::new(host) {
+                self.state.error = Some(format!("{error:#}"));
+                return;
+            }
         }
         self.run_workflow(move |path| {
             path.open()?.save_build_settings(&settings)?;

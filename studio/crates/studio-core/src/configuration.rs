@@ -122,6 +122,7 @@ impl Core {
             return;
         }
         let settings = self.state.build.settings.clone();
+        let server = self.state.build.server.clone();
         self.run_workflow(move |_| {
             if let ConfigurationChange::SaveManagedLayers {
                 sources,
@@ -130,7 +131,6 @@ impl Core {
                 ..
             } = &change
             {
-                let backend = mosaic_build::Backend::discover()?;
                 let options = mosaic_build::BuildOptions {
                     project: root.clone(),
                     selection: Default::default(),
@@ -140,17 +140,22 @@ impl Core {
                 };
                 if *needs_bitbake {
                     let mut errors = std::collections::VecDeque::new();
-                    backend
-                        .validate_managed_layers(&options, sources, cancel, |event| {
-                            if let mosaic_build::BuildEvent::Log { line, stderr } = event
-                                && (stderr || line.contains("ERROR:"))
-                            {
-                                if errors.len() == 20 {
-                                    errors.pop_front();
-                                }
-                                errors.push_back(line);
+                    let mut emit = |event| {
+                        if let mosaic_build::BuildEvent::Log { line, stderr } = event
+                            && (stderr || line.contains("ERROR:"))
+                        {
+                            if errors.len() == 20 {
+                                errors.pop_front();
                             }
-                        })
+                            errors.push_back(line);
+                        }
+                    };
+                    match &server {
+                        Some(host) => mosaic_build::remote::RemoteClient::new(host)?
+                            .validate_managed_layers(&options, sources, cancel, &mut emit),
+                        None => mosaic_build::Backend::discover()?
+                            .validate_managed_layers(&options, sources, cancel, emit),
+                    }
                         .with_context(|| {
                             if errors.is_empty() {
                                 "Validating managed layers".to_owned()

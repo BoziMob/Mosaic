@@ -24,6 +24,7 @@ struct Work {
     id: TaskId,
     path: PathBuf,
     selection: mosaic_project::Selection,
+    allow_unrestored_layers: bool,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -65,9 +66,10 @@ impl Tasks {
                 let path = work.path.clone();
                 let selection = work.selection.clone();
                 let cancelled = work.cancelled.clone();
-                let result =
-                    tokio::task::spawn_blocking(move || validate(&path, &selection, &cancelled))
-                        .await;
+                let allow_unrestored_layers = work.allow_unrestored_layers;
+                let result = tokio::task::spawn_blocking(move || {
+                    validate(&path, &selection, allow_unrestored_layers, &cancelled)
+                }).await;
                 let result = match result {
                     Ok(result) => result,
                     Err(error) => ValidationResult::Failed {
@@ -98,6 +100,7 @@ impl Tasks {
         id: TaskId,
         path: PathBuf,
         selection: mosaic_project::Selection,
+        allow_unrestored_layers: bool,
     ) -> Result<(), String> {
         let Some(requests) = &self.requests else {
             return Err("Studio is shutting down".into());
@@ -107,6 +110,7 @@ impl Tasks {
             id,
             path,
             selection,
+            allow_unrestored_layers,
             cancelled: cancelled.clone(),
         }));
         self.cancellation = Some(cancelled);
@@ -166,6 +170,7 @@ impl Drop for Tasks {
 fn validate(
     path: &Path,
     selection: &mosaic_project::Selection,
+    allow_unrestored_layers: bool,
     cancelled: &AtomicBool,
 ) -> ValidationResult {
     if cancelled.load(Ordering::Acquire) {
@@ -176,7 +181,12 @@ fn validate(
         .is_some_and(|name| name == "mosaic-project.json")
     {
         let root = path.parent().unwrap_or_else(|| Path::new("."));
-        mosaic_project::open(root, selection).map(|project| project.project.name)
+        let resolved = if allow_unrestored_layers {
+            mosaic_project::open_for_edit(root, selection)
+        } else {
+            mosaic_project::open(root, selection)
+        };
+        resolved.map(|project| project.project.name)
     } else {
         Err(anyhow::anyhow!("Select a mosaic-project.json file"))
     };
@@ -200,20 +210,21 @@ mod tests {
     fn validation_reports_bad_paths_and_cancellation() {
         let cancelled = AtomicBool::new(false);
         assert!(matches!(
-            validate(Path::new("wrong.json"), &Default::default(), &cancelled),
+            validate(Path::new("wrong.json"), &Default::default(), false, &cancelled),
             ValidationResult::Failed { .. }
         ));
         assert!(matches!(
             validate(
                 Path::new("missing/mosaic-project.json"),
                 &Default::default(),
+                false,
                 &cancelled
             ),
             ValidationResult::Failed { .. }
         ));
         cancelled.store(true, Ordering::Release);
         assert_eq!(
-            validate(Path::new("wrong.json"), &Default::default(), &cancelled),
+            validate(Path::new("wrong.json"), &Default::default(), false, &cancelled),
             ValidationResult::Cancelled
         );
     }

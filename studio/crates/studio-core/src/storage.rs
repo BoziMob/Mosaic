@@ -82,7 +82,7 @@ impl UserStore {
         let migration = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i32 = migration.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(
-            version <= 2,
+            version <= 3,
             "Studio database version {version} is unsupported"
         );
         if version == 0 {
@@ -105,6 +105,13 @@ impl UserStore {
                  );
                  CREATE INDEX builds_project ON builds(project, id);
                  PRAGMA user_version = 2;",
+            )?;
+        }
+        if version < 3 {
+            migration.execute_batch(
+                "ALTER TABLE builds ADD COLUMN remote_log TEXT;
+                 CREATE TABLE build_locations (project BLOB PRIMARY KEY, host TEXT NOT NULL);
+                 PRAGMA user_version = 3;",
             )?;
         }
         migration.commit()?;

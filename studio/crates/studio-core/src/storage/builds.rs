@@ -47,6 +47,14 @@ impl UserStore {
     }
 
     pub(crate) fn read_log(&self, id: i64) -> Result<String> {
+        let remote_log: Option<String> = self.0.query_row(
+            "SELECT remote_log FROM builds WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        if let Some(log) = remote_log {
+            return Ok(log);
+        }
         fs::read_to_string(self.log_path(id)?).context("Reading retained build log")
     }
 
@@ -59,6 +67,37 @@ impl UserStore {
             ],
         )?;
         Ok(self.0.last_insert_rowid())
+    }
+
+    pub(crate) fn build_location(&self, project: &Path) -> Result<Option<String>> {
+        Ok(self.0.query_row(
+            "SELECT host FROM build_locations WHERE project = ?1",
+            [project.as_os_str().as_bytes()],
+            |row| row.get(0),
+        ).optional()?)
+    }
+
+    pub(crate) fn set_build_location(&self, project: &Path, host: Option<&str>) -> Result<()> {
+        let project = project.as_os_str().as_bytes();
+        if let Some(host) = host {
+            self.0.execute(
+                "INSERT INTO build_locations VALUES (?1, ?2)
+                 ON CONFLICT(project) DO UPDATE SET host = excluded.host",
+                params![project, host],
+            )?;
+        } else {
+            self.0.execute("DELETE FROM build_locations WHERE project = ?1", [project])?;
+        }
+        Ok(())
+    }
+
+    // Save the cursor and its corresponding retained text in the same transaction.
+    pub(crate) fn checkpoint_remote_build(&self, record: &BuildRecord, log: &str) -> Result<()> {
+        self.0.execute(
+            "UPDATE builds SET record = ?1, remote_log = ?2 WHERE id = ?3",
+            params![serde_json::to_string(record)?, log, record.id],
+        )?;
+        Ok(())
     }
 
     /// Transfer ownership of only the outputs published by this successful build.
@@ -99,7 +138,7 @@ impl UserStore {
     /// process cannot still be owned by this Studio session.
     pub(crate) fn recover_build_history(&self, project: &Path) -> Result<Vec<BuildRecord>> {
         for mut record in self.build_history(project)? {
-            if record.status == BuildStatus::Running {
+            if record.status == BuildStatus::Running && record.remote.is_none() {
                 record.status = BuildStatus::Failed;
                 self.finish_build(project, &record)?;
             }
@@ -111,15 +150,15 @@ impl UserStore {
         let logs = self.log_directory();
         let mut query = self
             .0
-            .prepare("SELECT id, record FROM builds WHERE project = ?1 ORDER BY id DESC")?;
+            .prepare("SELECT id, record, remote_log IS NOT NULL FROM builds WHERE project = ?1 ORDER BY id DESC")?;
         let rows = query.query_map([project.as_os_str().as_bytes()], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
         })?;
         rows.map(|row| {
-            let (id, json) = row?;
+            let (id, json, remote_log) = row?;
             let mut record: BuildRecord = serde_json::from_str(&json)?;
             record.id = id;
-            record.has_log = logs.join(format!("{id}.log")).is_file();
+            record.has_log = remote_log || logs.join(format!("{id}.log")).is_file();
             Ok(record)
         })
         .collect()
@@ -141,6 +180,7 @@ impl UserStore {
     }
 
     fn remove_log(&self, id: i64) -> Result<()> {
+        self.0.execute("UPDATE builds SET remote_log = NULL WHERE id = ?1", [id])?;
         let path = self.log_directory().join(format!("{id}.log"));
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
@@ -157,6 +197,7 @@ impl UserStore {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut completed = 0;
+        let mut expired = Vec::new();
         for row in rows {
             let (id, json) = row?;
             let record: BuildRecord = serde_json::from_str(&json)?;
@@ -165,8 +206,12 @@ impl UserStore {
             }
             completed += 1;
             if completed > limit {
-                self.remove_log(id)?;
+                expired.push(id);
             }
+        }
+        drop(query);
+        for id in expired {
+            self.remove_log(id)?;
         }
         Ok(())
     }

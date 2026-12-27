@@ -206,29 +206,48 @@ impl DeviceClient {
         request: DeviceRequest,
         wake: impl Fn() + Send + 'static,
     ) -> Result<DeviceTask> {
-        let (sender, events) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel(64);
+        let (done_sender, done) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel = cancelled.clone();
         let config = self.config.clone();
         let worker = thread::Builder::new()
             .name("studio-device".into())
             .spawn(move || {
-                let send = |event| {
-                    let _ = sender.send(event);
-                    wake();
+                let send = |mut event| {
+                    loop {
+                        if cancel.load(Ordering::Acquire) {
+                            return;
+                        }
+                        match sender.try_send(event) {
+                            Ok(()) => {
+                                wake();
+                                return;
+                            }
+                            Err(mpsc::TrySendError::Full(next)) => {
+                                event = next;
+                                thread::sleep(std::time::Duration::from_millis(10));
+                            }
+                            Err(mpsc::TrySendError::Disconnected(_)) => return,
+                        }
+                    }
                 };
                 let result = execute(&config, request, &cancel, &send);
-                if cancel.load(Ordering::Acquire) {
-                    send(DeviceEvent::Finished);
+                let completion = if cancel.load(Ordering::Acquire) {
+                    DeviceEvent::Finished
                 } else {
                     match result {
-                        Ok(()) => send(DeviceEvent::Finished),
-                        Err(error) => send(DeviceEvent::Failed(format!("{error:#}"))),
+                        Ok(()) => DeviceEvent::Finished,
+                        Err(error) => DeviceEvent::Failed(format!("{error:#}")),
                     }
-                }
+                };
+                let _ = done_sender.send(completion);
+                wake();
             })?;
         Ok(DeviceTask {
             events,
+            done,
+            completion: std::sync::Mutex::new(None),
             cancelled,
             worker,
         })
@@ -238,13 +257,24 @@ impl DeviceClient {
 /// Dropping a task requests cancellation. Workers reap their SSH processes.
 pub struct DeviceTask {
     events: mpsc::Receiver<DeviceEvent>,
+    done: mpsc::Receiver<DeviceEvent>,
+    completion: std::sync::Mutex<Option<DeviceEvent>>,
     cancelled: Arc<AtomicBool>,
     worker: thread::JoinHandle<()>,
 }
 
 impl DeviceTask {
     pub fn try_recv(&self) -> Option<DeviceEvent> {
-        self.events.try_recv().ok()
+        let mut completion = self.completion.lock().unwrap();
+        if completion.is_none() {
+            *completion = self.done.try_recv().ok();
+        }
+        if !self.cancelled.load(Ordering::Acquire)
+            && let Ok(event) = self.events.try_recv()
+        {
+            return Some(event);
+        }
+        completion.take()
     }
 
     pub fn cancel(&self) {

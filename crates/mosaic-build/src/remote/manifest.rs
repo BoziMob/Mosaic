@@ -458,3 +458,198 @@ fn same_file(first: &Metadata, second: &Metadata) -> bool {
         && first.ctime() == second.ctime()
         && first.ctime_nsec() == second.ctime_nsec()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn write(root: &Path, name: &str, body: &str) {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn non_git_inputs_exclude_local_state_outputs_and_credentials() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "scripts/build.sh", "#!/bin/sh\n");
+        for excluded in [
+            ".mosaic/managed-layer/index",
+            "build/artifacts/image",
+            "apps/test/.env.local",
+            "apps/test/id_ed25519",
+            ".gitignore-copy.key",
+            ".hg/config",
+        ] {
+            write(root, excluded, "local only");
+        }
+        fs::set_permissions(
+            root.join("scripts/build.sh"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        symlink("scripts/build.sh", root.join("build-link")).unwrap();
+        let manifest = input_manifest(root).unwrap();
+        assert_eq!(manifest.entries.len(), 2);
+        assert_eq!(
+            manifest.entries[0].link.as_deref(),
+            Some("scripts/build.sh")
+        );
+        assert_eq!(manifest.entries[1].mode, 0o755);
+
+        write(
+            root,
+            "renamed-private-key",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nsample",
+        );
+        assert!(
+            input_manifest(root)
+                .unwrap_err()
+                .to_string()
+                .contains("private key")
+        );
+    }
+
+    #[test]
+    fn git_inputs_include_dirty_and_untracked_files_and_initialized_layers() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        git(root, &["init", "--quiet"]);
+        write(root, ".gitignore", "*.ignored\n");
+        write(root, "dirty.txt", "indexed");
+        write(root, "deleted.txt", "indexed");
+        write(root, "tracked.ignored", "indexed despite ignore rule");
+        git(
+            root,
+            &["add", "-f", "dirty.txt", "deleted.txt", "tracked.ignored"],
+        );
+        let layer = tempfile::tempdir().unwrap();
+        git(layer.path(), &["init", "--quiet"]);
+        write(layer.path(), "conf/layer.conf", "layer");
+        git(layer.path(), &["add", "."]);
+        git(
+            layer.path(),
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--quiet",
+                "-m",
+                "fixture",
+            ],
+        );
+        git(
+            root,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "--quiet",
+                layer.path().to_str().unwrap(),
+                "layers/local",
+            ],
+        );
+        write(root, "dirty.txt", "working tree");
+        fs::remove_file(root.join("deleted.txt")).unwrap();
+        write(root, "fresh source.txt", "untracked");
+        write(root, "fresh.ignored", "ignored");
+        write(root, "layers/local/untracked.txt", "new layer source");
+        let manifest = input_manifest(root).unwrap();
+        let files = manifest
+            .entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            files,
+            [
+                ".gitignore",
+                ".gitmodules",
+                "dirty.txt",
+                "fresh source.txt",
+                "layers/local/conf/layer.conf",
+                "layers/local/untracked.txt",
+                "tracked.ignored"
+            ]
+        );
+        let dirty = manifest
+            .entries
+            .iter()
+            .find(|entry| entry.path == "dirty.txt")
+            .unwrap();
+        assert_eq!(
+            dirty.sha256,
+            format!("{:x}", Sha256::digest(b"working tree"))
+        );
+    }
+
+    #[test]
+    fn rejects_escaping_links_and_corrupted_or_extra_payload() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        write(root, "layers/source", "original");
+        symlink("../layers/source", root.join("layers/link")).unwrap();
+        let manifest = input_manifest(root).unwrap();
+        verify_manifest(root, &manifest).unwrap();
+        assert!(artifact_manifest(root).is_err());
+        write(root, "layers/source", "tampered");
+        assert!(verify_manifest(root, &manifest).is_err());
+        write(root, "layers/source", "original");
+        write(root, "extra.txt", "unexpected");
+        assert!(verify_manifest(root, &manifest).is_err());
+        symlink("../../outside", root.join("layers/escape")).unwrap();
+        assert!(
+            input_manifest(root)
+                .unwrap_err()
+                .to_string()
+                .contains("escapes project")
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_manifest_paths_and_link_ancestors() {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), "target-file", "sample");
+        symlink("target-file", temp.path().join("link")).unwrap();
+        let manifest = input_manifest(temp.path()).unwrap();
+        for path in [
+            "../outside",
+            "a/../target-file",
+            "/absolute",
+            "a//b",
+            ".mosaic/workspace",
+        ] {
+            let mut broken = manifest.clone();
+            broken.entries[0].path = path.to_owned();
+            assert!(validate_manifest(&broken).is_err(), "{path}");
+        }
+        let mut broken = manifest.clone();
+        broken.entries[1].path = "link/child".into();
+        assert!(
+            validate_manifest(&broken)
+                .unwrap_err()
+                .to_string()
+                .contains("ancestor")
+        );
+    }
+}

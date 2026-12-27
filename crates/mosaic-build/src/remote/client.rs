@@ -776,3 +776,265 @@ fn read_id(path: &Path) -> Result<String> {
     validate_id(id)?;
     Ok(id.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::manifest::artifact_manifest;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn install_script(client: &mut RemoteClient, directory: &Path, script: &str) {
+        client.ssh = directory.join("ssh-fixture");
+        fs::write(&client.ssh, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&client.ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn preflight_uses_fixed_rpc_and_distinguishes_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut client = RemoteClient::new("builder@example.test").unwrap();
+        let reply = serde_json::to_string(&Response::Ready {
+            release: RELEASE.into(),
+        })
+        .unwrap();
+        install_script(
+            &mut client,
+            temp.path(),
+            &format!(
+                "for arg do last=$arg; done\ntest \"$last\" = 'mosaic remote rpc' || exit 2\ntest \"$(cat)\" = '{{\"release\":\"{RELEASE}\",\"type\":\"preflight\"}}' || exit 3\nprintf '%s' '{reply}'"
+            ),
+        );
+        client.preflight().unwrap();
+        install_script(
+            &mut client,
+            temp.path(),
+            "printf '%s' '{\"type\":\"ready\",\"release\":\"0.0.0\"}'",
+        );
+        assert!(
+            client
+                .preflight()
+                .unwrap_err()
+                .to_string()
+                .contains("install Mosaic")
+        );
+        install_script(
+            &mut client,
+            temp.path(),
+            "printf '%s' '{\"type\":\"error\",\"message\":\"server unavailable\"}'",
+        );
+        assert!(client.preflight().unwrap_err().is::<RemoteServerError>());
+        install_script(
+            &mut client,
+            temp.path(),
+            "echo 'Host key verification failed.' >&2; exit 255",
+        );
+        let error = client.preflight().unwrap_err();
+        assert!(!error.is::<RemoteServerError>());
+        assert!(error.to_string().contains("Host key verification failed"));
+    }
+
+    #[test]
+    fn accepted_submission_skips_upload_and_ignored_layer_inputs_fail_locally() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("project");
+        mosaic_project::create(&root, None, mosaic_project::Template::Empty).unwrap();
+        let request = JobRequest {
+            id: JobId {
+                project: project_id(&root).unwrap(),
+                job: new_id().unwrap(),
+            },
+            action: RemoteAction::Image,
+            selection: mosaic_project::Selection::default(),
+            jobs: None,
+        };
+        let reply = serde_json::to_string(&Response::Ready {
+            release: RELEASE.into(),
+        })
+        .unwrap();
+        let mut client = RemoteClient::new("builder").unwrap();
+        install_script(
+            &mut client,
+            fixture.path(),
+            &format!(
+                "case $(cat) in\n *'\"type\":\"preflight\"'*) printf '%s' '{reply}' ;;\n *'\"type\":\"prepare\"'*) printf '%s' '{{\"type\":\"accepted\"}}' ;;\n *) exit 19;;\nesac"
+            ),
+        );
+        client
+            .start(&root, &request, &CancellationToken::default(), &mut |_| {})
+            .unwrap();
+
+        let output = Command::new("git")
+            .current_dir(&root)
+            .args(["init", "--quiet"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        fs::write(root.join(".gitignore"), "local-layer/conf/layer.conf\n").unwrap();
+        let configuration = root.join("mosaic-project.json");
+        let mut project: serde_json::Value =
+            serde_json::from_slice(&fs::read(&configuration).unwrap()).unwrap();
+        project["layers"] = serde_json::json!(["local-layer"]);
+        fs::write(configuration, serde_json::to_vec(&project).unwrap()).unwrap();
+        fs::create_dir_all(root.join("local-layer/conf")).unwrap();
+        fs::write(root.join("local-layer/conf/layer.conf"), "layer").unwrap();
+        let error = client
+            .start(&root, &request, &CancellationToken::default(), &mut |_| {})
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("excluded or ignored: local-layer/conf/layer.conf")
+        );
+    }
+
+    #[test]
+    fn rsync_upload_preserves_relative_links_and_file_permissions() {
+        if Command::new("rsync").arg("--version").output().is_err() {
+            return;
+        }
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        fs::create_dir(source.path().join("links")).unwrap();
+        let script = source.path().join("script file.sh");
+        fs::write(&script, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(script, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("../script file.sh", source.path().join("links/run")).unwrap();
+        let cancel = CancellationToken::default();
+        let manifest = input_manifest_with_cancel(source.path(), &cancel).unwrap();
+        let client = RemoteClient::new("builder").unwrap();
+        client
+            .transfer(
+                directory_operand(source.path()),
+                directory_operand(destination.path()),
+                &transfer_files(&manifest),
+                &cancel,
+                true,
+            )
+            .unwrap();
+        crate::remote::manifest::verify_manifest(destination.path(), &manifest).unwrap();
+    }
+
+    #[test]
+    fn validates_hosts_and_rsync_operands() {
+        for host in [
+            "-oProxyCommand=evil",
+            "bad host",
+            "user@-host",
+            "a@b@c",
+            "host:123",
+            "",
+        ] {
+            assert!(RemoteClient::new(host).is_err(), "{host}");
+        }
+        let client = RemoteClient::new("mosaic@[2001:db8::1]").unwrap();
+        assert_eq!(client.host, "mosaic@2001:db8::1");
+        assert_eq!(
+            client.transfer_path("/var/lib/mosaic/job").unwrap(),
+            Path::new("mosaic@[2001:db8::1]:/var/lib/mosaic/job/")
+        );
+        for path in [
+            "relative",
+            "/tmp/../secret",
+            "/tmp/path with spaces",
+            "/tmp/$HOST",
+            "/tmp//job",
+            "/tmp/job;",
+        ] {
+            assert!(client.transfer_path(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn project_ids_stay_stable_and_do_not_follow_metadata_symlinks() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let threads = (0..4)
+            .map(|_| {
+                let root = first.path().to_owned();
+                thread::spawn(move || project_id(&root).unwrap())
+            })
+            .collect::<Vec<_>>();
+        let id = project_id(first.path()).unwrap();
+        for handle in threads {
+            assert_eq!(handle.join().unwrap(), id);
+        }
+        assert_ne!(id, project_id(second.path()).unwrap());
+        fs::remove_file(second.path().join(".mosaic").join(PROJECT_ID)).unwrap();
+        symlink(
+            first.path().join(".mosaic").join(PROJECT_ID),
+            second.path().join(".mosaic").join(PROJECT_ID),
+        )
+        .unwrap();
+        assert!(project_id(second.path()).is_err());
+    }
+
+    #[test]
+    fn verifies_multi_target_artifacts_and_preserves_prior_exports_on_corruption() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("retained");
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let request = JobRequest {
+            id: JobId {
+                project: project_id(&project).unwrap(),
+                job: new_id().unwrap(),
+            },
+            action: RemoteAction::ImageAndSdk,
+            selection: mosaic_project::Selection {
+                variant: Some("test".into()),
+                profile: Profile::Prod,
+                targets: vec!["qemu".into(), "raspberrypi".into()],
+            },
+            jobs: None,
+        };
+        let targets = &request.selection.targets;
+        for target in targets {
+            let path = source.join(target);
+            fs::create_dir_all(path.join("sdk")).unwrap();
+            fs::write(path.join("image file.wic"), b"image").unwrap();
+            fs::write(path.join("sdk/install.sh"), b"sdk").unwrap();
+        }
+        let manifest = artifact_manifest(&source).unwrap();
+        validate_artifact_layout(&request, targets, &manifest).unwrap();
+        let client = RemoteClient::new("builder").unwrap();
+        let cancel = CancellationToken::default();
+        let expected = exported_paths(&project, &request, targets);
+        if Command::new("rsync").arg("--version").output().is_err() {
+            return;
+        }
+        for corrupted in [false, true] {
+            if corrupted {
+                fs::write(source.join("qemu/image file.wic"), b"corrupt transfer").unwrap();
+            }
+            let stage = Stage::new(&project).unwrap();
+            client
+                .transfer(
+                    directory_operand(&source),
+                    directory_operand(stage.path()),
+                    &transfer_files(&manifest),
+                    &cancel,
+                    false,
+                )
+                .unwrap();
+            let result = verify_artifacts(stage.path(), &manifest).and_then(|()| {
+                stage.publish(
+                    request.selection.variant.as_deref(),
+                    request.selection.profile,
+                    targets,
+                    request.action.kind(),
+                )
+            });
+            assert_eq!(result.is_err(), corrupted);
+            assert_eq!(
+                fs::read(expected[0].join("image file.wic")).unwrap(),
+                b"image"
+            );
+            assert_eq!(fs::read(expected[1].join("install.sh")).unwrap(), b"sdk");
+            assert_eq!(
+                fs::read(expected[2].join("image file.wic")).unwrap(),
+                b"image"
+            );
+            assert_eq!(fs::read(expected[3].join("install.sh")).unwrap(), b"sdk");
+        }
+    }
+}

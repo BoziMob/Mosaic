@@ -100,3 +100,38 @@ fn read_bounded(reader: impl Read, limit: usize) -> Result<Vec<u8>> {
     );
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_output_and_terminates_blocked_processes() {
+        let token = CancellationToken::default();
+        let timeout = Duration::from_millis(200);
+        for (script, message) in [("printf '12345'", "exceeded"), ("sleep 30", "timed out")] {
+            let result = run(
+                Command::new("/bin/sh").args(["-c", script]),
+                None,
+                timeout,
+                4,
+                &token,
+                "test command",
+            );
+            assert!(format!("{:#}", result.unwrap_err()).contains(message));
+        }
+        token.cancel();
+        assert!(
+            run(
+                &mut Command::new("/missing"),
+                None,
+                timeout,
+                4,
+                &token,
+                "test command"
+            )
+            .unwrap_err()
+            .is::<Cancelled>()
+        );
+    }
+}

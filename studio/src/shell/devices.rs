@@ -23,6 +23,12 @@ enum Discovery {
 }
 
 impl Discovery {
+    fn ensure_started(&mut self, core: &Core) {
+        if matches!(self, Self::Idle) && !core.state().shutting_down() {
+            self.refresh(core);
+        }
+    }
+
     fn refresh(&mut self, core: &Core) {
         if !self.scanning() {
             *self = Self::Scanning(core.discover_devices());
@@ -90,9 +96,73 @@ impl Devices {
         }
     }
 
-    fn show(&mut self, ctx: &egui::Context, core: &Core, launch: Availability) -> Option<Command> {
+    fn show_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        core: &Core,
+        launch: Availability,
+    ) -> Option<Command> {
+        self.discovery.ensure_started(core);
         self.discovery.poll();
-        if !self.open {
+        let mut chosen = None;
+        ui.label("Discovery checks mounted Mosaic root filesystems.");
+        egui::Frame::group(ui.style()).show(ui, |ui| self.discovery.show(ui));
+        if ui
+            .add_enabled(
+                !self.discovery.scanning() && !core.state().shutting_down(),
+                egui::Button::new("Refresh Discovery"),
+            )
+            .clicked()
+        {
+            self.discovery.refresh(core);
+        }
+
+        ui.separator();
+        let command = Command::LaunchQemu;
+        if command_row(ui, command, launch, command.title(), |button| button).clicked() {
+            chosen = Some(command);
+        }
+        match &core.state().qemu {
+            QemuState::Idle => {
+                if let Availability::Disabled(reason) = launch {
+                    ui.weak(reason);
+                }
+            }
+            QemuState::Starting => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Starting QEMU…");
+                });
+            }
+            QemuState::Running => {
+                ui.label("QEMU is running in a separate window.");
+            }
+            QemuState::Failed(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+        }
+
+        ui.separator();
+        ui.heading("Device Actions");
+        ui.label("Remote device actions and flashing are unavailable in this release.");
+        ui.horizontal_wrapped(|ui| {
+            for label in DEFERRED_ACTIONS {
+                ui.add_enabled(false, egui::Button::new(label));
+            }
+        });
+        chosen
+    }
+}
+
+impl Studio {
+    pub(super) fn show_device_controls(&mut self, ui: &mut egui::Ui) -> Option<Command> {
+        let launch = self.availability(Command::LaunchQemu);
+        self.devices.show_controls(ui, &self.core, launch)
+    }
+
+    pub(super) fn show_devices(&mut self, ctx: &egui::Context) -> Option<Command> {
+        if !self.devices.open {
+            self.devices.discovery.poll();
             return None;
         }
         let mut close = false;
@@ -109,64 +179,13 @@ impl Devices {
                 });
             });
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.label("Discovery checks mounted Mosaic root filesystems.");
-                egui::Frame::group(ui.style()).show(ui, |ui| self.discovery.show(ui));
-                if ui
-                    .add_enabled(
-                        !self.discovery.scanning() && !core.state().shutting_down(),
-                        egui::Button::new("Refresh Discovery"),
-                    )
-                    .clicked()
-                {
-                    self.discovery.refresh(core);
-                }
-
-                ui.separator();
-                let command = Command::LaunchQemu;
-                if command_row(ui, command, launch, command.title(), |button| button).clicked() {
-                    chosen = Some(command);
-                }
-                match &core.state().qemu {
-                    QemuState::Idle => {
-                        if let Availability::Disabled(reason) = launch {
-                            ui.weak(reason);
-                        }
-                    }
-                    QemuState::Starting => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Starting QEMU…");
-                        });
-                    }
-                    QemuState::Running => {
-                        ui.label("QEMU is running in a separate window.");
-                    }
-                    QemuState::Failed(error) => {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
-                }
-
-                ui.separator();
-                ui.heading("Device Actions");
-                ui.label("Remote device actions and flashing are unavailable in this release.");
-                ui.horizontal_wrapped(|ui| {
-                    for label in DEFERRED_ACTIONS {
-                        ui.add_enabled(false, egui::Button::new(label));
-                    }
-                });
+                chosen = self.show_device_controls(ui);
             });
         });
         if close || modal.should_close() {
-            self.open = false;
+            self.devices.open = false;
         }
         chosen
-    }
-}
-
-impl Studio {
-    pub(super) fn show_devices(&mut self, ctx: &egui::Context) -> Option<Command> {
-        let launch = self.availability(Command::LaunchQemu);
-        self.devices.show(ctx, &self.core, launch)
     }
 }
 
@@ -176,6 +195,30 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
     use studio_core::Template;
+
+    #[test]
+    fn inline_controls_share_discovery_and_do_not_retry_completed_results() {
+        let ctx = egui::Context::default();
+        let (mut studio, _dir) = test_studio(&ctx);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        studio.devices.discovery = Discovery::Scanning(receiver);
+        sender.send(Err("Discovery unavailable".into())).unwrap();
+
+        let output = frame(&ctx, vec![], |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert_eq!(studio.show_device_controls(ui), None);
+            });
+        });
+        text_position(&output, "Discovery unavailable");
+        studio.devices.discovery.ensure_started(&studio.core);
+        assert!(matches!(
+            studio.devices.discovery,
+            Discovery::Complete(Err(_))
+        ));
+
+        studio.devices.open(&studio.core);
+        assert!(studio.devices.discovery.scanning());
+    }
 
     #[test]
     fn devices_shows_discovery_results_and_disables_remote_actions() {

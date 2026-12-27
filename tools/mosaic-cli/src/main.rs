@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 mod builder;
 mod project_build;
+mod remote;
 
 #[derive(Parser)]
 #[command(
@@ -22,6 +23,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Build projects on an SSH-connected Mosaic server
+    Remote {
+        #[command(subcommand)]
+        command: remote::RemoteCommand,
+    },
     /// Create, validate or upgrade an independent project
     Project {
         #[command(subcommand)]
@@ -140,6 +146,7 @@ fn main() -> ExitCode {
 
 fn run(action: Action) -> Result<()> {
     match action {
+        Action::Remote { command } => command.run()?,
         Action::Project { command } => match command {
             ProjectAction::Build(args) => args.run(false)?,
             ProjectAction::Rebuild(args) => args.run(true)?,

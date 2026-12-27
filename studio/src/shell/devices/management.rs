@@ -115,8 +115,17 @@ impl Devices {
             });
         }
         if let Some(id) = self.deploy_id.clone() {
+            let deploy_supported = self.connection.inventory.as_ref().is_some_and(|inventory| {
+                inventory
+                    .items
+                    .iter()
+                    .any(|item| item.id == id && item.actions.contains(&LifecycleAction::Deploy))
+            });
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.strong(format!("Deploy {id}"));
+                if !deploy_supported {
+                    ui.weak("This item no longer supports deployment");
+                }
                 ui.label("Artifact path");
                 form_text_edit(
                     ui,
@@ -128,6 +137,7 @@ impl Devices {
                     if ui
                         .add_enabled(
                             connected
+                                && deploy_supported
                                 && !self.connection.operation_running
                                 && !self.artifact.trim().is_empty()
                                 && !self.deploy_version.trim().is_empty(),
@@ -169,6 +179,11 @@ impl Devices {
             if let Some((sent, total)) = self.connection.progress
                 && total > 0
             {
+                ui.label(if sent < total {
+                    "Sending artifact"
+                } else {
+                    "Waiting for target validation and deployment"
+                });
                 ui.add(egui::ProgressBar::new(sent as f32 / total as f32).show_percentage());
             }
         }

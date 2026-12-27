@@ -108,7 +108,16 @@ impl Devices {
     fn poll(&mut self, ctx: &egui::Context, core: &Core) {
         self.discovery.poll();
         self.connection.initialize(core);
+        let was_connected = self.connection.connected();
         self.connection.poll();
+        if was_connected && !self.connection.connected() {
+            if let Some(session) = self.terminal.take() {
+                session.stop();
+            }
+            self.terminal_open = false;
+            self.terminal_error = None;
+            self.deploy_id = None;
+        }
         if !self.draft_loaded
             && let Some(config) = &self.connection.config
         {
@@ -295,8 +304,11 @@ impl Studio {
                         Status::Starting => {
                             ui.label("Connecting");
                         }
-                        Status::Stopped | Status::Exited(_) => {
-                            ui.label("Terminal closed");
+                        Status::Stopped => {
+                            ui.label("Terminal stopped");
+                        }
+                        Status::Exited(exit) => {
+                            ui.label(format!("Terminal exited ({exit})"));
                         }
                         _ => {}
                     }

@@ -89,6 +89,7 @@ impl Connection {
     }
 
     pub fn disconnect(&mut self) {
+        let interrupted = self.operation_running;
         for job in self.jobs.drain(..) {
             job.task.cancel();
         }
@@ -103,6 +104,12 @@ impl Connection {
         self.error = None;
         self.notice = None;
         self.logs.clear();
+        if interrupted {
+            self.notice = Some(
+                "The target may have completed the interrupted operation. Reconnect to check its state."
+                    .into(),
+            );
+        }
     }
 
     fn start(&mut self, kind: Job, request: DeviceRequest) {
@@ -208,7 +215,15 @@ impl Connection {
         while index < self.jobs.len() {
             let job = &self.jobs[index];
             let mut done = false;
-            while let Some(event) = job.task.try_recv() {
+            // Bound work per frame even if the journal is producing data continuously.
+            for _ in 0..128 {
+                let event = match job.task.try_recv() {
+                    Some(event) => event,
+                    None if job.task.finished() => job.task.try_recv().unwrap_or_else(|| {
+                        DeviceEvent::Failed("The device worker stopped unexpectedly".into())
+                    }),
+                    None => break,
+                };
                 done |= matches!(event, DeviceEvent::Finished | DeviceEvent::Failed(_));
                 events.push((job.kind, event));
                 if done {
@@ -222,7 +237,7 @@ impl Connection {
             }
         }
         let mut refresh = false;
-        let mut failed_connection = false;
+        let mut connection_error = None;
         for (kind, event) in events {
             match event {
                 DeviceEvent::Connected(identity) if kind == Job::Connect => {
@@ -254,8 +269,11 @@ impl Connection {
                     refresh = true;
                 }
                 DeviceEvent::Failed(error) => {
-                    self.error = Some(error);
-                    failed_connection |= kind == Job::Connect || kind == Job::Metrics;
+                    if kind == Job::Connect || kind == Job::Metrics {
+                        connection_error = Some(error);
+                    } else {
+                        self.error = Some(error);
+                    }
                     if kind == Job::Logs {
                         self.log_running = false;
                     }
@@ -271,8 +289,10 @@ impl Connection {
                     if kind == Job::Operation {
                         self.operation_running = false;
                         if self.operation_cancelling {
-                            self.notice =
-                                Some("Operation cancelled. Refreshing device state.".into());
+                            self.notice = Some(
+                                "Cancellation requested. The target may have completed the operation. Refreshing device state."
+                                    .into(),
+                            );
                             refresh = true;
                         }
                         self.operation_cancelling = false;
@@ -281,10 +301,9 @@ impl Connection {
                 _ => {}
             }
         }
-        if failed_connection {
-            let error = self.error.take();
+        if let Some(error) = connection_error {
             self.disconnect();
-            self.error = error;
+            self.error = Some(error);
         }
         if refresh {
             self.refresh_inventory();

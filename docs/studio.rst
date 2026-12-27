@@ -370,6 +370,12 @@ Docker engine with Compose if Studio reports it unavailable.
 Each log retains up to 8 MiB. When a log exceeds that limit, Studio keeps
 the beginning and recent end and marks the omitted middle lines.
 
+In **Settings > Build > Yocto Mirrors**, add shared-state or source download
+mirrors and optionally set an upstream hash equivalence server. These
+preferences apply to both local builds and remote submissions. The selected
+builder must be able to access each location. See :ref:`yocto-mirrors` for
+supported formats.
+
 Export and use an SDK
 ---------------------
 

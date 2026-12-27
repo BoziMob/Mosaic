@@ -1,9 +1,16 @@
 //! Configuration and artifact handling for an independent project build.
+use crate::BuildMirrors;
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+pub struct BuildConfiguration<'a> {
+    pub profile: &'a str,
+    pub jobs: Option<usize>,
+    pub mirrors: &'a BuildMirrors,
+}
 
 /// Write build-only configuration without modifying the framework or project.
 pub fn configure(
@@ -12,11 +19,15 @@ pub fn configure(
     build: &Path,
     layers: &[String],
     targets: &[String],
-    profile: &str,
-    jobs: Option<usize>,
+    BuildConfiguration {
+        profile,
+        jobs,
+        mirrors,
+    }: BuildConfiguration<'_>,
 ) -> Result<Vec<String>> {
     ensure!(matches!(profile, "dev" | "prod"), "invalid build profile");
     ensure!(jobs != Some(0), "jobs must be positive");
+    let mirror_config = mirrors.bitbake_config()?;
     for path in [
         framework.to_path_buf(),
         project.to_path_buf(),
@@ -93,6 +104,7 @@ pub fn configure(
             "BB_NUMBER_THREADS = \"{jobs}\"\nPARALLEL_MAKE = \"-j {jobs}\"\n"
         ));
     }
+    local.push_str(&mirror_config);
     fs::create_dir_all(build.join("conf"))?;
     fs::write(build.join("conf/bblayers.conf"), bblayers)?;
     fs::write(build.join("conf/local.conf"), local)?;

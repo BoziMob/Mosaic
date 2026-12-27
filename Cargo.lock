@@ -1994,6 +1994,7 @@ dependencies = [
  "anyhow",
  "mosaic-manifest",
  "mosaic-project",
+ "mosaic-yocto",
  "serde",
  "serde_json",
  "sha2",
@@ -2062,9 +2063,11 @@ dependencies = [
  "anyhow",
  "md5",
  "mosaic-manifest",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "url",
 ]
 
 [[package]]

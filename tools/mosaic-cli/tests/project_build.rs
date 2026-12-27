@@ -182,6 +182,14 @@ fn builds_and_cleans_same_named_projects_independently() {
                 "raspberrypi",
                 "--jobs",
                 "2",
+                "--sstate-mirror",
+                "https://cache.example.com/sstate",
+                "--sstate-mirror",
+                "file:///mirrors/sstate",
+                "--source-mirror",
+                "https://cache.example.com/sources",
+                "--hash-server-upstream",
+                "hash.example.com:8686",
             ])
             .output()
             .unwrap();
@@ -228,7 +236,15 @@ fn builds_and_cleans_same_named_projects_independently() {
                 "--target",
                 "raspberrypi",
                 "--jobs",
-                "2"
+                "2",
+                "--sstate-mirror",
+                "https://cache.example.com/sstate",
+                "--sstate-mirror",
+                "file:///mirrors/sstate",
+                "--source-mirror",
+                "https://cache.example.com/sources",
+                "--hash-server-upstream",
+                "hash.example.com:8686",
             ]
         );
     }

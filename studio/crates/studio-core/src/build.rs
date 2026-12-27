@@ -105,6 +105,7 @@ pub struct BuildSettings {
     /// Number of most recent logs to retain. History metadata remains available.
     pub log_limit: usize,
     pub servers: Vec<String>,
+    pub mirrors: mosaic_build::BuildMirrors,
 }
 
 impl Default for BuildSettings {
@@ -115,6 +116,7 @@ impl Default for BuildSettings {
             jobs: None,
             log_limit: 50,
             servers: Vec::new(),
+            mirrors: Default::default(),
         }
     }
 }
@@ -302,6 +304,7 @@ impl Core {
                 targets: workspace.targets.clone(),
             },
             jobs: settings.jobs,
+            mirrors: settings.mirrors.clone(),
             source: settings.source,
             image: settings.image.clone(),
         })
@@ -688,6 +691,22 @@ impl Core {
                 self.state.error = Some(format!("{error:#}"));
                 return;
             }
+        }
+        for mirrors in [&mut settings.mirrors.sstate, &mut settings.mirrors.sources] {
+            mirrors.retain_mut(|url| {
+                *url = url.trim().to_owned();
+                !url.is_empty()
+            });
+        }
+        settings.mirrors.hash_server_upstream = settings
+            .mirrors
+            .hash_server_upstream
+            .take()
+            .map(|server| server.trim().to_owned())
+            .filter(|server| !server.is_empty());
+        if let Err(error) = settings.mirrors.validate() {
+            self.state.error = Some(error.to_string());
+            return;
         }
         self.run_workflow(move |path| {
             path.open()?.save_build_settings(&settings)?;

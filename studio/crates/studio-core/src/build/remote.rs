@@ -453,11 +453,17 @@ impl Core {
                     preflight?;
                     let remote = record.remote.as_mut().expect("remote job");
                     remote.job = JobId { project: project_id(&root)?, job: new_id()? };
+                    let action = action_for(record.action);
                     let request = JobRequest {
                         id: remote.job.clone(),
-                        action: action_for(record.action),
+                        action,
                         selection: options.selection,
                         jobs: options.jobs,
+                        mirrors: if action.is_cleanup() {
+                            Default::default()
+                        } else {
+                            options.mirrors
+                        },
                     };
                     // Commit the pointer before start, including failures whose outcome is ambiguous.
                     record.id = store.begin_build(&root, &record)?;

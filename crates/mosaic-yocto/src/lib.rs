@@ -1,9 +1,11 @@
 //! Generate the Yocto layer for validated Mosaic application bundles.
 
 mod builder;
+mod mirrors;
 mod render;
 mod replace;
-pub use builder::{configure, stage_images, stage_sdk};
+pub use builder::{BuildConfiguration, configure, stage_images, stage_sdk};
+pub use mirrors::BuildMirrors;
 
 use std::path::Path;
 

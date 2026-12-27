@@ -23,6 +23,7 @@ pub const DEFAULT_IMAGE: &str =
     concat!("ghcr.io/bozimob/mosaic-builder:", env!("CARGO_PKG_VERSION"));
 use config::{BuildFiles, Lock, Storage, check_disk, host_ids};
 pub use framework::{framework_layer_paths, framework_root, yocto_series};
+pub use mosaic_yocto::BuildMirrors;
 pub use terminal::BuilderTerminal;
 
 /// Keep configuration writes from changing the layer pins of a running build.
@@ -77,6 +78,7 @@ pub struct BuildOptions {
     pub project: PathBuf,
     pub selection: Selection,
     pub jobs: Option<usize>,
+    pub mirrors: BuildMirrors,
     pub source: bool,
     pub image: String,
 }
@@ -120,6 +122,9 @@ impl BuildOptions {
         }
         if let Some(jobs) = self.jobs {
             args.extend(["--jobs".into(), jobs.to_string()]);
+        }
+        for (flag, value) in self.mirrors.cli_args() {
+            args.extend([flag.into(), quote(value)]);
         }
         if self.source {
             args.push("--source".into());
@@ -322,6 +327,7 @@ impl Backend {
             options.jobs.is_none_or(|n| n > 0),
             "jobs must be greater than zero"
         );
+        options.mirrors.validate()?;
         let _lock = Lock::acquire(&root)?;
         restore_build_layers(&root, &options.selection, cancel)?;
         let resolved = validate_build(&root, &options.selection)?;
@@ -411,6 +417,9 @@ impl Backend {
         }
         if let Some(jobs) = options.jobs {
             run.args(["--jobs", &jobs.to_string()]);
+        }
+        for (flag, value) in options.mirrors.cli_args() {
+            run.args([flag, value]);
         }
         emit(BuildEvent::Progress {
             phase: "building".into(),

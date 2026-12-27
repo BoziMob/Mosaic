@@ -56,9 +56,14 @@ requires an explicit upgrade before using 0.5.0:
 Build from Studio
 -----------------
 
-In **Settings > Build > Build Servers**, add the SSH alias or
-``user@host``. In the project toolbar choose the build location, Local or a
-saved server. Use the existing image, SDK, rebuild and cleanup actions.
+In the project toolbar, open the builder picker and choose
+**+ Add remote builder** to open **Settings > Build > Build Servers**.
+Add the SSH alias or ``user@host`` and choose **Save Build Settings**.
+Select the saved server in the builder picker to submit jobs there.
+Use the existing image, SDK, rebuild and cleanup actions.
+
+Configured Yocto mirror URLs must be reachable from the remote builder
+container. See :ref:`yocto-mirrors` for supported formats.
 
 The Builds view displays the connection, progress and logs. Closing during
 synchronization can cancel the transfer. After submission, choose Leave
@@ -97,7 +102,8 @@ Inspect, follow and fetch the job:
    mosaic remote fetch mosaic-builder ./my-project <job-id>
 
 For SDKs use ``--action sdk`` or ``--action image-and-sdk``.
-The same target, variant, profile and job-count options apply. Use
+The same target, variant, profile and job-count options apply, along with the
+:ref:`Yocto mirror flags <yocto-mirrors>`. Use
 ``--action rebuild``, ``clean-selected`` or ``clean-project`` for
 server-side rebuild or scoped cleanup.
 

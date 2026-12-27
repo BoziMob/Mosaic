@@ -109,6 +109,8 @@ pub struct Start {
     targets: Vec<String>,
     #[arg(long)]
     jobs: Option<usize>,
+    #[command(flatten)]
+    mirrors: crate::project_build::MirrorArgs,
     /// Reuse a previously printed job ID to retry an ambiguous submission.
     #[arg(long)]
     job: Option<String>,
@@ -139,6 +141,7 @@ impl RemoteCommand {
                         targets: args.targets,
                     },
                     jobs: args.jobs,
+                    mirrors: args.mirrors.into(),
                 };
                 // Even a lost submission response can be recovered using this ID.
                 println!("{}", serde_json::to_string(&request.id)?);

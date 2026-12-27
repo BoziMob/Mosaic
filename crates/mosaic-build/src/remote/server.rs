@@ -311,7 +311,7 @@ impl Job {
         Ok(Response::Artifacts {
             path: path_string(&path)?,
             manifest,
-            request: self.prepared()?.request,
+            request: Box::new(self.prepared()?.request),
             targets,
         })
     }
@@ -353,6 +353,7 @@ fn validate_request(request: &JobRequest) -> Result<()> {
         request.jobs.is_none_or(|jobs| (1..=4096).contains(&jobs)),
         "jobs must be between 1 and 4096"
     );
+    request.mirrors.validate()?;
     let valid_name = |name: &str| {
         name.len() <= 64
             && name
@@ -733,6 +734,7 @@ fn execute(
         project: workspace.to_path_buf(),
         selection: request.selection.clone(),
         jobs: request.jobs,
+        mirrors: request.mirrors.clone(),
         source: false,
         image: DEFAULT_IMAGE.into(),
     };

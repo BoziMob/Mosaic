@@ -59,6 +59,7 @@ impl Studio {
         let locked = self.build.locked() || state.build.active.is_some();
         let mut toolbar_command = None;
         let mut server_changed = None;
+        let mut build_server_settings_opened = false;
         let mut recent_project = None;
         let mut details_action = None;
         let mut project_settings_opened = false;
@@ -104,6 +105,12 @@ impl Studio {
                                             Some(server.clone()),
                                             server,
                                         );
+                                    }
+                                    ui.separator();
+                                    if ui.selectable_label(false, "+ Add remote builder").clicked()
+                                    {
+                                        build_server_settings_opened = true;
+                                        ui.close();
                                     }
                                 })
                                 .response
@@ -220,6 +227,9 @@ impl Studio {
         {
             settings.active = false;
             self.editor.reveal_active_tab = true;
+        }
+        if build_server_settings_opened {
+            self.open_build_server_settings();
         }
         egui::CentralPanel::default()
             .frame(editor_frame)

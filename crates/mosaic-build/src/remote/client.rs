@@ -144,6 +144,7 @@ impl RemoteClient {
             action: RemoteAction::ValidateLayers,
             selection: options.selection.clone(),
             jobs: options.jobs,
+            mirrors: options.mirrors.clone(),
         };
         let context = || {
             format!(
@@ -216,6 +217,7 @@ impl RemoteClient {
         check_cancelled(cancel)?;
         let root = root.canonicalize().context("locating project directory")?;
         request.id.validate()?;
+        request.mirrors.validate()?;
         ensure!(
             request.id.project == project_id(&root)?,
             "remote request belongs to a different local project"
@@ -846,6 +848,7 @@ mod tests {
             action: RemoteAction::Image,
             selection: mosaic_project::Selection::default(),
             jobs: None,
+            mirrors: Default::default(),
         };
         let reply = serde_json::to_string(&Response::Ready {
             release: RELEASE.into(),
@@ -986,6 +989,7 @@ mod tests {
                 targets: vec!["qemu".into(), "raspberrypi".into()],
             },
             jobs: None,
+            mirrors: Default::default(),
         };
         let targets = &request.selection.targets;
         for target in targets {

@@ -18,6 +18,7 @@ impl Backend {
         cancel: &CancellationToken,
         mut emit: impl FnMut(BuildEvent),
     ) -> Result<()> {
+        options.mirrors.validate()?;
         let root = options.project.canonicalize().context("locating project")?;
         let _lock = Lock::acquire(&root)?;
         let current = mosaic_project::open_for_edit(&root, &Selection::default())?;
@@ -90,6 +91,9 @@ impl Backend {
             ]);
             if let Some(variant) = variant {
                 run.args(["--variant", variant]);
+            }
+            for (flag, value) in options.mirrors.cli_args() {
+                run.args([flag, value]);
             }
             let scope = variant.unwrap_or("base project");
             emit(BuildEvent::Progress {

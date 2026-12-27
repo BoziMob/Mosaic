@@ -16,6 +16,8 @@ pub struct BuildInternal {
     targets: Vec<String>,
     #[arg(long)]
     jobs: Option<usize>,
+    #[command(flatten)]
+    mirrors: crate::project_build::MirrorArgs,
     /// Parse a candidate managed layer configuration without publishing build artifacts.
     #[arg(long, hide = true)]
     managed_layers: Option<PathBuf>,
@@ -65,8 +67,11 @@ impl BuildInternal {
             &build,
             &resolved.layers,
             &resolved.targets,
-            profile,
-            self.jobs,
+            mosaic_yocto::BuildConfiguration {
+                profile,
+                jobs: self.jobs,
+                mirrors: &self.mirrors.into(),
+            },
         )?;
         let parse_only = self.managed_layers.is_some();
         let kind: mosaic_build::BuildKind = self.kind.into();

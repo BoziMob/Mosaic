@@ -10,6 +10,7 @@ pub(super) struct Settings {
     query: String,
     confirmation: Option<Command>,
     focused: bool,
+    scroll_to_top: bool,
     section: Section,
     build: Option<BuildSettings>,
     shortcuts: shortcuts::Editor,
@@ -110,6 +111,14 @@ impl Studio {
             .is_some_and(|settings| settings.active)
     }
 
+    pub(super) fn open_build_server_settings(&mut self) {
+        self.open_settings(None);
+        let settings = self.settings.as_mut().expect("settings opened");
+        settings.section = Section::Build;
+        settings.query.clear();
+        settings.scroll_to_top = true;
+    }
+
     pub(super) fn settings_page(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             if let Some(settings) = &mut self.settings {
@@ -190,7 +199,7 @@ impl Studio {
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt(("settings-content", section))
             .auto_shrink([false, false]);
-        if response.changed() {
+        if response.changed() || std::mem::take(&mut settings.scroll_to_top) {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         egui::Frame::NONE
@@ -237,7 +246,7 @@ impl Studio {
                     ui.heading("About");
                     self.about_content(ui);
                 }
-                if visible(Section::Build, "build jobs parallelism docker image source published builder storage log retention history server ssh remote host") {
+                if visible(Section::Build, "build jobs parallelism docker image source published builder storage log retention history server ssh remote host mirrors shared state sstate cache downloads hash equivalence upstream") {
                     matched = true;
                     ui.heading("Build");
                     let build = settings
@@ -254,20 +263,20 @@ impl Studio {
                         });
                         ui.heading("Build Servers");
                         ui.weak("Use an OpenSSH host alias or user@host. Choose the build location in the project toolbar.");
-                        let mut remove = None;
-                        for (index, host) in build.servers.iter_mut().enumerate() {
-                            ui.horizontal(|ui| {
-                                form_text_edit(ui, egui::TextEdit::singleline(host).hint_text("SSH host"));
-                                if ui.button("Remove").clicked() {
-                                    remove = Some(index);
-                                }
-                            });
-                        }
-                        if let Some(index) = remove {
-                            build.servers.remove(index);
-                        }
-                        if ui.button("Add Build Server").clicked() {
-                            build.servers.push(String::new());
+                        location_fields(ui, &mut build.servers, "SSH host", "Add Build Server");
+                        ui.heading("Yocto Mirrors");
+                        ui.weak("Mirror URLs must be reachable from the selected builder.");
+                        ui.label("Shared-state cache");
+                        location_fields(ui, &mut build.mirrors.sstate, "https://cache.example.com/sstate", "Add shared-state mirror");
+                        ui.label("Source downloads");
+                        location_fields(ui, &mut build.mirrors.sources, "https://cache.example.com/sources", "Add source mirror");
+                        let label = ui.label("Upstream hash equivalence server");
+                        let mut server = build.mirrors.hash_server_upstream.clone().unwrap_or_default();
+                        if form_text_edit(ui, egui::TextEdit::singleline(&mut server).hint_text("Optional host:port or WebSocket URL"))
+                            .labelled_by(label.id)
+                            .changed()
+                        {
+                            build.mirrors.hash_server_upstream = (!server.is_empty()).then_some(server);
                         }
                         ui.heading("Local Docker");
                         ui.radio_value(&mut build.source, false, "Published builder image");
@@ -314,6 +323,24 @@ impl Studio {
             self.core.execute(command);
         }
         self.settings = Some(settings);
+    }
+}
+
+fn location_fields(ui: &mut egui::Ui, values: &mut Vec<String>, hint: &str, add_label: &str) {
+    let mut remove = None;
+    for (index, value) in values.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            form_text_edit(ui, egui::TextEdit::singleline(value).hint_text(hint));
+            if ui.button("Remove").clicked() {
+                remove = Some(index);
+            }
+        });
+    }
+    if let Some(index) = remove {
+        values.remove(index);
+    }
+    if ui.button(add_label).clicked() {
+        values.push(String::new());
     }
 }
 

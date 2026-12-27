@@ -1856,6 +1856,33 @@ fn narrow_settings_uses_a_section_dropdown() {
 }
 
 #[test]
+fn builder_picker_opens_build_server_settings() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Local"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    let add = text_position(&output, "+ Add remote builder");
+    let hovered = frame(&ctx, vec![Event::PointerMoved(add)], &mut draw);
+    assert_eq!(
+        hovered.platform_output.cursor_icon,
+        egui::CursorIcon::Default
+    );
+    let output = click(&ctx, add, &mut draw);
+    text_position(&output, "Build Servers");
+    text_position(&output, "Add Build Server");
+    text_position(&output, "Yocto Mirrors");
+    assert!(studio.settings_active());
+    assert!(studio.core.state().build.server.is_none());
+}
+
+#[test]
 fn settings_cycles_with_file_tabs_and_closing_it_keeps_the_file_open() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);

@@ -69,6 +69,20 @@ done
             "--kind",
             kind,
         ]);
+        if kind == "both" {
+            command.args([
+                "--sstate-mirror",
+                "https://cache.example.com/sstate",
+                "--sstate-mirror",
+                "file:///mirrors/sstate/PATH",
+                "--source-mirror",
+                "https://cache.example.com/sources/",
+                "--source-mirror",
+                "file:///mirrors/sources",
+                "--hash-server-upstream",
+                "wss://cache.example.com/hash",
+            ]);
+        }
         if variant {
             command.args(["--variant", "minimal"]);
         }
@@ -106,6 +120,15 @@ done
     }
     let combined = invoke(&project, false, false, "both");
     assert!(combined.status.success(), "{combined:?}");
+    let local_conf = build.join("conf/local.conf");
+    let local = fs::read_to_string(&local_conf).unwrap();
+    assert!(local.contains("SSTATE_MIRRORS:append = \" file://.* https://cache.example.com/sstate/PATH;downloadfilename=PATH"));
+    assert!(local.contains("file://.* file:///mirrors/sstate/PATH"));
+    assert!(
+        local.contains("PREMIRRORS:prepend = \" svn://.*/.* https://cache.example.com/sources/")
+    );
+    assert!(local.contains("git://.*/.* file:///mirrors/sources/"));
+    assert!(local.contains("BB_HASHSERVE_UPSTREAM = \"wss://cache.example.com/hash\""));
     let calls = fs::read_to_string(build.join("calls")).unwrap();
     assert!(calls.ends_with("mc:qemu-dev:mosaic-image\nmc:qemu-dev:mosaic-image:do_populate_sdk\nmc:stm32mp135f-dk-dev:mosaic-image\nmc:stm32mp135f-dk-dev:mosaic-image:do_populate_sdk\n"));
     for target in ["qemu", "stm32mp135f-dk"] {
@@ -123,6 +146,9 @@ done
     )
     .unwrap();
     assert!(invoke(&project, false, true, "image").status.success());
+    let local = fs::read_to_string(local_conf).unwrap();
+    assert!(!local.contains("cache.example.com"));
+    assert!(!local.contains("file:///mirrors/"));
     assert!(!recipe.exists());
     assert!(!invoke(&project, true, false, "image").status.success());
     let empty = root.join("empty");

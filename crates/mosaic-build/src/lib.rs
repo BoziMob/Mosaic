@@ -2,6 +2,7 @@
 mod config;
 mod export;
 mod framework;
+mod layer_validation;
 mod process;
 mod terminal;
 
@@ -19,9 +20,15 @@ use std::{
 
 pub const DEFAULT_IMAGE: &str =
     concat!("ghcr.io/bozimob/mosaic-builder:", env!("CARGO_PKG_VERSION"));
-use config::{Lock, Storage, check_disk, host_ids};
-pub use framework::framework_root;
+use config::{BuildFiles, Lock, Storage, check_disk, host_ids};
+pub use framework::{framework_layer_paths, framework_root, yocto_series};
 pub use terminal::BuilderTerminal;
+
+/// Keep configuration writes from changing the layer pins of a running build.
+pub fn with_project_build_lock<T>(root: &Path, apply: impl FnOnce() -> Result<T>) -> Result<T> {
+    let _lock = Lock::acquire(root)?;
+    apply()
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -158,6 +165,20 @@ fn validate_build(root: &Path, selection: &Selection) -> Result<mosaic_project::
     Ok(resolved)
 }
 
+fn restore_build_layers(
+    root: &Path,
+    selection: &Selection,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let project = mosaic_project::open_for_edit(root, selection)?.project;
+    mosaic_project::managed_layers::restore(
+        root,
+        &project.managed_layers,
+        selection.variant.as_deref(),
+        &|| cancel.is_cancelled(),
+    )
+}
+
 impl Backend {
     /// The framework directory must contain prepared Yocto sources.
     pub fn new(framework: PathBuf, docker: PathBuf) -> Self {
@@ -240,10 +261,21 @@ impl Backend {
         options: &BuildOptions,
         kind: BuildKind,
         cancel: &CancellationToken,
+        emit: impl FnMut(BuildEvent),
+    ) -> Result<()> {
+        self.execute_using(options, kind, cancel, emit, false)
+    }
+
+    fn execute_using(
+        &self,
+        options: &BuildOptions,
+        kind: BuildKind,
+        cancel: &CancellationToken,
         mut emit: impl FnMut(BuildEvent),
+        rebuild: bool,
     ) -> Result<()> {
         let mut phase = "build";
-        let result = self.build_impl(options, kind, cancel, &mut emit, &mut phase);
+        let result = self.build_impl(options, kind, cancel, &mut emit, &mut phase, rebuild);
         if let Err(error) = &result {
             if error.is::<process::Cancelled>() || cancel.is_cancelled() {
                 emit(BuildEvent::Cancelled);
@@ -264,16 +296,7 @@ impl Backend {
         cancel: &CancellationToken,
         emit: impl FnMut(BuildEvent),
     ) -> Result<()> {
-        if cancel.is_cancelled() {
-            return self.execute(options, kind, cancel, emit);
-        }
-        ensure!(
-            options.jobs.is_none_or(|n| n > 0),
-            "jobs must be greater than zero"
-        );
-        validate_build(&options.project, &options.selection)?;
-        self.clean_selected_with_options(options, cancel)?;
-        self.execute(options, kind, cancel, emit)
+        self.execute_using(options, kind, cancel, emit, true)
     }
 
     fn build_impl(
@@ -283,56 +306,62 @@ impl Backend {
         cancel: &CancellationToken,
         emit: &mut impl FnMut(BuildEvent),
         phase: &mut &str,
+        rebuild: bool,
     ) -> Result<()> {
-        ensure!(!cancel.is_cancelled(), "build cancelled");
+        if cancel.is_cancelled() {
+            return Err(process::Cancelled.into());
+        }
         let root = options.project.canonicalize().context("locating project")?;
-        let resolved = validate_build(&root, &options.selection)?;
-        let _lock = Lock::acquire(&root)?;
         ensure!(
             options.jobs.is_none_or(|n| n > 0),
             "jobs must be greater than zero"
         );
+        let _lock = Lock::acquire(&root)?;
+        restore_build_layers(&root, &options.selection, cancel)?;
+        let resolved = validate_build(&root, &options.selection)?;
+        self.ready()?;
+        if rebuild {
+            self.clean_resolved(&root, &options.selection, &resolved, cancel, Some(options))?;
+        }
         emit(BuildEvent::Preparing {
             targets: resolved.targets.clone(),
         });
-        self.ready()?;
+        for source in &resolved.project.managed_layers {
+            if source.layers.iter().any(|layer| {
+                layer.variants.is_empty()
+                    || options
+                        .selection
+                        .variant
+                        .as_ref()
+                        .is_some_and(|variant| layer.variants.contains(variant))
+            }) {
+                emit(BuildEvent::Log {
+                    line: format!("Using managed source {} at {}", source.url, source.commit),
+                    stderr: false,
+                });
+            }
+        }
         let storage = Storage::new(&self.framework, &root, &options.selection, &resolved)?;
         storage.require_sources()?;
         check_disk(&root)?;
         let stage = export::Stage::new(&root)?;
         let (uid, gid) = host_ids()?;
         ensure!(uid != 0, "run Mosaic as a non-root host user");
-        let image = if options.source {
-            format!(
-                "mosaic-builder-local:{}-{}",
-                mosaic_project::RELEASE,
-                config::digest(storage.framework.as_os_str().as_encoded_bytes())
-            )
-        } else {
-            options.image.clone()
-        };
-        let compose = storage.compose_file(&root, Some(stage.path()), &image, uid, gid)?;
-        let mut base = self.compose_command(&storage.framework, &compose, &root);
-        if options.source {
-            emit(BuildEvent::Progress {
-                phase: "building builder image".into(),
-                percent: None,
-            });
-            process::stream(base.arg("build").arg("builder"), emit, cancel, None)?;
-        } else if !self
-            .docker()
-            .args(["image", "inspect", &image])
-            .output()?
-            .status
-            .success()
-        {
-            emit(BuildEvent::Progress {
-                phase: "pulling builder image".into(),
-                percent: None,
-            });
-            process::stream(base.arg("pull").arg("builder"), emit, cancel, None)
-                .context("pulling builder image; use --source to build it from the framework")?;
-        }
+        let image = builder_image(options, &storage.framework);
+        let compose = storage.compose_file(
+            &root,
+            BuildFiles::Artifacts(Some(stage.path())),
+            &image,
+            uid,
+            gid,
+        )?;
+        self.ensure_builder_image(
+            self.compose_command(&storage.framework, &compose, &root),
+            &image,
+            options.source,
+            emit,
+            cancel,
+        )?;
         self.create_volumes(&storage)?;
         // Named volumes are initially root-owned. Set ownership using the builder image.
         let mut init = self.compose_command(&storage.framework, &compose, &root);
@@ -448,6 +477,35 @@ impl Backend {
         cmd
     }
 
+    fn ensure_builder_image(
+        &self,
+        mut compose: Command,
+        image: &str,
+        from_source: bool,
+        emit: &mut impl FnMut(BuildEvent),
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let (command, phase) = if from_source {
+            ("build", "building builder image")
+        } else if self
+            .docker()
+            .args(["image", "inspect", image])
+            .output()?
+            .status
+            .success()
+        {
+            return Ok(());
+        } else {
+            ("pull", "pulling builder image")
+        };
+        emit(BuildEvent::Progress {
+            phase: phase.into(),
+            percent: None,
+        });
+        process::stream(compose.args([command, "builder"]), emit, cancel, None)
+            .with_context(|| phase.to_owned())
+    }
+
     fn create_volumes(&self, storage: &Storage) -> Result<()> {
         for volume in [&storage.workspace, &storage.downloads, &storage.sstate] {
             self.checked(self.docker().args([
@@ -495,10 +553,21 @@ impl Backend {
             return Err(process::Cancelled.into());
         }
         let root = project.canonicalize()?;
-        let resolved = mosaic_project::open(&root, selection)?;
         let _lock = Lock::acquire(&root)?;
+        let resolved = mosaic_project::open_for_edit(&root, selection)?;
         self.ready()?;
-        let storage = Storage::new(&self.framework, &root, selection, &resolved)?;
+        self.clean_resolved(&root, selection, &resolved, cancel, options)
+    }
+
+    fn clean_resolved(
+        &self,
+        root: &Path,
+        selection: &Selection,
+        resolved: &mosaic_project::ResolvedProject,
+        cancel: &CancellationToken,
+        options: Option<&BuildOptions>,
+    ) -> Result<()> {
+        let storage = Storage::new(&self.framework, root, selection, resolved)?;
         let names = self.checked(
             self.docker()
                 .args(["volume", "ls", "--format", "{{.Name}}"]),
@@ -515,11 +584,7 @@ impl Backend {
             )?;
             return Ok(());
         }
-        let local_image = format!(
-            "mosaic-builder-local:{}-{}",
-            mosaic_project::RELEASE,
-            config::digest(storage.framework.as_os_str().as_encoded_bytes())
-        );
+        let local_image = local_builder_image(&storage.framework);
         let image = match options {
             Some(options) if options.source => local_image,
             Some(options) => options.image.clone(),
@@ -550,7 +615,7 @@ impl Backend {
             Profile::Dev => "dev",
             Profile::Prod => "prod",
         };
-        for target in resolved.targets {
+        for target in &resolved.targets {
             command.arg(format!("/build/tmp-{target}-{profile}"));
         }
         let result = process::stream(
@@ -612,8 +677,8 @@ impl Backend {
     /// Remove this project's selected workspace. Shared caches require explicit opt-in.
     pub fn clean(&self, project: &Path, selection: &Selection, shared_cache: bool) -> Result<()> {
         let root = project.canonicalize()?;
-        let resolved = mosaic_project::open(&root, selection)?;
         let _lock = Lock::acquire(&root)?;
+        let resolved = mosaic_project::open_for_edit(&root, selection)?;
         self.ready()?;
         let storage = Storage::new(&self.framework, &root, selection, &resolved)?;
         let names = self.checked(
@@ -630,4 +695,20 @@ impl Backend {
         }
         Ok(())
     }
+}
+
+fn builder_image(options: &BuildOptions, framework: &Path) -> String {
+    if options.source {
+        local_builder_image(framework)
+    } else {
+        options.image.clone()
+    }
+}
+
+fn local_builder_image(framework: &Path) -> String {
+    format!(
+        "mosaic-builder-local:{}-{}",
+        mosaic_project::RELEASE,
+        config::digest(framework.as_os_str().as_encoded_bytes())
+    )
 }

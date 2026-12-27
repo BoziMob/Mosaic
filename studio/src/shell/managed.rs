@@ -7,6 +7,10 @@ use studio_core::{BundleTemplate, ConfigurationChange, Core, ServiceTemplate, cu
 
 #[derive(Clone)]
 pub(super) enum Request {
+    AddExternal,
+    UpdateExternal(String),
+    RemoveExternal(String, usize),
+    RestoreExternal,
     CreateBundle,
     Adopt,
     AddService(String),
@@ -25,6 +29,8 @@ pub(super) enum Request {
 #[derive(Default)]
 pub(super) struct Managed {
     dialog: Option<Dialog>,
+    layers: super::layers::Layers,
+    blocked: bool,
 }
 
 struct Dialog {
@@ -37,6 +43,16 @@ struct Dialog {
 
 impl Managed {
     pub(super) fn open(&mut self, request: Request, core: &mut Core) {
+        if matches!(
+            request,
+            Request::AddExternal
+                | Request::UpdateExternal(_)
+                | Request::RemoveExternal(..)
+                | Request::RestoreExternal
+        ) {
+            self.layers.open(request, core);
+            return;
+        }
         if matches!(request, Request::Undo | Request::Redo) {
             core.change_configuration(if matches!(request, Request::Undo) {
                 ConfigurationChange::Undo
@@ -54,11 +70,27 @@ impl Managed {
         });
     }
 
-    pub(super) fn pending(&self) -> bool {
-        self.dialog.is_some()
+    pub(super) fn block_dirty(&mut self) {
+        self.blocked = true;
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, core: &mut Core) {
+    pub(super) fn pending(&self) -> bool {
+        self.dialog.is_some() || self.layers.pending() || self.blocked
+    }
+
+    pub(super) fn show(&mut self, ctx: &egui::Context, core: &mut Core, dirty: bool) {
+        self.layers.show(ctx, core, dirty);
+        if self.blocked {
+            let modal = egui::Modal::new(egui::Id::new("managed-dirty-draft")).show(ctx, |ui| {
+                ui.label(
+                    "Save or discard the project draft before changing managed configuration.",
+                );
+                ui.button("Close").clicked()
+            });
+            if modal.inner || modal.should_close() {
+                self.blocked = false;
+            }
+        }
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -66,6 +98,7 @@ impl Managed {
             ui.set_width((ctx.content_rect().width() - 40.0).clamp(240.0, 420.0));
             let mut valid_layer_name = true;
             let (title, action) = match &dialog.request {
+                Request::AddExternal | Request::UpdateExternal(_) | Request::RemoveExternal(..) | Request::RestoreExternal => unreachable!("layer dialog"),
                 Request::Undo | Request::Redo => {
                     unreachable!("history actions do not open dialogs")
                 }
@@ -236,6 +269,10 @@ impl Dialog {
         let name = self.name.trim().to_owned();
         let extra = self.extra.trim().to_owned();
         Some(match self.request {
+            Request::AddExternal
+            | Request::UpdateExternal(_)
+            | Request::RemoveExternal(..)
+            | Request::RestoreExternal => return None,
             Request::DiscardHistory => ConfigurationChange::DiscardHistory,
             Request::Undo => ConfigurationChange::Undo,
             Request::Redo => ConfigurationChange::Redo,
@@ -329,7 +366,7 @@ mod tests {
             let add_target = matches!(request, Request::AddTarget);
             managed.open(request, &mut studio.core);
 
-            let mut draw = |ctx: &egui::Context| managed.show(ctx, &mut studio.core);
+            let mut draw = |ctx: &egui::Context| managed.show(ctx, &mut studio.core, false);
             frame(&ctx, vec![], &mut draw);
             frame(&ctx, vec![egui::Event::Text("board".into())], &mut draw);
 

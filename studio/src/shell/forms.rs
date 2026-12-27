@@ -15,6 +15,7 @@ const PROJECT: &str = "mosaic-project.json";
 
 #[derive(Default)]
 pub(super) struct Forms {
+    pub(super) layer_request: Option<super::managed::Request>,
     session: Option<u64>,
     drafts: BTreeMap<PathBuf, Draft>,
     navigation: Option<PathBuf>,
@@ -335,6 +336,9 @@ impl Forms {
                     ui.label("Correct the JSON in advanced mode to use this form.");
                 }
             }
+        }
+        if project_form {
+            self.layer_request = super::layers::table(ui, project, draft.dirty());
         }
         ui.separator();
         ui.horizontal(|ui| {

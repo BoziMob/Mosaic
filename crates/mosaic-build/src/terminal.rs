@@ -33,7 +33,13 @@ impl Backend {
         let (uid, gid) = config::host_ids()?;
         ensure!(uid != 0, "run Mosaic as a non-root host user");
         let image = std::env::var("MOSAIC_BUILDER_IMAGE").unwrap_or_else(|_| DEFAULT_IMAGE.into());
-        let compose = storage.compose_file(&root, None, &image, uid, gid)?;
+        let compose = storage.compose_file(
+            &root,
+            crate::config::BuildFiles::Artifacts(None),
+            &image,
+            uid,
+            gid,
+        )?;
         let image = self.checked(
             self.compose_command(&storage.framework, &compose, &root)
                 .args(["config", "--images", "builder"]),

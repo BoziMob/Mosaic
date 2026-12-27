@@ -151,6 +151,31 @@ layer or add a custom target.
 **Create Custom Layer** previews the directory as you type. Enter ``board``
 to create ``layers/meta-board``. Expand **meta-board** in **Project** view
 to browse and edit the layer's files.
+
+Managed Yocto layers
+~~~~~~~~~~~~~~~~~~~~
+
+Open **Managed Layers** in **Project Settings**, or choose **Import External Layer**
+from the Explorer menu. Search the OpenEmbedded Layer Index and choose a layer.
+Studio preselects the branch mapped to the project's Yocto release. The
+**Branch** dropdown lists the repository's current branches. Choose a branch
+if the Index has no match, and specify the repository subdirectory when the
+layer is nested. Studio validates this configuration with BitBake before adding it.
+
+Choose **Whole project** or select specific variants. Leave **Add required
+dependencies** checked to include missing dependencies in the review. Studio
+reuses providers already enabled for the selected builds. Confirm the review to
+register the layers together. Discovery uses ``curl`` and checkouts use Git.
+
+Use **Check for updates** in **Managed Layers** to review a newer commit.
+The review shows which layers and variants use that repository. Apply the update
+to save the new pin, or use managed change undo to return to the previous
+revision. Use **Restore Missing Layers** if a pinned checkout is missing. Store product
+overrides in a project-owned layer.
+
+Bundles and files
+~~~~~~~~~~~~~~~~~
+
 For an existing bundle, open its context menu to add a service with a supplied
 systemd unit, regenerate its manifest, rename or remove it. Service context
 menus provide rename and removal. Renaming updates shared references, and

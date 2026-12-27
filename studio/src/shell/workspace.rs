@@ -232,8 +232,17 @@ impl Studio {
         {
             open_tab(workspace, &path);
         }
-        if let Some(request) = self.explorer.take_request() {
-            self.managed.open(request, &mut self.core);
+        if let Some(request) = self
+            .forms
+            .layer_request
+            .take()
+            .or_else(|| self.explorer.take_request())
+        {
+            if self.forms.is_dirty(Path::new(PROJECT_FILE)) {
+                self.managed.block_dirty();
+            } else {
+                self.managed.open(request, &mut self.core);
+            }
             ctx.request_repaint();
         }
         if let Some(change) = file_change {

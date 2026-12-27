@@ -1,0 +1,146 @@
+//! Background catalog and managed layer planning for Studio.
+use crate::Core;
+use anyhow::Result;
+pub use mosaic_build::CancellationToken;
+pub use mosaic_project::managed_layers::{
+    ManagedSource,
+    index::{Candidate, Catalog, Plan},
+};
+use mosaic_project::{Selection, managed_layers::index};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, mpsc::Receiver},
+};
+
+pub enum LayerRequest {
+    Add {
+        name: String,
+        branch: Option<String>,
+        subdir: Option<String>,
+        variants: Vec<String>,
+        dependencies: bool,
+    },
+    Update {
+        url: String,
+        dependencies: bool,
+    },
+}
+
+impl Core {
+    pub fn layer_branches(
+        &self,
+        url: String,
+        cancel: CancellationToken,
+    ) -> Receiver<Result<Vec<String>, String>> {
+        self.run_file_task(move |files| {
+            mosaic_project::managed_layers::branches(files.root(), &url, &|| cancel.is_cancelled())
+        })
+    }
+
+    pub fn layer_catalog(
+        &self,
+        cancel: CancellationToken,
+    ) -> Receiver<Result<Arc<Catalog>, String>> {
+        self.run_file_task(move |_| {
+            let backend = mosaic_build::Backend::discover()?;
+            let release = mosaic_build::yocto_series(backend.framework())?;
+            Ok(Arc::new(Catalog::load(&release, &|| {
+                cancel.is_cancelled()
+            })?))
+        })
+    }
+
+    pub fn preview_layer(
+        &self,
+        catalog: Arc<Catalog>,
+        request: LayerRequest,
+        cancel: CancellationToken,
+    ) -> Receiver<Result<Plan, String>> {
+        let sources = self
+            .state
+            .project
+            .as_ref()
+            .map(|p| p.managed_layers.clone())
+            .unwrap_or_default();
+        let variants = self
+            .state
+            .project
+            .as_ref()
+            .map(|p| p.variants.clone())
+            .unwrap_or_default();
+        self.run_file_task(move |files| {
+            let root = files.root();
+            let updating = match &request {
+                LayerRequest::Update { url, .. } => Some(url.as_str()),
+                _ => None,
+            };
+            let mut providers = BTreeMap::new();
+            for variant in std::iter::once(String::new()).chain(variants) {
+                let selection = Selection {
+                    variant: (!variant.is_empty()).then_some(variant.clone()),
+                    ..Default::default()
+                };
+                let resolved = mosaic_project::open_for_edit(root, &selection)?;
+                let mut collections = Vec::new();
+                for layer in &resolved.project.layers {
+                    collections.extend(index::collections(&root.join(layer))?);
+                }
+                for source in &sources {
+                    if updating == Some(source.url.as_str()) {
+                        continue;
+                    }
+                    let checkout = mosaic_project::managed_layers::checkout_path(
+                        root,
+                        &source.url,
+                        &source.commit,
+                    );
+                    for layer in &source.layers {
+                        if layer.variants.is_empty() || layer.variants.contains(&variant) {
+                            let path = checkout.join(&layer.subdir);
+                            if path.join("conf/layer.conf").is_file() {
+                                collections.extend(index::collections(&path)?);
+                            }
+                        }
+                    }
+                }
+                if let Some(framework) = files.framework_root() {
+                    for path in mosaic_build::framework_layer_paths(framework)? {
+                        if path.join("conf/layer.conf").is_file() {
+                            collections.extend(index::collections(&path)?);
+                        }
+                    }
+                }
+                providers.insert(variant, collections);
+            }
+            match request {
+                LayerRequest::Add {
+                    name,
+                    branch,
+                    subdir,
+                    variants,
+                    dependencies,
+                } => index::prepare_add_with_subdir(
+                    root,
+                    &catalog,
+                    &sources,
+                    &providers,
+                    &name,
+                    branch.as_deref(),
+                    subdir.as_deref(),
+                    &variants,
+                    dependencies,
+                    &|| cancel.is_cancelled(),
+                ),
+                LayerRequest::Update { url, dependencies } => index::prepare_update(
+                    root,
+                    &catalog,
+                    &sources,
+                    &providers,
+                    &url,
+                    dependencies,
+                    &|| cancel.is_cancelled(),
+                ),
+            }
+        })
+    }
+}

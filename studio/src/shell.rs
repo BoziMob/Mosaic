@@ -242,6 +242,10 @@ impl Studio {
         {
             return;
         }
+        if command == Command::LaunchQemu {
+            self.devices.launch_qemu(&mut self.core);
+            return;
+        }
         if matches!(command, Command::ResetPreferences | Command::ClearRecents) {
             self.open_settings(Some(command));
             return;
@@ -843,6 +847,7 @@ impl eframe::App for Studio {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.devices.shutdown();
         self.terminals.shutdown();
         self.core.shutdown();
     }

@@ -1842,7 +1842,7 @@ fn settings_devices_is_searchable_without_opening_the_tools_dialog() {
     });
     text_position(&output, "Refresh Discovery");
     text_position(&output, "Launch QEMU");
-    text_position(&output, "Device Actions");
+    text_position(&output, "Connection");
     assert!(!studio.availability(Command::LaunchQemu).is_enabled());
     assert!(!studio.devices.is_open());
     assert!(studio.settings_active());

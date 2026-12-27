@@ -1992,6 +1992,7 @@ name = "mosaic-build"
 version = "0.4.0"
 dependencies = [
  "anyhow",
+ "mosaic-manifest",
  "mosaic-project",
  "serde",
  "serde_json",

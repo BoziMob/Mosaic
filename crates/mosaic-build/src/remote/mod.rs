@@ -1,4 +1,10 @@
 //! Remote builds use the existing local backend on a trusted Linux server.
+mod client;
+mod manifest;
+pub mod server;
+
+pub use client::{RemoteClient, RemoteServerError, new_id, project_id};
+pub use manifest::input_manifest;
 
 use crate::{BuildEvent, BuildKind};
 use anyhow::{Result, ensure};
@@ -40,6 +46,7 @@ pub enum RemoteAction {
     Rebuild,
     CleanSelected,
     CleanProject,
+    ValidateLayers,
 }
 
 impl RemoteAction {
@@ -103,13 +110,18 @@ pub struct InputManifest {
     pub entries: Vec<InputEntry>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Preflight,
     Prepare {
         request: JobRequest,
         manifest: InputManifest,
+    },
+    PrepareValidation {
+        request: JobRequest,
+        manifest: InputManifest,
+        sources: Vec<mosaic_project::managed_layers::ManagedSource>,
     },
     Submit {
         job: JobId,
@@ -128,6 +140,14 @@ pub enum Request {
     DeleteArtifacts {
         job: JobId,
     },
+}
+
+/// Every SSH request identifies the release that produced its protocol.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RpcRequest {
+    pub release: String,
+    #[serde(flatten)]
+    pub request: Request,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

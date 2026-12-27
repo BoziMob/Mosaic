@@ -137,6 +137,7 @@ impl BuildOptions {
 pub struct Backend {
     framework: PathBuf,
     docker: PathBuf,
+    remote_job: Option<String>,
 }
 
 fn validate_build(root: &Path, selection: &Selection) -> Result<mosaic_project::ResolvedProject> {
@@ -183,7 +184,11 @@ fn restore_build_layers(
 impl Backend {
     /// The framework directory must contain prepared Yocto sources.
     pub fn new(framework: PathBuf, docker: PathBuf) -> Self {
-        Self { framework, docker }
+        Self {
+            framework,
+            docker,
+            remote_job: None,
+        }
     }
 
     pub fn discover() -> Result<Self> {
@@ -370,21 +375,10 @@ impl Backend {
             "mosaic-init-{}",
             config::digest(stage.path().as_os_str().as_encoded_bytes())
         );
-        init.args([
-            "run",
-            "-T",
-            "--rm",
-            "--no-deps",
-            "--name",
-            &init_name,
-            "--user",
-            "0",
-            "--entrypoint",
-            "/bin/sh",
-            "builder",
-            "-c",
-        ])
-        .arg(config::init_script(uid, gid));
+        init.args(["run", "-T", "--rm", "--no-deps", "--name", &init_name]);
+        self.label_remote_container(&mut init);
+        init.args(["--user", "0", "--entrypoint", "/bin/sh", "builder", "-c"])
+            .arg(config::init_script(uid, gid));
         let initialized =
             process::stream(&mut init, emit, cancel, Some((&self.docker, &init_name)));
         if initialized.is_err() {
@@ -396,7 +390,9 @@ impl Backend {
             "mosaic-job-{}",
             config::digest(stage.path().as_os_str().as_encoded_bytes())
         );
-        run.args(["run", "-T", "--rm", "--no-deps", "--name", &name, "builder"]);
+        run.args(["run", "-T", "--rm", "--no-deps", "--name", &name]);
+        self.label_remote_container(&mut run);
+        run.arg("builder");
         if kind != BuildKind::Image {
             run.args(["--kind", kind.argument()]);
         }
@@ -453,6 +449,12 @@ impl Backend {
             targets: resolved.targets,
         });
         Ok(())
+    }
+
+    fn label_remote_container(&self, command: &mut Command) {
+        if let Some(label) = &self.remote_job {
+            command.args(["--label", label]);
+        }
     }
 
     fn compose_command(
@@ -606,10 +608,10 @@ impl Backend {
             config::digest(marker.path().as_os_str().as_encoded_bytes())
         );
         let mut command = self.docker();
+        command.args(["run", "--rm", "--name", &name]);
+        self.label_remote_container(&mut command);
         command
-            .args([
-                "run", "--rm", "--name", &name, "--pull", "never", "--user", "0", "-v",
-            ])
+            .args(["--pull", "never", "--user", "0", "-v"])
             .arg(format!("{}:/build", storage.workspace))
             .args(["--entrypoint", "/bin/rm", &image, "-rf", "--"]);
         let profile = match selection.profile {

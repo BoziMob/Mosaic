@@ -295,16 +295,19 @@ impl Studio {
                     });
                     ui.add_space(10.0);
                 }
-                for (section, message) in [
-                    (Section::Editor, "Source tabs use a monospaced font and manual saving."),
-                    (Section::Devices, "Use Tools → Devices to discover Mosaic devices and launch QEMU."),
-                ] {
-                    if visible(section, &format!("{} {}", section.title(), message).to_lowercase()) {
-                        matched = true;
-                        ui.heading(section.title());
-                        ui.weak(message);
-                        ui.add_space(10.0);
+                if visible(Section::Editor, "editor source tabs monospaced font manual saving") {
+                    matched = true;
+                    ui.heading("Editor");
+                    ui.weak("Source tabs use a monospaced font and manual saving.");
+                    ui.add_space(10.0);
+                }
+                if visible(Section::Devices, "devices discovery discover mounted root filesystem refresh mosaic os version launch qemu virtual machine connect deploy app service control live logs terminal monitor debug flash image") {
+                    matched = true;
+                    ui.heading("Devices");
+                    if let Some(command) = self.show_device_controls(ui) {
+                        chosen = Some(command);
                     }
+                    ui.add_space(10.0);
                 }
                 if !matched {
                     ui.weak("No matching settings.");
@@ -320,6 +323,7 @@ impl Studio {
             self.core.set_build_settings(build);
         }
         if let Some(command) = chosen {
+            // QEMU status is already visible here, so keep Settings open when launching.
             self.core.execute(command);
         }
         self.settings = Some(settings);

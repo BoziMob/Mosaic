@@ -4,11 +4,12 @@ mod export;
 mod framework;
 mod layer_validation;
 mod process;
+pub mod remote;
 mod terminal;
 
 use anyhow::{Context, Result, ensure};
 use mosaic_project::{Profile, Selection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -30,7 +31,7 @@ pub fn with_project_build_lock<T>(root: &Path, apply: impl FnOnce() -> Result<T>
     apply()
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BuildEvent {
     Preparing { targets: Vec<String> },

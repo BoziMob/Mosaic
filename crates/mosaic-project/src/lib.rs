@@ -91,7 +91,7 @@ impl FromStr for Profile {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
     pub variant: Option<String>,
     pub profile: Profile,

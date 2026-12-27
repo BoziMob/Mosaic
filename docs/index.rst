@@ -33,6 +33,7 @@ See :doc:`applications` for the toolkit and display integration contract.
    building
    projects
    studio
+   device-management
    remote-builds
    applications
    notifications

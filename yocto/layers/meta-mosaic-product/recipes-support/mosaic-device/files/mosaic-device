@@ -1,0 +1,394 @@
+#!/usr/bin/python3
+"""Development only Mosaic device management over an authenticated SSH session."""
+
+import binascii
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+REGISTRY = Path("/etc/mosaic/device.d")
+APPLICATIONS = Path("/usr/share/mosaic/apps")
+STATE = Path("/var/lib/mosaic-device")
+OS_RELEASE = Path("/etc/os-release")
+MACHINE_ID = Path("/etc/machine-id")
+PROC = Path("/proc")
+TRUST_UID = 0
+TRUST_ROOT = Path("/")
+EXECUTABLE_DIRS = (Path("/usr/bin"), Path("/usr/libexec/mosaic-apps"))
+MAX_ARTIFACT = 64 * 1024 * 1024
+MAX_REQUEST = ((MAX_ARTIFACT + 2) // 3) * 4 + 4096
+ID_PATTERN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}\Z")
+UNIT_PATTERN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\.service\Z")
+RESERVED_UNITS = ("mosaic-", "systemd-", "dbus", "ssh", "seatd", "getty", "user-")
+ELF_MAGIC = b"\x7fELF"
+
+
+def checked_id(value):
+    if not isinstance(value, str) or not ID_PATTERN.fullmatch(value):
+        raise ValueError("Invalid component ID")
+    return value
+
+
+def trusted_path(path, directory=False):
+    """Reject symlinks and writable or non-root-owned deployment paths."""
+    if not path.is_absolute() or ".." in path.parts or not path.is_relative_to(TRUST_ROOT):
+        raise ValueError("Expected an absolute path without parent traversal")
+    parts = [path]
+    while parts[-1] != TRUST_ROOT:
+        parts.append(parts[-1].parent)
+    for part in reversed(parts):
+        info = part.lstat()
+        if info.st_uid != TRUST_UID or info.st_mode & 0o022:
+            raise ValueError("Untrusted path ownership or permissions")
+        if part != path or directory:
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError("Expected a trusted directory")
+        elif not stat.S_ISREG(info.st_mode):
+            raise ValueError("Expected a trusted regular file")
+
+
+def read_json(path):
+    trusted_path(path)
+    with path.open(encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def identity():
+    values = {}
+    for line in OS_RELEASE.read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.startswith("#"):
+            key, value = line.split("=", 1)
+            if key not in ("ID", "VERSION_ID"):
+                continue
+            parsed = shlex.split(value)
+            if len(parsed) == 1:
+                values[key] = parsed[0]
+    device_id = MACHINE_ID.read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{32}", device_id) or device_id == "0" * 32:
+        raise ValueError("A persistent, unique machine ID is required")
+    version = values.get("VERSION_ID")
+    if values.get("ID") != "mosaic" or not version or version == "development":
+        raise ValueError("A versioned Mosaic image is required")
+    return dict(device_id=device_id, hostname=os.uname().nodename,
+                framework_version=version, protocol_version=1, profile="dev")
+
+
+def verify(request):
+    current = identity()
+    if request.get("expected_device_id") != current["device_id"]:
+        raise ValueError("Device identity changed or was not provided")
+    if request.get("expected_framework_version") != current["framework_version"]:
+        raise ValueError("Framework version changed or was not provided")
+    return current
+
+
+def registrations():
+    result = {}
+    if not REGISTRY.exists():
+        return result
+    trusted_path(REGISTRY, directory=True)
+    for path in sorted(REGISTRY.glob("*.json")):
+        item = read_json(path)
+        ident = checked_id(item.get("id"))
+        if path.name != ident + ".json" or ident in result:
+            raise ValueError("Registration filename must match its unique ID")
+        if item.get("kind") not in ("application", "service"):
+            raise ValueError("Invalid registered component kind")
+        if not isinstance(item.get("version"), str) or not item["version"].strip():
+            raise ValueError("Registered component version is required")
+        target = Path(item.get("path", ""))
+        if not any(target.parent == base or base in target.parents for base in EXECUTABLE_DIRS):
+            raise ValueError("Registered executable must be under an approved directory")
+        trusted_path(target)
+        if not target.stat().st_mode & 0o111:
+            raise ValueError("Registered target is not executable")
+        if target.stat().st_mode & (stat.S_ISUID | stat.S_ISGID):
+            raise ValueError("Registered target must not have special permission bits")
+        if item["kind"] == "service":
+            unit = item.get("unit")
+            if not isinstance(unit, str) or not UNIT_PATTERN.fullmatch(unit):
+                raise ValueError("Registered service requires a valid product service unit")
+            if unit.startswith(RESERVED_UNITS) and not unit.startswith("mosaic-service-"):
+                raise ValueError("System and Mosaic session units cannot be registered")
+        elif item.get("unit") is not None:
+            raise ValueError("Applications cannot register a systemd unit")
+        item["path"] = target
+        result[ident] = item
+    return result
+
+
+def prepare_state():
+    if not STATE.exists():
+        trusted_path(STATE.parent, directory=True)
+        STATE.mkdir(mode=0o700)
+    trusted_path(STATE, directory=True)
+
+
+def component_state(ident):
+    path = STATE / (ident + ".json")
+    return read_json(path) if path.exists() else {}
+
+
+def inventory():
+    registered = registrations()
+    items = {}
+    if APPLICATIONS.exists():
+        trusted_path(APPLICATIONS, directory=True)
+        for path in sorted(APPLICATIONS.glob("*/info.json")):
+            metadata = read_json(path)
+            ident = checked_id(metadata.get("id"))
+            if ident in items:
+                raise ValueError("Duplicate application ID")
+            items[ident] = dict(id=ident, kind="application", version=metadata.get("version", ""),
+                                unit=None, actions=[])
+    for ident, item in registered.items():
+        if ident in items and item["kind"] != "application":
+            raise ValueError("Service ID conflicts with an application")
+        state = component_state(ident)
+        actions = ["deploy"]
+        if item["kind"] == "service":
+            actions.extend(["start", "stop", "restart"])
+        if state.get("backup_version"):
+            actions.append("rollback")
+        items[ident] = dict(id=ident, kind=item["kind"],
+                            version=state.get("version", item["version"]),
+                            unit=item.get("unit"), actions=actions)
+    return {"items": [items[key] for key in sorted(items)]}
+
+
+def cpu_sample():
+    values = (PROC / "stat").read_text(encoding="ascii").splitlines()[0].split()
+    if values[0] != "cpu" or len(values) < 5:
+        raise ValueError("Cannot read CPU counters")
+    counters = [int(value) for value in values[1:9]]
+    return sum(counters), counters[3] + (counters[4] if len(counters) > 4 else 0)
+
+
+def metrics():
+    total1, idle1 = cpu_sample()
+    time.sleep(0.1)
+    total2, idle2 = cpu_sample()
+    elapsed = total2 - total1
+    cpu = 100.0 * (1 - (idle2 - idle1) / elapsed) if elapsed > 0 else 0.0
+    memory = {}
+    for line in (PROC / "meminfo").read_text(encoding="ascii").splitlines():
+        fields = line.split()
+        if fields[0] in ("MemTotal:", "MemAvailable:"):
+            memory[fields[0]] = int(fields[1]) * 1024
+    storage = os.statvfs("/")
+    return dict(cpu_percent=round(max(0, min(100, cpu)), 1),
+                memory_total_bytes=memory["MemTotal:"],
+                memory_available_bytes=memory["MemAvailable:"],
+                storage_total_bytes=storage.f_blocks * storage.f_frsize,
+                storage_available_bytes=storage.f_bavail * storage.f_frsize)
+
+
+def systemctl(*args):
+    result = subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "Systemd operation failed")
+    return result.stdout.strip()
+
+
+def lifecycle(command, ident):
+    item = registrations().get(ident)
+    if not item or item["kind"] != "service":
+        raise ValueError("Only registered services support lifecycle operations")
+    systemctl(command, item["unit"])
+    state = systemctl("show", "--property=ActiveState", "--value", item["unit"])
+    return dict(id=ident, state=state)
+
+
+def atomic_write(path, data, mode):
+    fd, name = tempfile.mkstemp(prefix=".mosaic-device-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fchmod(stream.fileno(), mode)
+            os.fsync(stream.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def elf_signature(data):
+    if len(data) < 52 or data[:4] != ELF_MAGIC or data[4] not in (1, 2) or data[5] not in (1, 2):
+        raise ValueError("Deployment requires an ELF executable")
+    byte_order = "little" if data[5] == 1 else "big"
+    if data[6] != 1 or int.from_bytes(data[20:24], byte_order) != 1:
+        raise ValueError("Invalid ELF version")
+    if int.from_bytes(data[16:18], byte_order) not in (2, 3):
+        raise ValueError("Deployment requires an executable or shared-object ELF")
+    if data[4] == 1:
+        offset = int.from_bytes(data[28:32], byte_order)
+        flags = data[36:40]
+        size = int.from_bytes(data[42:44], byte_order)
+        count = int.from_bytes(data[44:46], byte_order)
+        minimum = 32
+    else:
+        if len(data) < 64:
+            raise ValueError("Truncated ELF header")
+        offset = int.from_bytes(data[32:40], byte_order)
+        flags = data[48:52]
+        size = int.from_bytes(data[54:56], byte_order)
+        count = int.from_bytes(data[56:58], byte_order)
+        minimum = 56
+    if not offset or size < minimum or not count or offset + size * count > len(data):
+        raise ValueError("Invalid ELF program header table")
+    if not any(int.from_bytes(data[pos:pos + 4], byte_order) == 1
+               for pos in range(offset, offset + size * count, size)):
+        raise ValueError("ELF has no loadable segment")
+    return data[4:6], data[18:20], flags
+
+
+def replace_artifact(command, ident, request):
+    item = registrations().get(ident)
+    if not item:
+        raise ValueError("Component is not registered for deployment")
+    prepare_state()
+    lock_path = STATE / ".lock"
+    if lock_path.exists():
+        trusted_path(lock_path)
+    with lock_path.open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        target = item["path"]
+        trusted_path(target)
+        if target.stat().st_size > MAX_ARTIFACT:
+            raise ValueError("Installed executable exceeds the deployment limit")
+        current = target.read_bytes()
+        state = component_state(ident)
+        version = state.get("version", item["version"])
+        if command == "deploy":
+            if request.get("framework_version") != identity()["framework_version"]:
+                raise ValueError("Artifact framework version does not match the device")
+            new_version = request.get("version")
+            if not isinstance(new_version, str) or not new_version.strip() or len(new_version) > 128:
+                raise ValueError("A component version is required")
+            encoded = request.get("content_base64")
+            if not isinstance(encoded, str) or len(encoded) > (MAX_ARTIFACT + 2) // 3 * 4:
+                raise ValueError("Artifact is missing or exceeds 64 MiB")
+            data = binascii.a2b_base64(encoded, strict_mode=True)
+            if len(data) > MAX_ARTIFACT or hashlib.sha256(data).hexdigest() != request.get("sha256"):
+                raise ValueError("Artifact size or SHA-256 validation failed")
+        else:
+            digest = state.get("backup_sha256", "")
+            if not state.get("backup_version") or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("No rollback is available")
+            data = read_backup(STATE / (ident + "." + digest + ".backup"))
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError("Rollback checksum validation failed")
+            new_version = state["backup_version"]
+        if elf_signature(data) != elf_signature(current):
+            raise ValueError("Artifact architecture does not match the installed executable")
+        mode = stat.S_IMODE(target.stat().st_mode)
+        # Keep the previous executable for one rollback, including after a rollback.
+        digest = hashlib.sha256(current).hexdigest()
+        backup = STATE / (ident + "." + digest + ".backup")
+        atomic_write(backup, current, 0o600)
+        atomic_write(target, data, mode)
+        new_state = json.dumps(dict(version=new_version, backup_version=version,
+                                    backup_sha256=digest)).encode()
+        try:
+            atomic_write(STATE / (ident + ".json"), new_state, 0o600)
+        except OSError:
+            atomic_write(target, current, mode)
+            raise
+        old_digest = state.get("backup_sha256", "")
+        if re.fullmatch(r"[0-9a-f]{64}", old_digest) and old_digest != digest:
+            try:
+                (STATE / (ident + "." + old_digest + ".backup")).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return dict(id=ident, version=new_version)
+
+
+def read_backup(path):
+    trusted_path(path)
+    if path.stat().st_size > MAX_ARTIFACT:
+        raise ValueError("Rollback exceeds the deployment limit")
+    return path.read_bytes()
+
+
+def read_request(streaming):
+    if streaming:
+        # Avoid buffering terminal input before handing the descriptor to the shell.
+        line = bytearray()
+        while len(line) <= 4096:
+            byte = os.read(0, 1)
+            if not byte or byte == b"\n":
+                break
+            line.extend(byte)
+    else:
+        line = sys.stdin.buffer.readline(MAX_REQUEST + 1)
+        if len(line) > MAX_REQUEST:
+            raise ValueError("Request exceeds the size limit")
+    request = json.loads(line)
+    if not isinstance(request, dict):
+        raise ValueError("Expected a JSON object")
+    return request
+
+
+def stream_command(mode, request):
+    if request.get("command") != mode:
+        raise ValueError("Streaming command does not match its request")
+    verify(request)
+    if mode == "terminal":
+        os.execv("/bin/sh", ["/bin/sh", "-l"])
+    args = ["journalctl", "-f", "-n", "100", "-o", "short-iso", "--no-pager"]
+    if request.get("id") is not None:
+        ident = checked_id(request["id"])
+        item = registrations().get(ident)
+        if item and item["kind"] == "service":
+            unit = item["unit"]
+        elif any(entry["id"] == ident and entry["kind"] == "application"
+                 for entry in inventory()["items"]):
+            unit = "mosaic-shell.service"
+        else:
+            raise ValueError("Unknown component ID")
+        args.extend(["-u", unit])
+    os.execvp(args[0], args)
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) == 2 else None
+    if len(sys.argv) > 2 or mode not in (None, "logs", "terminal"):
+        raise ValueError("Usage: mosaic-device [logs|terminal]")
+    request = read_request(mode is not None)
+    if mode:
+        stream_command(mode, request)
+        return
+    command = request.get("command")
+    if command == "identity":
+        result = identity()
+    else:
+        verify(request)
+        if command == "inventory":
+            result = inventory()
+        elif command == "metrics":
+            result = metrics()
+        elif command in ("start", "stop", "restart"):
+            result = lifecycle(command, checked_id(request.get("id")))
+        elif command in ("deploy", "rollback"):
+            result = replace_artifact(command, checked_id(request.get("id")), request)
+        else:
+            raise ValueError("Unsupported command")
+    print(json.dumps(dict(ok=True, result=result), separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(json.dumps(dict(ok=False, error=str(error)), separators=(",", ":")), flush=True)
+        sys.exit(1)

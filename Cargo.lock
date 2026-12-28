@@ -2012,6 +2012,7 @@ dependencies = [
  "mosaic-project",
  "mosaic-yocto",
  "serde_json",
+ "signal-hook",
  "tempfile",
 ]
 

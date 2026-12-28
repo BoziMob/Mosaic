@@ -85,7 +85,7 @@ fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Op
     } else {
         None
     };
-    let (mut workspace, warning) = match Workspace::load(&root) {
+    let (mut workspace, mut warning) = match Workspace::load(&root) {
         Ok(workspace) => (workspace, None),
         Err(error) => (
             Workspace::default(),
@@ -148,6 +148,20 @@ fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Op
         }
         let text = std::fs::read_to_string(manifest.manifest_path())?;
         manifest_text.insert(path.clone(), text);
+        let git_source = match mosaic_project::operations::git_bundle_source(&root, manifest.id()) {
+            Ok(source) => source,
+            Err(error) => {
+                let warnings = warning.get_or_insert_with(String::new);
+                if !warnings.is_empty() {
+                    warnings.push('\n');
+                }
+                warnings.push_str(&format!(
+                    "Reading Git provenance for {}: {error:#}",
+                    manifest.id()
+                ));
+                None
+            }
+        };
         bundles.push(Bundle {
             id: manifest.id().into(),
             name: manifest.name().into(),
@@ -157,6 +171,7 @@ fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Op
             include_in_prod: manifest.include_in_prod(),
             enabled: manifest.enabled(),
             selected: resolved.bundles.iter().any(|id| id == manifest.id()),
+            git_source,
         });
     }
     let framework = mosaic_build::Backend::discover()
@@ -261,6 +276,11 @@ impl StorePath {
     }
 }
 
+pub(crate) enum Event {
+    GitBundleProgress(String),
+    Finished(Box<Result<Outcome>>),
+}
+
 pub(crate) enum Outcome {
     Loaded(
         Preferences,
@@ -295,6 +315,7 @@ pub(crate) enum Outcome {
     },
     Recents(Vec<RecentProject>),
     FilesChanged,
+    GitBundleCancelled,
     ConfigurationHistoryDiscarded,
     ConfigurationChanged(
         Box<ProjectSession>,

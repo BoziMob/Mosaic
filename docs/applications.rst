@@ -11,6 +11,9 @@ To add an application:
 3. Add the CMake installation rules shown below, then build your chosen image
    using the commands in :doc:`building`.
 
+If the application is already a compatible bundle in a Git repository, use
+:ref:`git-bundles` to bring its manifest and source into your project.
+
 Build selection uses the manifest:
 
 - ``enabled``: enable or exclude the bundle in both profiles.

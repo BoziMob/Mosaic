@@ -47,13 +47,13 @@ def trusted_path(path, directory=False):
         parts.append(parts[-1].parent)
     for part in reversed(parts):
         info = part.lstat()
-        if info.st_uid != TRUST_UID or info.st_mode & 0o022:
-            raise ValueError("Untrusted path ownership or permissions")
         if part != path or directory:
             if not stat.S_ISDIR(info.st_mode):
                 raise ValueError("Expected a trusted directory")
         elif not stat.S_ISREG(info.st_mode):
             raise ValueError("Expected a trusted regular file")
+        if info.st_uid != TRUST_UID or info.st_mode & 0o022:
+            raise ValueError("Untrusted path ownership or permissions")
 
 
 def read_json(path):

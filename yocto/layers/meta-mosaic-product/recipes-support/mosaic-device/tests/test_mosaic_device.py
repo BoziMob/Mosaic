@@ -7,6 +7,7 @@ from importlib.util import module_from_spec, spec_from_loader
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -141,8 +142,19 @@ class DeviceTests(unittest.TestCase):
         other.write_bytes(self.original)
         other.chmod(0o755)
         self.target.symlink_to(other)
-        with self.assertRaisesRegex(ValueError, "regular file"):
-            DEVICE.inventory()
+        original_lstat = Path.lstat
+
+        def linux_lstat(path):
+            info = original_lstat(path)
+            if path == self.target:
+                fields = list(info)
+                fields[0] = stat.S_IFLNK | 0o777
+                return os.stat_result(fields)
+            return info
+
+        with patch.object(Path, "lstat", linux_lstat):
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                DEVICE.inventory()
         self.target.unlink()
         self.target.write_bytes(self.original)
         self.target.chmod(0o755)

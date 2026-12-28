@@ -246,6 +246,29 @@ fn clean_updates_reuse_the_source_path_and_refuse_local_changes() {
     let path = root.join("apps/telemetry");
     let old_source = fs::read(path.join("app/source.cpp")).unwrap();
     let original_provenance = fs::read(path.join("mosaic-git.json")).unwrap();
+    let provenance = std::str::from_utf8(&original_provenance).unwrap();
+    let canonical_repo = repo.canonicalize().unwrap();
+    let repo_path = canonical_repo.to_str().unwrap();
+    for edited in [
+        provenance.replace(repo_path, &format!("file://{repo_path}")),
+        provenance.replace("monorepo/telemetry", "monorepo/unrelated"),
+        provenance.replace(&original_hash, &updated_hash),
+        provenance.replace("\"HEAD\"", "\"main\""),
+        format!("{provenance}\n"),
+    ] {
+        assert_ne!(edited, provenance);
+        write(&path, "mosaic-git.json", &edited);
+        let error = import_git_bundle(&root, &update, &|| false, &|message| {
+            panic!("update made progress with edited provenance: {message}");
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("local changes"), "{error:#}");
+        assert_eq!(
+            fs::read_to_string(path.join("mosaic-git.json")).unwrap(),
+            edited
+        );
+    }
+    write(&path, "mosaic-git.json", &original_provenance);
     let check_dirty = || {
         let error = import_git_bundle(&root, &update, &|| false, &|_| {}).unwrap_err();
         assert!(format!("{error:#}").contains("local changes"), "{error:#}");

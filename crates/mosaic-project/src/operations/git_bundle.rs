@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fmt, fs,
     io::ErrorKind,
@@ -143,15 +144,15 @@ pub fn import_git_bundle(
             "bundle destination already exists: apps/{id}"
         ),
     }
-    let snapshot_sha256 = hex(&tree_digest(&staged, None, &check)?);
-    let source = GitBundleSource {
+    let mut source = GitBundleSource {
         schema_version: 1,
         url,
         revision: request.revision.clone(),
         path,
         commit,
-        snapshot_sha256,
+        snapshot_sha256: String::new(),
     };
+    source.snapshot_sha256 = snapshot_checksum(&source, tree_digest(&staged, None, &check)?)?;
     fs::write(staged.join(SOURCE_FILE), files::json_bytes(&source)?)?;
     let staged_digest = tree_digest(&staged, None, &check)?;
     progress("Installing the validated Git bundle");
@@ -254,10 +255,6 @@ fn prepare_update(
     let destination = bundle_path(id)?;
     let (source, metadata) = read_source(root, &destination)?
         .with_context(|| format!("bundle {id:?} has no Git import provenance"))?;
-    ensure!(
-        source.url == url,
-        "use the recorded Git repository URL to update bundle {id:?}"
-    );
     let path = files::safe_path(root, &destination)?;
     let dirty = || format!("bundle {id:?} has local changes");
     // Capture the full tree first so any changes after checking the pristine
@@ -265,8 +262,14 @@ fn prepare_update(
     let digest = tree_digest(&path, None, check).with_context(dirty)?;
     let snapshot = tree_digest(&path, Some(SOURCE_FILE), check).with_context(dirty)?;
     ensure!(
-        hex(&snapshot) == source.snapshot_sha256 && fs::read(path.join(SOURCE_FILE))? == metadata,
+        snapshot_checksum(&source, snapshot)? == source.snapshot_sha256
+            && files::json_bytes(&source)? == metadata
+            && fs::read(path.join(SOURCE_FILE))? == metadata,
         "bundle {id:?} has local changes, restore the imported files before updating"
+    );
+    ensure!(
+        source.url == url,
+        "use the recorded Git repository URL to update bundle {id:?}"
     );
     Ok(PreviousBundle {
         source,
@@ -275,13 +278,18 @@ fn prepare_update(
     })
 }
 
-fn hex(digest: &[u8; 32]) -> String {
+fn snapshot_checksum(source: &GitBundleSource, tree: [u8; 32]) -> Result<String> {
     use std::fmt::Write;
+    let mut provenance = source.clone();
+    provenance.snapshot_sha256.clear();
+    let mut hash = Sha256::new();
+    hash.update(tree);
+    hash.update(serde_json::to_vec(&provenance)?);
     let mut encoded = String::with_capacity(64);
-    for byte in digest {
+    for byte in hash.finalize() {
         write!(encoded, "{byte:02x}").unwrap();
     }
-    encoded
+    Ok(encoded)
 }
 
 /// Tidy directories created for an unsuccessful import. Existing directories,

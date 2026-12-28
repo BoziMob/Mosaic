@@ -166,20 +166,25 @@ bundle explicitly.
 
 The update uses the recorded repository and directory. Pass ``--path`` on the
 update if the bundle moved within the repository. The manifest must still
-declare the same bundle ID. Mosaic refuses an update when the source tree
-differs from the imported snapshot, including added files. Preserve those
-changes before restoring the original snapshot and retrying. To carry changes
-into the next snapshot, commit them to the source repository and update to that
-revision. Press **Ctrl+C** to cancel a transfer.
+declare the same bundle ID. Mosaic refuses an update when the imported files or
+their provenance have changed or when local files have been added. Preserve
+those changes before restoring the original snapshot and retrying. To carry
+changes into the next snapshot, commit them to the source repository and update
+to that revision. Press **Ctrl+C** to cancel a transfer.
 
 Commit the complete ``apps/<id>`` directory, including ``mosaic-git.json``, in
 the product repository so collaborators can validate and build a clean clone
 with the matching Mosaic release. If ignore rules match files that were tracked
 upstream, explicitly stage those imported files with ``git add -f -- apps/<id>``
-from the project root. Fetch access to the upstream repository is required for
-explicit imports and updates. Use a shared repository URL if your collaborators
-will update the bundle themselves. The usual :doc:`remote-builds` synchronization
-rules apply to imported files.
+from the project root. Configure the product checkout to preserve the imported
+file bytes and executable bits for reproducible builds and updates. Product
+Git attributes, including imported ``.gitattributes``, filters and line-ending
+conversion can transform files when staging or checking out the snapshot and
+count as local edits.
+Fetch access to the upstream repository is required for explicit imports and
+updates. Use a shared repository URL if your collaborators will update the bundle
+themselves. The usual :doc:`remote-builds` synchronization rules apply to imported
+files.
 
 The Git executable on the Mosaic host does the fetching. Use an HTTPS URL with
 a configured Git credential helper, an SSH URL with host configuration and an

@@ -479,7 +479,7 @@ fn write_blob(
     }
     let mut newline = [0];
     objects.read_exact(&mut newline)?;
-    ensure!(newline == [b'\n'], "invalid Git blob record");
+    ensure!(newline.as_slice() == b"\n", "invalid Git blob record");
     Ok(())
 }
 

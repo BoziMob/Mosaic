@@ -47,11 +47,11 @@ fn digest_directory(
         hash.update((name.len() as u64).to_be_bytes());
         hash.update(name.as_bytes());
         if metadata.is_dir() {
-            hash.update([b'd']);
+            hash.update(b"d");
             digest_directory(root, &entry, skip, hash, buffer, check)?;
         } else {
             ensure!(metadata.is_file(), "unsupported bundle file: {name}");
-            hash.update([if executable(&metadata) { b'x' } else { b'f' }]);
+            hash.update(if executable(&metadata) { b"x" } else { b"f" });
             hash.update(metadata.len().to_be_bytes());
             let mut file = fs::File::open(&path)?;
             let mut size = 0;

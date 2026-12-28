@@ -30,6 +30,7 @@ const STATUS_REFRESH: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(super) struct Explorer {
     session: Option<egui::Id>,
+    configuration_revision: u64,
     directories: HashMap<Directory, Entries>,
     pending: Option<(Directory, Receiver<Entries>)>,
     pending_status: Option<Receiver<Statuses>>,
@@ -58,6 +59,13 @@ impl Explorer {
                 session: Some(session),
                 ..Self::default()
             };
+        }
+        if self.configuration_revision != core.state().configuration_revision {
+            self.configuration_revision = core.state().configuration_revision;
+            self.directories.clear();
+            self.pending = None;
+            self.pending_status = None;
+            self.status_requested = None;
         }
         if let Some((directory, pending)) = &self.pending
             && let Some(entries) = receive(pending)
@@ -205,6 +213,7 @@ impl Explorer {
             file_opened: false,
             busy,
             configuration_blocked,
+            git_available: core.can_import_git_bundle(),
             request: &mut self.request,
         };
         ui.push_id(tree.workspace.explorer_view, |ui| {
@@ -239,6 +248,11 @@ impl Explorer {
         for (label, request, enabled) in [
             ("Import External Layer…", Request::AddExternal, true),
             ("New Bundle…", Request::CreateBundle, true),
+            (
+                "Import from Git…",
+                Request::ImportGit,
+                core.can_import_git_bundle(),
+            ),
             ("Generate Existing Manifest…", Request::Adopt, true),
             ("Create Custom Layer…", Request::CreateLayer, true),
             ("Add Custom Target…", Request::AddTarget, true),
@@ -282,6 +296,7 @@ struct Tree<'a> {
     file_opened: bool,
     busy: bool,
     configuration_blocked: bool,
+    git_available: bool,
     request: &'a mut Option<Request>,
 }
 
@@ -377,15 +392,20 @@ impl Tree<'_> {
                             );
                         }
                     });
-                    tree.managed_menu(
-                        &response,
-                        &[
-                            ("Add Service…", Request::AddService(bundle.id.clone())),
-                            ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
-                            ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
-                            ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
-                        ],
-                    );
+                    let mut actions = Vec::with_capacity(5);
+                    if let Some(source) = &bundle.git_source {
+                        actions.push((
+                            "Update from Git…",
+                            Request::UpdateGit(bundle.id.clone(), source.clone()),
+                        ));
+                    }
+                    actions.extend([
+                        ("Add Service…", Request::AddService(bundle.id.clone())),
+                        ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
+                        ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
+                        ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
+                    ]);
+                    tree.managed_menu(&response, &actions);
                 }
             },
         );
@@ -407,7 +427,13 @@ impl Tree<'_> {
         response.context_menu(|ui| {
             ui.add_enabled_ui(!self.busy && !self.configuration_blocked, |ui| {
                 for (label, request) in actions {
-                    if ui.button(*label).clicked() {
+                    if ui
+                        .add_enabled(
+                            !request.is_git() || self.git_available,
+                            egui::Button::new(*label),
+                        )
+                        .clicked()
+                    {
                         *self.request = Some(request.clone());
                         ui.close();
                     }

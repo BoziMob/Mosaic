@@ -2411,12 +2411,143 @@ fn external_layer_import_opens_the_managed_layer_picker() {
     );
     assert!(studio.managed.pending());
     assert!(!studio.core.state().busy);
-    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false);
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false, false);
     frame(&ctx, vec![], &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     text_position(&output, "Add Managed Layer");
     click(&ctx, text_position(&output, "Cancel"), &mut draw);
     assert!(!studio.managed.pending());
+}
+
+#[test]
+fn explorer_imports_updates_and_undoes_a_git_bundle() {
+    use std::{fs, process::Command as ProcessCommand};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let origin = dir.path().join("source");
+    studio
+        .core
+        .create_project(origin.clone(), "Source".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+    studio.core.execute(Command::CloseProject);
+    finish_work(&mut studio);
+
+    let git = |args: &[&str]| {
+        let output = ProcessCommand::new("git")
+            .current_dir(&origin)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "--quiet"]);
+    git(&["config", "user.name", "Mosaic Test"]);
+    git(&["config", "user.email", "mosaic-test@example.invalid"]);
+    git(&["add", "apps/hello-world"]);
+    git(&["commit", "--quiet", "--no-gpg-sign", "-m", "first snapshot"]);
+    let first = git(&["rev-parse", "HEAD"]);
+    let upstream_file = "apps/hello-world/app/update.txt";
+    fs::write(origin.join(upstream_file), "second snapshot\n").unwrap();
+    git(&["add", upstream_file]);
+    git(&[
+        "commit",
+        "--quiet",
+        "--no-gpg-sign",
+        "-m",
+        "second snapshot",
+    ]);
+    let second = git(&["rev-parse", "HEAD"]);
+
+    let root = dir.path().join("product");
+    let added_file = root.join("apps/hello-application/app/update.txt");
+    studio
+        .core
+        .create_project(root.clone(), "Product".into(), Template::Empty);
+    finish_work(&mut studio);
+    let workspace = |studio: &mut Studio, ctx: &egui::Context| {
+        studio.workspace(ctx);
+        let blocked = studio.configuration_edits_pending();
+        studio.managed.show(ctx, &mut studio.core, false, blocked);
+    };
+    let mut draw = |ctx: &egui::Context| workspace(&mut studio, ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, explorer_more(&output, &ctx), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Import from Git…"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Repository URL");
+    text_position(&output, "Revision (branch, tag, or commit)");
+    text_position(&output, "Bundle path (optional)");
+    frame(
+        &ctx,
+        vec![Event::Text(origin.display().to_string())],
+        &mut draw,
+    );
+    frame(&ctx, vec![key(Key::Tab, Modifiers::NONE)], &mut draw);
+    frame(&ctx, vec![Event::Text(first.clone())], &mut draw);
+    frame(&ctx, vec![key(Key::Tab, Modifiers::NONE)], &mut draw);
+    let output = frame(
+        &ctx,
+        vec![Event::Text("apps/hello-world".into())],
+        &mut draw,
+    );
+    click(&ctx, text_position(&output, "Import"), &mut draw);
+    finish_work(&mut studio);
+    let source = studio.core.state().project.as_ref().unwrap().bundles[0]
+        .git_source
+        .as_ref()
+        .unwrap();
+    assert_eq!(source.commit, first);
+    assert!(!added_file.exists());
+
+    let mut draw = |ctx: &egui::Context| workspace(&mut studio, ctx);
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Bundles"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    pointer_click(
+        &ctx,
+        text_position(&output, "Hello Application"),
+        egui::PointerButton::Secondary,
+        &mut draw,
+    );
+    let output = frame(&ctx, vec![], &mut draw);
+    click(&ctx, text_position(&output, "Update from Git…"), &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Update hello-application from Git");
+    text_position(&output, "New revision (branch, tag, or commit)");
+    let output = frame(&ctx, vec![Event::Text(second.clone())], &mut draw);
+    click(&ctx, text_position(&output, "Update"), &mut draw);
+    finish_work(&mut studio);
+    assert!(added_file.is_file());
+    assert_eq!(
+        studio.core.state().project.as_ref().unwrap().bundles[0]
+            .git_source
+            .as_ref()
+            .unwrap()
+            .commit,
+        second
+    );
+
+    studio
+        .core
+        .change_configuration(studio_core::ConfigurationChange::Undo);
+    finish_work(&mut studio);
+    assert!(!added_file.exists());
+    assert_eq!(
+        studio.core.state().project.as_ref().unwrap().bundles[0]
+            .git_source
+            .as_ref()
+            .unwrap()
+            .commit,
+        first
+    );
 }
 
 #[test]
@@ -2433,7 +2564,7 @@ fn custom_layer_dialog_previews_the_directory_it_creates() {
         .managed
         .open(managed::Request::CreateLayer, &mut studio.core);
 
-    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false);
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false, false);
     frame(&ctx, vec![], &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     text_position(&output, "layers/meta-<name>");

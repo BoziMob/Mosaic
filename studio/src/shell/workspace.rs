@@ -11,6 +11,10 @@ use studio_core::{Command, Profile, Workspace};
 const PROJECT_FILE: &str = "mosaic-project.json";
 
 impl Studio {
+    pub(super) fn configuration_edits_pending(&self) -> bool {
+        self.forms.dirty_count() > 0 || self.editor.dirty_count() > 0 || self.editor.writing()
+    }
+
     pub(super) fn auxiliary_pane_to_close(
         &self,
         ctx: &egui::Context,
@@ -52,11 +56,13 @@ impl Studio {
                 self.core.state().error.as_deref(),
             );
         }
+        let configuration_blocked = self.configuration_edits_pending();
         let state = self.core.state();
         let project = state.project.as_ref().expect("open project");
         let session = egui::Id::new(("workspace", state.session));
         let mut workspace = project.workspace.clone();
-        let locked = self.build.locked() || state.build.active.is_some();
+        let locked =
+            self.build.locked() || state.build.active.is_some() || state.git_bundle.is_some();
         let mut toolbar_command = None;
         let mut server_changed = None;
         let mut build_server_settings_opened = false;
@@ -206,7 +212,7 @@ impl Studio {
                         project,
                         session,
                         &mut workspace,
-                        self.forms.dirty_count() > 0 || self.editor.dirty_count() > 0,
+                        configuration_blocked,
                     );
                 });
             if pane_click.is_some_and(|pos| panel.response.rect.contains(pos)) {
@@ -272,7 +278,7 @@ impl Studio {
         {
             if self.forms.is_dirty(Path::new(PROJECT_FILE)) {
                 self.managed.block_dirty();
-            } else {
+            } else if !request.is_git() || !self.configuration_edits_pending() {
                 self.managed.open(request, &mut self.core);
             }
             ctx.request_repaint();

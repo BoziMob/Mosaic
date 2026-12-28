@@ -2421,7 +2421,7 @@ fn external_layer_import_opens_the_managed_layer_picker() {
 
 #[test]
 fn explorer_imports_updates_and_undoes_a_git_bundle() {
-    use std::{fs, process::Command as ProcessCommand};
+    use std::{fs, path::Path, process::Command as ProcessCommand};
 
     let ctx = egui::Context::default();
     ctx.style_mut(|style| style.animation_time = 0.0);
@@ -2450,10 +2450,11 @@ fn explorer_imports_updates_and_undoes_a_git_bundle() {
     git(&["init", "--quiet"]);
     git(&["config", "user.name", "Mosaic Test"]);
     git(&["config", "user.email", "mosaic-test@example.invalid"]);
+    let upstream_file = "apps/hello-world/app/revision.txt";
+    fs::write(origin.join(upstream_file), "first snapshot\n").unwrap();
     git(&["add", "apps/hello-world"]);
     git(&["commit", "--quiet", "--no-gpg-sign", "-m", "first snapshot"]);
     let first = git(&["rev-parse", "HEAD"]);
-    let upstream_file = "apps/hello-world/app/update.txt";
     fs::write(origin.join(upstream_file), "second snapshot\n").unwrap();
     git(&["add", upstream_file]);
     git(&[
@@ -2466,12 +2467,13 @@ fn explorer_imports_updates_and_undoes_a_git_bundle() {
     let second = git(&["rev-parse", "HEAD"]);
 
     let root = dir.path().join("product");
-    let added_file = root.join("apps/hello-application/app/update.txt");
+    let source_file = Path::new("apps/hello-application/app/revision.txt");
     studio
         .core
         .create_project(root.clone(), "Product".into(), Template::Empty);
     finish_work(&mut studio);
     let workspace = |studio: &mut Studio, ctx: &egui::Context| {
+        studio.editor.update(&mut studio.core);
         studio.workspace(ctx);
         let blocked = studio.configuration_edits_pending();
         studio.managed.show(ctx, &mut studio.core, false, blocked);
@@ -2505,7 +2507,10 @@ fn explorer_imports_updates_and_undoes_a_git_bundle() {
         .as_ref()
         .unwrap();
     assert_eq!(source.commit, first);
-    assert!(!added_file.exists());
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), source_file);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "first snapshot").is_some()
+    });
 
     let mut draw = |ctx: &egui::Context| workspace(&mut studio, ctx);
     let output = frame(&ctx, vec![], &mut draw);
@@ -2525,7 +2530,9 @@ fn explorer_imports_updates_and_undoes_a_git_bundle() {
     let output = frame(&ctx, vec![Event::Text(second.clone())], &mut draw);
     click(&ctx, text_position(&output, "Update"), &mut draw);
     finish_work(&mut studio);
-    assert!(added_file.is_file());
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "second snapshot").is_some()
+    });
     assert_eq!(
         studio.core.state().project.as_ref().unwrap().bundles[0]
             .git_source
@@ -2535,11 +2542,24 @@ fn explorer_imports_updates_and_undoes_a_git_bundle() {
         second
     );
 
+    let id = editor::source_id(studio.core.state().session, source_file);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![key(Key::A, Modifiers::COMMAND), Event::Text("draft".into())],
+        |ctx| draw_editor(&mut studio, ctx),
+    );
+    assert!(studio.editor.is_dirty(source_file));
     studio
         .core
         .change_configuration(studio_core::ConfigurationChange::Undo);
     finish_work(&mut studio);
-    assert!(!added_file.exists());
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    text_position(&output, "draft");
+    assert_eq!(
+        fs::read_to_string(root.join(source_file)).unwrap(),
+        "first snapshot\n"
+    );
     assert_eq!(
         studio.core.state().project.as_ref().unwrap().bundles[0]
             .git_source

@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use studio_core::{Availability, Command, Core};
+use studio_core::{Availability, Command, Core, GitBundleSource};
 use studio_editor::{DiskVersion, Document, Replacement, SaveOutcome, SearchResults, Token};
 
 mod highlight;
@@ -23,6 +23,8 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 pub(super) struct Editor {
     root: Option<PathBuf>,
     sources: BTreeMap<PathBuf, Source>,
+    configuration_revision: Option<u64>,
+    git_snapshots: BTreeMap<PathBuf, GitBundleSource>,
     job: Option<std::sync::mpsc::Receiver<FileResult<JobResult>>>,
     highlight: highlight::Highlight,
     loading: Option<PathBuf>,
@@ -81,6 +83,7 @@ impl Editor {
                 ..Self::default()
             };
         }
+        self.refresh_git_snapshots(core);
         let state = core.state();
         let active = state
             .project
@@ -166,6 +169,42 @@ impl Editor {
             },
             Err(error) => self.error = Some(error),
         }
+    }
+
+    fn refresh_git_snapshots(&mut self, core: &Core) {
+        let state = core.state();
+        if self.configuration_revision == Some(state.configuration_revision) {
+            return;
+        }
+        self.configuration_revision = Some(state.configuration_revision);
+        let snapshots: BTreeMap<_, _> = state
+            .project
+            .iter()
+            .flat_map(|project| &project.bundles)
+            .filter_map(|bundle| {
+                Some((
+                    bundle.manifest.parent()?.to_owned(),
+                    bundle.git_source.clone()?,
+                ))
+            })
+            .collect();
+        let changed = |path: &Path| {
+            self.git_snapshots
+                .keys()
+                .chain(snapshots.keys())
+                .any(|bundle| {
+                    path.starts_with(bundle)
+                        && self.git_snapshots.get(bundle) != snapshots.get(bundle)
+                })
+        };
+        self.sources
+            .retain(|path, source| !changed(path) || source.document.is_dirty());
+        self.load_error.take_if(|(path, _)| changed(path));
+        // Discard any read queued against the previous snapshot before opening the new one.
+        if self.loading.take_if(|path| changed(path)).is_some() {
+            self.job = None;
+        }
+        self.git_snapshots = snapshots;
     }
 
     pub(super) fn is_dirty(&self, path: &Path) -> bool {

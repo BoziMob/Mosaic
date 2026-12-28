@@ -169,3 +169,21 @@ fn upgrade_rejects_linked_variants() {
     assert!(upgrade(&root).is_err());
     assert_eq!(fs::read(file).unwrap(), original);
 }
+
+#[test]
+fn upgrades_the_previous_published_release() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    create(&root, None, Template::HelloWorld).unwrap();
+    let file = root.join("mosaic-project.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    value["mosaic_version"] = "0.5.0".into();
+    fs::write(&file, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    upgrade_from(&root, "0.5.0").unwrap();
+    value["mosaic_version"] = RELEASE.into();
+    assert_eq!(
+        value,
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap()
+    );
+    assert_eq!(open(&root, &Selection::default()).unwrap().bundles.len(), 1);
+}

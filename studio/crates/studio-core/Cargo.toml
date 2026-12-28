@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 alacritty_terminal = { version = "0.26", default-features = false }
 anyhow = "1"
+base64 = "0.22"
+sha2 = "0.10"
 mosaic-build = { path = "../../../crates/mosaic-build" }
 mosaic-manifest = { path = "../../../crates/mosaic-manifest" }
 mosaic-project = { path = "../../../crates/mosaic-project" }

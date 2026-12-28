@@ -7,7 +7,7 @@ use studio_core::terminal::{Session, Size, Status};
 use grid::{Grid, Point, Selection};
 
 #[derive(Default)]
-pub(super) struct View {
+pub(in crate::shell) struct View {
     selection: Option<Selection>,
     scroll: usize,
     scrollback: usize,
@@ -17,7 +17,7 @@ pub(super) struct View {
 }
 
 impl View {
-    pub(super) fn focus_on_start(&mut self) {
+    pub(in crate::shell) fn focus_on_start(&mut self) {
         self.focus_on_start = true;
     }
 
@@ -29,7 +29,7 @@ impl View {
         Grid::new(ui, ui.available_rect_before_wrap()).size
     }
 
-    pub(super) fn show(
+    pub(in crate::shell) fn show(
         &mut self,
         ui: &mut egui::Ui,
         id: &str,

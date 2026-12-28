@@ -13,7 +13,7 @@ use studio_core::{
 };
 
 mod chrome;
-mod view;
+pub(super) mod view;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tab {

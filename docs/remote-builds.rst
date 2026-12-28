@@ -46,8 +46,8 @@ and test the server:
 
    mosaic remote check mosaic-builder
 
-The client and server must have the exact same release. A 0.4.0 project
-requires an explicit upgrade before using 0.5.0:
+The client and server must have the exact same release. A 0.5.0 project
+requires an explicit upgrade before using 0.6.0:
 
 .. code-block:: bash
 

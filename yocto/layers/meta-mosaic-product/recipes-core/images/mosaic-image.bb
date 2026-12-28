@@ -8,6 +8,10 @@ DESCRIPTION = "Machine-independent Mosaic image with development and production 
 IMAGE_BASENAME = "mosaic-image-${MOSAIC_BUILD_PROFILE}"
 
 IMAGE_INSTALL:append = " packagegroup-mosaic packagegroup-mosaic-apps"
+
+# Explicit opt-in. Production images never install the development endpoint.
+MOSAIC_DEVICE_MANAGEMENT ?= "0"
+IMAGE_INSTALL:append:mosaic-dev = "${@' mosaic-device' if d.getVar('MOSAIC_DEVICE_MANAGEMENT') == '1' else ''}"
 # Supply the notification client and Qt development tools in the SDK only.
 TOOLCHAIN_TARGET_TASK:append = " shell-dev qtbase-dev"
 TOOLCHAIN_HOST_TASK:append = " nativesdk-qtbase-dev nativesdk-qtbase-tools"

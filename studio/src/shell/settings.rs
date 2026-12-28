@@ -324,7 +324,11 @@ impl Studio {
         }
         if let Some(command) = chosen {
             // QEMU status is already visible here, so keep Settings open when launching.
-            self.core.execute(command);
+            if command == Command::LaunchQemu {
+                self.devices.launch_qemu(&mut self.core);
+            } else {
+                self.core.execute(command);
+            }
         }
         self.settings = Some(settings);
     }

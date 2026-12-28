@@ -272,3 +272,30 @@ fn absolute_env(key: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
 }
+
+impl UserStore {
+    /// Load the saved non-secret device connection, if configured.
+    pub fn device_config(&self) -> Result<Option<crate::device::DeviceConfig>> {
+        let value: Option<String> = self
+            .0
+            .query_row(
+                "SELECT value FROM preferences WHERE key = 'device_config'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(|value| serde_json::from_str(&value).context("Read device settings"))
+            .transpose()
+    }
+
+    /// Store connection metadata only. SSH key material is never copied.
+    pub fn save_device_config(&self, config: &crate::device::DeviceConfig) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO preferences VALUES ('device_config', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [serde_json::to_string(config)?],
+        )?;
+        Ok(())
+    }
+}

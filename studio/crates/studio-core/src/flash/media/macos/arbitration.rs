@@ -10,7 +10,7 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::whole_disk_name;
+use super::{Identity, whole_disk_name};
 
 type CfRef = *const c_void;
 type Completion = unsafe extern "C" fn(disk: CfRef, dissenter: CfRef, context: *mut c_void);
@@ -44,6 +44,12 @@ unsafe extern "C" {
     fn DADissenterCreate(allocator: CfRef, status: i32, message: CfRef) -> CfRef;
     fn DADissenterGetStatus(dissenter: CfRef) -> i32;
     fn DARegisterDiskMountApprovalCallback(
+        session: CfRef,
+        matching: CfRef,
+        callback: Approval,
+        context: *mut c_void,
+    );
+    fn DARegisterDiskUnmountApprovalCallback(
         session: CfRef,
         matching: CfRef,
         callback: Approval,
@@ -101,14 +107,10 @@ pub(super) struct Claim {
 }
 
 impl Claim {
-    pub(super) fn unmount(
-        name: &str,
-        registry_id: u64,
-        aliases: &BTreeSet<String>,
-    ) -> Result<Self, String> {
+    pub(super) fn unmount(identity: &Identity, aliases: &BTreeSet<String>) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
-        let name = name.to_owned();
+        let identity = identity.clone();
         let aliases = aliases.clone();
         let (ready, result) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
@@ -117,7 +119,12 @@ impl Claim {
                 // The callbacks and their contexts live on this run loop until unscheduled.
                 let claim_completion = Cell::new(None);
                 let unmount_completion = Cell::new(None);
-                let session = Session::new(&name, registry_id);
+                let guard = MountGuard {
+                    identity,
+                    aliases,
+                    unmount_pending: Cell::new(false),
+                };
+                let session = Session::new(&guard.identity);
                 let session = match session {
                     Ok(session) => session,
                     Err(error) => {
@@ -126,7 +133,7 @@ impl Claim {
                     }
                 };
                 let operation =
-                    session.claim_and_unmount(&aliases, &claim_completion, &unmount_completion);
+                    session.claim_and_unmount(&guard, &claim_completion, &unmount_completion);
                 let succeeded = operation.is_ok();
                 if ready.send(operation).is_ok() && succeeded {
                     while !worker_stop.load(Ordering::Acquire) {
@@ -146,6 +153,18 @@ impl Claim {
     }
 }
 
+struct MountGuard {
+    identity: Identity,
+    aliases: BTreeSet<String>,
+    unmount_pending: Cell<bool>,
+}
+
+impl MountGuard {
+    fn permits_unmount(&self, is_current: impl FnOnce(&Identity) -> bool) -> bool {
+        !self.unmount_pending.get() || is_current(&self.identity)
+    }
+}
+
 impl Drop for Claim {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -162,9 +181,10 @@ struct Session {
 }
 
 impl Session {
-    fn new(name: &str, registry_id: u64) -> Result<Self, String> {
-        let media = MediaService::lookup(name)
-            .filter(|service| service.id() == Some(registry_id))
+    fn new(identity: &Identity) -> Result<Self, String> {
+        identity.check_current()?;
+        let media = MediaService::lookup(&identity.name)
+            .filter(|service| service.id() == Some(identity.registry_id))
             .ok_or("The selected card changed before unmounting. Refresh and select it again")?;
         // SAFETY: null uses the default allocator, and the I/O Kit service stays live
         // through DADiskCreateFromIOMedia.
@@ -190,18 +210,20 @@ impl Session {
 
     fn claim_and_unmount(
         &self,
-        aliases: &BTreeSet<String>,
+        guard: &MountGuard,
         claim: &Cell<Option<i32>>,
         unmount: &Cell<Option<i32>>,
     ) -> Result<(), String> {
         // SAFETY: the calling thread runs the callbacks. The three context values remain
         // live until the session is unscheduled and are only accessed by that thread.
         unsafe {
-            DARegisterDiskMountApprovalCallback(
+            let context = ptr::from_ref(guard).cast_mut().cast();
+            DARegisterDiskMountApprovalCallback(self.session, ptr::null(), deny_mount, context);
+            DARegisterDiskUnmountApprovalCallback(
                 self.session,
                 ptr::null(),
-                deny_mount,
-                ptr::from_ref(aliases).cast_mut().cast(),
+                guard_unmount,
+                context,
             );
             DADiskClaim(
                 self.disk,
@@ -213,6 +235,8 @@ impl Session {
             );
         }
         wait(claim, "claim the card", false)?;
+        guard.identity.check_current()?;
+        guard.unmount_pending.set(true);
         // SAFETY: the whole-disk option unmounts the related volumes without forcing them.
         // The completion has the same lifetime and scheduling requirements as the claim.
         unsafe {
@@ -223,7 +247,9 @@ impl Session {
                 ptr::from_ref(unmount).cast_mut().cast(),
             );
         }
-        wait(unmount, "unmount the card", true)
+        wait(unmount, "unmount the card", true)?;
+        guard.unmount_pending.set(false);
+        guard.identity.check_current()
     }
 }
 
@@ -283,22 +309,56 @@ unsafe extern "C" fn complete(_: CfRef, dissenter: CfRef, context: *mut c_void) 
 }
 
 unsafe extern "C" fn deny_mount(disk: CfRef, context: *mut c_void) -> CfRef {
-    // SAFETY: context is the set registered above, and the BSD name, when present,
+    // SAFETY: context is the guard registered above, and the BSD name, when present,
     // is a NUL-terminated string owned by the disk object for the callback duration.
     unsafe {
-        let aliases = &*context.cast::<BTreeSet<String>>();
+        let guard = &*context.cast::<MountGuard>();
         let name = DADiskGetBSDName(disk);
         if !name.is_null()
             && CStr::from_ptr(name)
                 .to_str()
                 .ok()
                 .and_then(whole_disk_name)
-                .is_some_and(|name| aliases.contains(name))
+                .is_some_and(|name| guard.aliases.contains(name))
         {
             // Disk Arbitration takes ownership of the dissenter returned here.
             DADissenterCreate(ptr::null(), DA_BUSY, ptr::null())
         } else {
             ptr::null()
         }
+    }
+}
+
+unsafe extern "C" fn guard_unmount(_: CfRef, context: *mut c_void) -> CfRef {
+    // SAFETY: context points to the live MountGuard on the arbitration thread.
+    let guard = unsafe { &*context.cast::<MountGuard>() };
+    // Disk Arbitration addresses requests by BSD name. A whole-disk request
+    // can also reach synthesized volumes under other names. While the request
+    // is pending, deny approvals if its selected I/O Kit generation disappears.
+    if !guard.permits_unmount(|identity| identity.check_current().is_ok()) {
+        // SAFETY: Disk Arbitration takes ownership of the newly created dissenter.
+        return unsafe { DADissenterCreate(ptr::null(), DA_BUSY, ptr::null()) };
+    }
+    ptr::null()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denies_unmount_when_the_pending_target_changes_generation() {
+        let guard = MountGuard {
+            identity: Identity {
+                registry_id: 42,
+                ..Identity::fixture()
+            },
+            aliases: BTreeSet::new(),
+            unmount_pending: Cell::new(true),
+        };
+        assert!(guard.permits_unmount(|identity| identity.registry_id == 42));
+        assert!(!guard.permits_unmount(|identity| identity.registry_id == 43));
+        guard.unmount_pending.set(false);
+        assert!(guard.permits_unmount(|_| panic!("no unmount is pending")));
     }
 }

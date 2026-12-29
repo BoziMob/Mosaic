@@ -7,6 +7,8 @@ mod platform;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("Studio removable media access requires Linux or macOS");
 
+use super::SECTOR;
+
 /// A writable whole disk with a connection-specific identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemovableMedia {
@@ -44,9 +46,9 @@ impl RemovableMedia {
 }
 
 fn validate_geometry(image_size: u64, capacity: u64, block_size: u32) -> Result<usize, String> {
-    if !block_size.is_power_of_two() || !(512..=65_536).contains(&block_size) {
+    if block_size != SECTOR as u32 {
         return Err(format!(
-            "Unsupported device block size ({block_size} bytes)"
+            "The card has {block_size}-byte logical sectors. WIC images require {SECTOR}-byte logical sectors"
         ));
     }
     if image_size == 0 || !image_size.is_multiple_of(u64::from(block_size)) {
@@ -68,9 +70,10 @@ mod tests {
 
     #[test]
     fn checks_image_capacity_and_device_alignment() {
-        assert_eq!(validate_geometry(4096, 4096, 4096).unwrap(), 4096);
+        assert_eq!(validate_geometry(4096, 4096, 512).unwrap(), 512);
         assert!(validate_geometry(4096, 2048, 512).is_err());
-        assert!(validate_geometry(4096 + 512, 8192, 4096).is_err());
+        assert!(validate_geometry(4096, 8192, 4096).is_err());
+        assert!(validate_geometry(4095, 8192, 512).is_err());
         assert!(validate_geometry(0, 4096, 512).is_err());
         assert!(validate_geometry(4096, 4096, 0).is_err());
     }

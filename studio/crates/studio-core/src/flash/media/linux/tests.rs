@@ -4,6 +4,7 @@ use std::os::unix::fs::symlink;
 fn add_disk(sys: &Path, bus_path: &str, name: &str, device: &str) -> PathBuf {
     let disk = sys.join("devices").join(bus_path).join(name);
     fs::create_dir_all(disk.join("device")).unwrap();
+    fs::create_dir_all(disk.join("queue")).unwrap();
     fs::create_dir_all(disk.join("slaves")).unwrap();
     fs::create_dir_all(sys.join("block")).unwrap();
     fs::create_dir_all(sys.join("dev/block")).unwrap();
@@ -16,6 +17,7 @@ fn add_disk(sys: &Path, bus_path: &str, name: &str, device: &str) -> PathBuf {
         ("size", "1024"),
         ("diskseq", "17"),
         ("device/model", "Fixture card reader"),
+        ("queue/logical_block_size", "512"),
     ] {
         fs::write(disk.join(key), value).unwrap();
     }
@@ -63,6 +65,9 @@ fn filters_internal_fixed_and_read_only_media_and_detects_reconnection() {
     let replacement = inspect(sys, "sda", &no_system_disks).unwrap();
     assert_eq!(replacement.identifier, selected.identifier);
     assert_ne!(replacement, selected);
+    fs::write(card.join("queue/logical_block_size"), "4096").unwrap();
+    assert!(inspect(sys, "sda", &no_system_disks).is_none());
+    fs::write(card.join("queue/logical_block_size"), "512").unwrap();
     fs::remove_file(card.join("diskseq")).unwrap();
     assert!(inspect(sys, "sda", &no_system_disks).is_none());
 }

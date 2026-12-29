@@ -10,6 +10,7 @@ fn selects_removable_usb_and_builtin_sd_media_only() {
         ("Internal", false.into()),
         ("RemovableMedia", true.into()),
         ("WritableMedia", true.into()),
+        ("DeviceBlockSize", 512_u64.into()),
         ("VirtualOrPhysical", "Physical".into()),
         ("TotalSize", 32_000_000_000_u64.into()),
     ]);
@@ -23,6 +24,7 @@ fn selects_removable_usb_and_builtin_sd_media_only() {
         ("Internal", true.into()),
         ("RemovableMedia", false.into()),
         ("WritableMedia", false.into()),
+        ("DeviceBlockSize", 4096_u64.into()),
         ("VirtualOrPhysical", "Virtual".into()),
         ("BusProtocol", "Disk Image".into()),
         ("SystemImage", true.into()),

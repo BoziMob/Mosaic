@@ -1,13 +1,12 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use rustix::ioctl::{Getter, ioctl, opcode};
 
-use super::{RemovableMedia, validate_geometry};
+use super::{RemovableMedia, SECTOR, validate_geometry};
 
 #[cfg(test)]
 #[path = "linux/tests.rs"]
@@ -42,7 +41,10 @@ fn inspect(sys: &Path, name: &str, protected: &BTreeSet<PathBuf>) -> Option<Remo
             .map(|s| s.trim().to_owned())
     };
     let sequence: u64 = attr("diskseq")?.parse().ok()?;
-    if sequence == 0 || attr("ro")?.as_str() != "0" {
+    if sequence == 0
+        || attr("ro")?.as_str() != "0"
+        || attr("queue/logical_block_size")?.parse::<usize>().ok()? != SECTOR
+    {
         return None;
     }
 
@@ -198,7 +200,7 @@ pub(super) fn open(selected: &RemovableMedia, image_size: u64) -> Result<MediaHa
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .custom_flags(libc::O_EXCL | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_EXCL | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_DIRECT)
         .open(&selected.identifier)
         .map_err(|error| match error.kind() {
             io::ErrorKind::PermissionDenied => format!(
@@ -236,12 +238,31 @@ pub(super) fn open(selected: &RemovableMedia, image_size: u64) -> Result<MediaHa
         .ok()
         .filter(|size| size.is_power_of_two())
         .ok_or_else(|| "Cannot determine direct I/O buffer alignment".to_owned())?;
+    let buffer_alignment = page_size.max(block_size);
+    let dma_path = sys
+        .join("block")
+        .join(&selected.identity.name)
+        .join("queue/dma_alignment");
+    match fs::read_to_string(dma_path) {
+        Ok(value) => {
+            let mask = value
+                .trim()
+                .parse::<usize>()
+                .map_err(|error| format!("Cannot check card DMA alignment: {error}"))?;
+            if mask >= buffer_alignment {
+                return Err("The reader requires a direct I/O buffer alignment greater than the system page size".into());
+            }
+        }
+        // Older kernels do not expose the mask; use a page-aligned buffer.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Cannot check card DMA alignment: {error}")),
+    }
 
     Ok(MediaHandle {
         file,
         identity: selected.identity.clone(),
         block_size,
-        buffer_alignment: page_size.max(block_size),
+        buffer_alignment,
     })
 }
 
@@ -293,23 +314,16 @@ impl MediaHandle {
         self.buffer_alignment
     }
 
+    pub(in crate::flash) fn check_current(&self) -> Result<(), String> {
+        self.identity.check(&self.file)
+    }
+
     pub(in crate::flash) fn prepare_verification(&mut self) -> Result<(), String> {
-        self.flush_partial()?;
-        let fd = self.file.as_raw_fd();
-        // SAFETY: fcntl operates on a live descriptor. F_GETFL has no third argument,
-        // and F_SETFL expects the integer flags. O_DIRECT bypasses the Linux page cache.
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_DIRECT) } < 0 {
-            return Err(format!(
-                "Cannot enable direct device readback: {}",
-                io::Error::last_os_error()
-            ));
-        }
-        Ok(())
+        self.flush_partial()
     }
 
     pub(in crate::flash) fn flush_partial(&self) -> Result<(), String> {
-        self.identity.check(&self.file)?;
+        self.check_current()?;
         self.file
             .sync_all()
             .map_err(|error| format!("Cannot flush the card: {error}"))

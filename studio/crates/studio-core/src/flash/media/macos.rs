@@ -6,7 +6,7 @@ mod arbitration;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Cursor};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
@@ -16,7 +16,7 @@ use std::ptr;
 use plist::{Dictionary, Value};
 use rustix::ioctl::{Getter, NoArg, ioctl, opcode};
 
-use super::{RemovableMedia, validate_geometry};
+use super::{RemovableMedia, SECTOR, validate_geometry};
 use arbitration::{Claim, MediaService};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +159,7 @@ fn disk_details(name: &str, info: &Dictionary) -> Option<(String, u64)> {
         || flag("RemovableMedia") != Some(true)
         || flag("WritableMedia") != Some(true)
         || info.get("VirtualOrPhysical")?.as_string()? != "Physical"
+        || info.get("DeviceBlockSize")?.as_unsigned_integer()? != SECTOR as u64
         || flag("OSInternalMedia") == Some(true)
         || flag("SystemImage") == Some(true)
     {
@@ -301,15 +302,38 @@ pub(super) fn open(selected: &RemovableMedia, image_size: u64) -> Result<MediaHa
         );
     }
     let raw_path = raw_path(name);
-    // Open the raw node before unmounting to check permissions without touching any mounts.
-    let file = OpenOptions::new().read(true).write(true)
+    let raw_name = CString::new(raw_path.as_bytes()).map_err(|_| "Invalid raw card path")?;
+    // SAFETY: the path is NUL-terminated. Check effective permissions without
+    // opening the device, which may still have mounted descendants.
+    let allowed = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            raw_name.as_ptr(),
+            libc::R_OK | libc::W_OK,
+            libc::AT_EACCESS | libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if allowed != 0 {
+        return Err(raw_access_error(&raw_path, io::Error::last_os_error()));
+    }
+    let aliases = topology.aliases_for(name);
+    let claim = Claim::unmount(&selected.identity, &aliases)?;
+    if mounts()?.iter().any(|mount| {
+        mount
+            .whole_disk()
+            .is_some_and(|disk| aliases.contains(disk))
+    }) {
+        return Err(
+            "Volumes on the card are still mounted. Close apps using the card and try again".into(),
+        );
+    }
+    selected.identity.check_current()?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_EXLOCK)
-        .open(&raw_path).map_err(|error| match error.kind() {
-            io::ErrorKind::PermissionDenied => format!(
-                "Cannot open {raw_path} for writing. Allow removable volumes access for Mosaic Studio in System Settings, or ask your administrator to grant raw access to this card ({error})"
-            ),
-            _ => format!("Cannot open {raw_path} exclusively for flashing: {error}"),
-        })?;
+        .open(&raw_path)
+        .map_err(|error| raw_access_error(&raw_path, error))?;
     selected.identity.check(&file)?;
 
     const BLOCK_SIZE: rustix::ioctl::Opcode = opcode::read::<u32>(b'd', 24);
@@ -334,17 +358,6 @@ pub(super) fn open(selected: &RemovableMedia, image_size: u64) -> Result<MediaHa
         );
     }
     let block_size = validate_geometry(image_size, selected.capacity, block_size)?;
-    let aliases = topology.aliases_for(name);
-    let claim = Claim::unmount(name, selected.identity.registry_id, &aliases)?;
-    if mounts()?.iter().any(|mount| {
-        mount
-            .whole_disk()
-            .is_some_and(|disk| aliases.contains(disk))
-    }) {
-        return Err(
-            "Volumes on the card are still mounted. Close apps using the card and try again".into(),
-        );
-    }
     selected.identity.check(&file)?;
     Ok(MediaHandle {
         file,
@@ -352,6 +365,18 @@ pub(super) fn open(selected: &RemovableMedia, image_size: u64) -> Result<MediaHa
         identity: selected.identity.clone(),
         block_size,
     })
+}
+
+fn raw_access_error(path: &str, error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => format!(
+            "Cannot access {path} for writing. Ask your administrator for read and write access to this card's raw device ({error})"
+        ),
+        _ if error.raw_os_error() == Some(libc::EBUSY) => {
+            format!("{path} is in use. Close applications using the card and try again")
+        }
+        _ => format!("Cannot access {path} for flashing: {error}"),
+    }
 }
 
 impl Identity {
@@ -371,20 +396,26 @@ impl Identity {
             && metadata.ino() == self.node_inode
     }
 
-    fn check(&self, file: &File) -> Result<(), String> {
-        let device = file
-            .metadata()
-            .map_err(|error| format!("Cannot inspect the opened card: {error}"))?;
+    fn check_current(&self) -> Result<(), String> {
         let node = fs::symlink_metadata(raw_path(&self.name))
             .map_err(|error| format!("Cannot inspect the selected card: {error}"))?;
-        if !self.node_matches(&device)
-            || !self.node_matches(&node)
+        if !self.node_matches(&node)
             || MediaService::lookup(&self.name).and_then(|service| service.id())
                 != Some(self.registry_id)
         {
             return Err("The card was removed or replaced. Refresh and select it again".into());
         }
         Ok(())
+    }
+
+    fn check(&self, file: &File) -> Result<(), String> {
+        let device = file
+            .metadata()
+            .map_err(|error| format!("Cannot inspect the opened card: {error}"))?;
+        if !self.node_matches(&device) {
+            return Err("The card was removed or replaced. Refresh and select it again".into());
+        }
+        self.check_current()
     }
 }
 
@@ -401,12 +432,16 @@ impl MediaHandle {
         self.block_size
     }
 
+    pub(in crate::flash) fn check_current(&self) -> Result<(), String> {
+        self.identity.check(&self.file)
+    }
+
     pub(in crate::flash) fn prepare_verification(&mut self) -> Result<(), String> {
         self.flush_partial()
     }
 
     pub(in crate::flash) fn flush_partial(&self) -> Result<(), String> {
-        self.identity.check(&self.file)?;
+        self.check_current()?;
         const SYNCHRONIZE_CACHE: rustix::ioctl::Opcode = opcode::none(b'd', 22);
         // SAFETY: DKIOCSYNCHRONIZECACHE flushes this disk and has no pointer argument.
         unsafe { ioctl(&self.file, NoArg::<SYNCHRONIZE_CACHE>::new()) }

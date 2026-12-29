@@ -1,4 +1,5 @@
 mod config;
+pub(super) mod flashing;
 mod management;
 mod session;
 
@@ -79,6 +80,7 @@ impl Discovery {
 pub(super) struct Devices {
     open: bool,
     discovery: Discovery,
+    pub(super) flash: flashing::FlashUi,
     connection: Connection,
     draft: Draft,
     draft_loaded: bool,
@@ -95,7 +97,7 @@ pub(super) struct Devices {
 
 impl Devices {
     pub(super) fn is_open(&self) -> bool {
-        self.open || self.terminal_open
+        self.open || self.terminal_open || self.flash.modal_open()
     }
 
     pub(super) fn open(&mut self, core: &Core) {
@@ -140,6 +142,7 @@ impl Devices {
     }
 
     pub(super) fn shutdown(&mut self) {
+        self.flash.cancel();
         if let Some(session) = &self.terminal {
             session.stop();
         }
@@ -197,7 +200,10 @@ impl Devices {
         ui: &mut egui::Ui,
         core: &Core,
         launch: Availability,
+        flash_enabled: bool,
     ) -> Option<Command> {
+        self.flash.show(ui, core, flash_enabled);
+        ui.separator();
         if matches!(self.discovery, Discovery::Idle) {
             self.discovery.refresh(core);
         }
@@ -269,7 +275,11 @@ impl Studio {
     pub(super) fn show_device_controls(&mut self, ui: &mut egui::Ui) -> Option<Command> {
         self.devices.poll(ui.ctx(), &self.core);
         let launch = self.availability(Command::LaunchQemu);
-        self.devices.show_controls(ui, &self.core, launch)
+        let flash_enabled = self.quit == super::shutdown::Quit::Idle
+            && !self.editor.close_pending()
+            && !self.core.state().shutting_down();
+        self.devices
+            .show_controls(ui, &self.core, launch, flash_enabled)
     }
 
     pub(super) fn show_devices(&mut self, ctx: &egui::Context) -> Option<Command> {

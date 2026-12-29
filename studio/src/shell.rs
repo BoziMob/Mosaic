@@ -135,6 +135,9 @@ impl Studio {
     }
 
     fn availability(&self, command: Command) -> studio_core::Availability {
+        if command == Command::CloseProject && self.devices.flash.flashing() {
+            return studio_core::Availability::Disabled("Wait for the SD card flash to finish");
+        }
         if build::action(command).is_some() && self.terminals.builder_active() {
             return studio_core::Availability::Disabled(
                 "Stop the Builder Terminal before building",
@@ -298,6 +301,7 @@ impl Studio {
     fn can_switch_project(&self) -> bool {
         self.picker.is_none()
             && !self.editor.close_pending()
+            && !self.devices.flash.flashing()
             && !self.build.locked()
             && !self.core.build_close_confirmation()
             && self.core.availability(Command::CloseProject).is_enabled()
@@ -493,6 +497,12 @@ impl Studio {
                     && self.command_button(ui, Command::Cancel, "Cancel")
                 {
                     chosen = Some(Command::Cancel);
+                }
+                if !self.devices.is_open()
+                    && let Some(status) = self.devices.flash.status()
+                    && self.command_button(ui, Command::Devices, status)
+                {
+                    chosen = Some(Command::Devices);
                 }
                 if let Some(project) = &self.core.state().project {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -727,6 +737,7 @@ impl eframe::App for Studio {
         self.core.drain();
         self.editor.update(&mut self.core);
         self.advance_build();
+        self.devices.flash.poll(&self.core);
         #[cfg(target_os = "macos")]
         let actions = self
             .native_menu
@@ -844,6 +855,9 @@ impl eframe::App for Studio {
             self.dispatch(command, ctx, frame);
         }
         self.editor_dialogs(ctx);
+        if self.quit == shutdown::Quit::Idle && !self.editor.close_pending() {
+            self.devices.flash.show_dialogs(ctx, &self.core);
+        }
         self.quit_recovery(ctx);
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.native_menu {

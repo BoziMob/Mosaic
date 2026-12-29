@@ -670,7 +670,7 @@ fn target_name(target: &str) -> &str {
     if target == "qemu" { "QEMU" } else { target }
 }
 
-fn profile_name(profile: Profile) -> &'static str {
+pub(super) fn profile_name(profile: Profile) -> &'static str {
     match profile {
         Profile::Dev => "Development",
         Profile::Prod => "Production",

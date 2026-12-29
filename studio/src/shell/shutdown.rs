@@ -4,6 +4,8 @@ use eframe::egui::{self, ViewportCommand};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Quit {
     Idle,
+    ConfirmFlash,
+    StoppingFlash,
     ConfirmBuild,
     StoppingBuild,
     DetachingBuild,
@@ -16,20 +18,21 @@ impl Studio {
     pub(super) fn handle_close_request(&mut self, ctx: &egui::Context, quit_from_menu: bool) {
         let requested = quit_from_menu || ctx.input(|input| input.viewport().close_requested());
         match self.quit {
-            Quit::Idle
-                if requested && (self.core.build_close_confirmation() || self.build.locked()) =>
-            {
-                self.quit = Quit::ConfirmBuild;
+            Quit::Idle if requested && self.devices.flash.flashing() => {
+                self.quit = Quit::ConfirmFlash;
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             }
             Quit::Idle if requested => {
-                if self.forms.dirty_count() > 0 {
-                    self.editor.request_close_dirty(CloseTarget::Window);
+                self.devices.flash.cancel();
+                self.review_close(ctx);
+            }
+            Quit::StoppingFlash => {
+                if requested {
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-                } else if self.editor.request_close(CloseTarget::Window) {
-                    self.start_shutdown(ctx);
-                } else {
-                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                }
+                if !self.devices.flash.flashing() {
+                    self.quit = Quit::Idle;
+                    self.review_close(ctx);
                 }
             }
             Quit::StoppingBuild | Quit::DetachingBuild => {
@@ -63,10 +66,24 @@ impl Studio {
                     ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 }
             }
-            Quit::ConfirmBuild | Quit::Failed if requested => {
+            Quit::ConfirmFlash | Quit::ConfirmBuild | Quit::Failed if requested => {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             }
             _ => {}
+        }
+    }
+
+    fn review_close(&mut self, ctx: &egui::Context) {
+        if self.core.build_close_confirmation() || self.build.locked() {
+            self.quit = Quit::ConfirmBuild;
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        } else if self.forms.dirty_count() > 0 {
+            self.editor.request_close_dirty(CloseTarget::Window);
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        } else if self.editor.request_close(CloseTarget::Window) {
+            self.start_shutdown(ctx);
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
     }
 
@@ -80,6 +97,19 @@ impl Studio {
     }
 
     pub(super) fn quit_recovery(&mut self, ctx: &egui::Context) {
+        if self.quit == Quit::ConfirmFlash {
+            if let Some(stop) =
+                super::devices::flashing::stop_dialog(ctx, true, self.devices.flash.flashing())
+            {
+                self.quit = if stop {
+                    self.devices.flash.cancel();
+                    Quit::StoppingFlash
+                } else {
+                    Quit::Idle
+                };
+            }
+            return;
+        }
         if self.quit == Quit::ConfirmBuild {
             let remote = self.core.watching_remote_build();
             let (stop, detach, cancel, closed) = super::build::close_build_dialog(

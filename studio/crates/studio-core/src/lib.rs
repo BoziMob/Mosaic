@@ -5,6 +5,7 @@ pub mod device;
 pub mod discovery;
 mod explorer;
 pub mod flash;
+pub mod flash_jobs;
 mod git_status;
 mod layers;
 mod qemu;

@@ -291,11 +291,14 @@ fn writes_verifies_and_detects_changed_media() {
     let mut progress = vec![];
     write_image(
         &mut source,
-        &mut fixture,
         &mut buffer,
         &data,
-        &mut modified,
         &cancel,
+        |chunk| {
+            modified = true;
+            fixture.write_all(chunk)?;
+            Ok(())
+        },
         |count| progress.push(count),
     )
     .unwrap();
@@ -321,11 +324,14 @@ fn interrupted_write_reports_when_the_medium_may_have_changed() {
     let cancel = FlashCancellation::default();
     let error = write_image(
         &mut Cursor::new(&bytes),
-        &mut target,
         &mut buffer,
         &data,
-        &mut modified,
         &cancel,
+        |chunk| {
+            modified = true;
+            target.extend_from_slice(chunk);
+            Ok(())
+        },
         |_| cancel.cancel(),
     )
     .unwrap_err();
@@ -337,17 +343,89 @@ fn interrupted_write_reports_when_the_medium_may_have_changed() {
     modified = false;
     let error = write_image(
         &mut Cursor::new(&bytes),
-        &mut target,
         &mut buffer,
         &data,
-        &mut modified,
         &cancel,
+        |chunk| {
+            modified = true;
+            target.extend_from_slice(chunk);
+            Ok(())
+        },
         |_| {},
     )
     .unwrap_err();
     assert!(error.is::<Cancelled>());
     assert!(!modified);
     assert!(target.is_empty());
+}
+
+#[test]
+fn transfers_aligned_chunks_even_when_the_decoder_returns_fragments() {
+    struct Fragmented<R>(R);
+    impl<R: Read> Read for Fragmented<R> {
+        fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+            let count = output.len().min(73);
+            self.0.read(&mut output[..count])
+        }
+    }
+
+    let bytes = wic();
+    let data = image_data(&bytes);
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(&bytes).unwrap();
+    let compressed = gzip.finish().unwrap();
+    let mut source = Fragmented(flate2::read::GzDecoder::new(compressed.as_slice()));
+    let alignment = 4096;
+    let chunk_size = 3 * SECTOR;
+    let mut storage = vec![0; chunk_size + alignment - 1];
+    let buffer = aligned_chunk(&mut storage, chunk_size, alignment);
+    let mut written = Vec::new();
+    let mut sizes = Vec::new();
+    write_image(
+        &mut source,
+        buffer,
+        &data,
+        &FlashCancellation::default(),
+        |chunk| {
+            assert_eq!(chunk.as_ptr().addr() % alignment, 0);
+            assert!(chunk.len().is_multiple_of(SECTOR));
+            sizes.push(chunk.len());
+            written.extend_from_slice(chunk);
+            Ok(())
+        },
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(written, bytes);
+    assert_eq!(sizes, [3 * SECTOR, 3 * SECTOR, 2 * SECTOR]);
+}
+
+#[test]
+fn transfer_stops_when_the_media_check_or_verification_read_fails() {
+    let bytes = wic();
+    let data = image_data(&bytes);
+    let mut storage = [0; 2 * SECTOR];
+    let mut written = Vec::new();
+    let cancel = FlashCancellation::default();
+    let error = write_image(
+        &mut Cursor::new(&bytes),
+        &mut storage,
+        &data,
+        &cancel,
+        |chunk| {
+            ensure!(written.is_empty(), "The selected SD card changed");
+            written.extend_from_slice(chunk);
+            Ok(())
+        },
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("The selected SD card changed"));
+    assert_eq!(written, &bytes[..2 * SECTOR]);
+
+    let mut short_read = Cursor::new(&bytes[..SECTOR]);
+    let error = verify_image(&mut short_read, &mut storage, &data, &cancel, |_| {}).unwrap_err();
+    assert!(error.to_string().contains("short verification read"));
 }
 
 #[test]

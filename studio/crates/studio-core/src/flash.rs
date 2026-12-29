@@ -154,19 +154,23 @@ pub fn flash(
         );
         let chunk_size = (CHUNK_SIZE / block_size).max(1) * block_size;
         let mut storage = vec![0; chunk_size + alignment - 1];
-        let offset = (alignment - storage.as_ptr().addr() % alignment) % alignment;
-        let buffer = &mut storage[offset..offset + chunk_size];
+        let buffer = aligned_chunk(&mut storage, chunk_size, alignment);
         let result = (|| -> Result<()> {
             cancel.check()?;
             image.check_identity(reader.file())?;
             report(FlashPhase::Writing, 0);
             write_image(
                 &mut reader,
-                device.file_mut(),
                 buffer,
                 &data,
-                &mut modified,
                 cancel,
+                |chunk| {
+                    device.check_current().map_err(anyhow::Error::msg)?;
+                    modified = true;
+                    let written = device.file_mut().write(chunk)?;
+                    ensure!(written == chunk.len(), "The SD card returned a short write");
+                    Ok(())
+                },
                 |processed| report(FlashPhase::Writing, processed),
             )?;
             image.check_identity(reader.file())?;
@@ -203,13 +207,17 @@ pub fn flash(
     })
 }
 
+fn aligned_chunk(storage: &mut [u8], size: usize, alignment: usize) -> &mut [u8] {
+    let offset = (alignment - storage.as_ptr().addr() % alignment) % alignment;
+    &mut storage[offset..offset + size]
+}
+
 fn write_image(
     image: &mut impl Read,
-    device: &mut impl Write,
     buffer: &mut [u8],
     data: &ImageData,
-    modified: &mut bool,
     cancel: &FlashCancellation,
+    mut write: impl FnMut(&[u8]) -> Result<()>,
     mut progress: impl FnMut(u64),
 ) -> Result<()> {
     let mut digest = Sha256::new();
@@ -222,10 +230,7 @@ fn write_image(
             .read_exact(chunk)
             .context("Reading exported WIC image")?;
         cancel.check()?;
-        *modified = true;
-        device
-            .write_all(chunk)
-            .with_context(|| format!("Writing SD card at byte {written}"))?;
+        write(chunk).with_context(|| format!("Writing SD card at byte {written}"))?;
         digest.update(chunk);
         written += count as u64;
         progress(written);
@@ -256,9 +261,13 @@ fn verify_image(
         cancel.check()?;
         let count = (data.size - checked).min(buffer.len() as u64) as usize;
         let chunk = &mut buffer[..count];
-        device
-            .read_exact(chunk)
+        let read = device
+            .read(chunk)
             .with_context(|| format!("Reading SD card for verification at byte {checked}"))?;
+        ensure!(
+            read == count,
+            "The SD card returned a short verification read at byte {checked}"
+        );
         digest.update(chunk);
         checked += count as u64;
         progress(checked);

@@ -303,7 +303,9 @@ fn mbr_geometry(header: &[u8]) -> Result<(u64, bool)> {
     let mut minimum = 0;
     let mut has_gpt = false;
     for partition in header[446..510]
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .filter(|entry| entry[4] != 0)
     {
         let start = u32::from_le_bytes(partition[8..12].try_into().unwrap());

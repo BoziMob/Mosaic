@@ -4,6 +4,7 @@ mod configuration;
 pub mod device;
 pub mod discovery;
 mod explorer;
+pub mod flash;
 mod git_status;
 mod layers;
 mod qemu;

@@ -2,6 +2,7 @@
 
 mod bundles;
 mod files;
+mod git_bundle;
 mod hardware;
 
 pub use bundles::{
@@ -9,6 +10,9 @@ pub use bundles::{
     remove_service, rename_bundle, rename_service, save_manifest,
 };
 pub use files::Undo;
+pub use git_bundle::{
+    GitBundleCancelled, GitBundleImport, GitBundleSource, git_bundle_source, import_git_bundle,
+};
 pub use hardware::{add_target, create_layer, custom_layer_path};
 
 use crate::{Project, Selection, project_manifests, selected_bundles, validate_shape};

@@ -7,6 +7,9 @@ use std::{
 
 use super::validate;
 
+mod tree;
+pub(super) use tree::tree_digest;
+
 #[derive(Debug, Clone)]
 pub(super) enum Edit {
     Write {
@@ -17,6 +20,11 @@ pub(super) enum Edit {
     Move {
         from: PathBuf,
         to: PathBuf,
+    },
+    MoveTree {
+        from: PathBuf,
+        to: PathBuf,
+        digest: [u8; 32],
     },
 }
 
@@ -41,6 +49,11 @@ impl Edit {
                 after: before,
             },
             Self::Move { from, to } => Self::Move { from: to, to: from },
+            Self::MoveTree { from, to, digest } => Self::MoveTree {
+                from: to,
+                to: from,
+                digest,
+            },
         }
     }
 }
@@ -61,20 +74,29 @@ impl Undo {
     pub fn discard(self, root: &Path) -> Result<()> {
         let root = root.canonicalize()?;
         for edit in self.0 {
-            if let Edit::Move { from, to } = edit {
-                for path in [from, to] {
-                    if path.starts_with(".mosaic/trash")
-                        && path.file_name().is_some_and(|n| n == "content")
-                    {
-                        let directory = path.parent().context("invalid recovery path")?;
-                        ensure!(
-                            directory.parent() == Some(Path::new(".mosaic/trash")),
-                            "invalid recovery path"
-                        );
-                        let directory = safe_path(&root, directory)?;
-                        if directory.try_exists()? {
-                            fs::remove_dir_all(directory)?;
+            let (from, to, digest) = match edit {
+                Edit::Move { from, to } => (from, to, None),
+                Edit::MoveTree { from, to, digest } => (from, to, Some(digest)),
+                Edit::Write { .. } => continue,
+            };
+            for path in [from, to] {
+                if path.starts_with(".mosaic/trash")
+                    && path.file_name().is_some_and(|n| n == "content")
+                {
+                    let directory = path.parent().context("invalid recovery path")?;
+                    ensure!(
+                        directory.parent() == Some(Path::new(".mosaic/trash")),
+                        "invalid recovery path"
+                    );
+                    let directory = safe_path(&root, directory)?;
+                    if let Some(digest) = digest {
+                        let recovery = safe_path(&root, &path)?;
+                        if recovery.try_exists()? {
+                            require_tree_digest(&recovery, digest, &|| Ok(()))?;
                         }
+                    }
+                    if directory.try_exists()? {
+                        fs::remove_dir_all(directory)?;
                     }
                 }
             }
@@ -109,7 +131,7 @@ pub(super) fn safe_path(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn execute(root: &Path, edit: &Edit) -> Result<()> {
+fn execute(root: &Path, edit: &Edit, check: &dyn Fn() -> Result<()>) -> Result<()> {
     match edit {
         Edit::Write {
             path,
@@ -141,10 +163,14 @@ fn execute(root: &Path, edit: &Edit) -> Result<()> {
             );
             staged.persist(&path).map_err(|error| error.error)?;
         }
-        Edit::Move { from, to } => {
+        Edit::Move { from, to } | Edit::MoveTree { from, to, .. } => {
             let from = safe_path(root, from)?;
             let to = safe_path(root, to)?;
             ensure!(from.try_exists()?, "missing source: {}", from.display());
+            if let Edit::MoveTree { digest, .. } = edit {
+                require_tree_digest(&from, *digest, check)?;
+                check()?;
+            }
             ensure!(
                 !to.try_exists()?,
                 "destination already exists: {}",
@@ -157,12 +183,36 @@ fn execute(root: &Path, edit: &Edit) -> Result<()> {
     Ok(())
 }
 
+fn require_tree_digest(
+    path: &Path,
+    digest: [u8; 32],
+    check: &dyn Fn() -> Result<()>,
+) -> Result<()> {
+    let actual = tree_digest(path, None, check)
+        .with_context(|| format!("checking for local changes in {}", path.display()))?;
+    ensure!(
+        actual == digest,
+        "directory has local changes: {}",
+        path.display()
+    );
+    Ok(())
+}
+
 pub(super) fn apply(root: &Path, edits: Vec<Edit>) -> Result<Undo> {
+    apply_with_check(root, edits, &|| Ok(()))
+}
+
+pub(super) fn apply_with_check(
+    root: &Path,
+    edits: Vec<Edit>,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<Undo> {
     let root = root.canonicalize()?;
     let mut completed = Vec::new();
     let result = (|| {
         for edit in edits {
-            execute(&root, &edit)?;
+            check()?;
+            execute(&root, &edit, check)?;
             completed.push(edit.inverse());
         }
         validate(&root)
@@ -170,7 +220,7 @@ pub(super) fn apply(root: &Path, edits: Vec<Edit>) -> Result<Undo> {
     completed.reverse();
     if let Err(error) = result {
         for edit in &completed {
-            if let Err(rollback) = execute(&root, edit) {
+            if let Err(rollback) = execute(&root, edit, &|| Ok(())) {
                 bail!("{error:#}; rollback failed: {rollback:#}");
             }
         }

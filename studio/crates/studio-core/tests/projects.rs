@@ -497,3 +497,59 @@ fn managed_changes_support_multiple_undo_redo_and_preserve_failed_history() {
     settle(&mut core, &wake);
     assert!(core.state().error.is_none(), "{:?}", core.state().error);
 }
+
+#[test]
+fn git_bundle_cancel_keeps_the_project_busy_until_the_worker_finishes() {
+    use studio_core::GitBundleImport;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    core.create_project(root.clone(), "Example".into(), Template::Empty);
+    settle(&mut core, &wake);
+
+    let (release_worker, until_released) = mpsc::channel::<()>();
+    let (worker_ready, started) = mpsc::channel();
+    let pending = core.run_file_task(move |_| {
+        worker_ready.send(()).unwrap();
+        until_released.recv().unwrap();
+        Ok(())
+    });
+    started.recv_timeout(Duration::from_secs(10)).unwrap();
+    let request = || GitBundleImport {
+        url: temp.path().join("missing-origin").display().to_string(),
+        revision: "HEAD".into(),
+        path: None,
+        update: None,
+    };
+    assert!(core.can_import_git_bundle());
+    core.import_git_bundle(request());
+    assert!(!core.can_import_git_bundle());
+    assert!(!core.availability(Command::CloseProject).is_enabled());
+    assert!(!core.availability(Command::BuildImage).is_enabled());
+    assert!(!core.availability(Command::Undo).is_enabled());
+    assert!(core.availability(Command::Cancel).is_enabled());
+    core.execute(Command::Cancel);
+    assert!(core.state().git_bundle.as_ref().unwrap().cancelling());
+    assert!(core.state().busy);
+    assert!(!core.availability(Command::Cancel).is_enabled());
+
+    release_worker.send(()).unwrap();
+    pending
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
+    settle(&mut core, &wake);
+    assert!(core.state().git_bundle.is_none());
+    assert!(core.state().error.is_none());
+    assert!(core.state().project.as_ref().unwrap().bundles.is_empty());
+    assert!(!core.can_undo_configuration());
+    assert!(core.can_import_git_bundle());
+
+    core.import_git_bundle(request());
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_some());
+    assert!(core.state().project.as_ref().unwrap().bundles.is_empty());
+    assert!(!core.can_undo_configuration());
+    assert!(core.can_import_git_bundle());
+}

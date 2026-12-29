@@ -18,9 +18,11 @@ pub use build::{
     ActiveBuild, BuildAction, BuildKind, BuildRecord, BuildSettings, BuildState, BuildStatus,
     Diagnostic, RemoteBuild, RemoteConnection,
 };
-pub use configuration::ConfigurationChange;
+pub use configuration::{ConfigurationChange, GitBundleJob};
 pub use layers::{CancellationToken, Candidate, Catalog, LayerRequest, ManagedSource, Plan};
-pub use mosaic_project::operations::{BundleTemplate, ServiceTemplate, custom_layer_path};
+pub use mosaic_project::operations::{
+    BundleTemplate, GitBundleImport, GitBundleSource, ServiceTemplate, custom_layer_path,
+};
 pub use state::{Availability, Command, Effect, State, TaskId, TaskStatus, ValidationResult};
 
 pub use explorer::{
@@ -41,7 +43,7 @@ use std::{
 };
 use storage::Preferences;
 use tokio::sync::mpsc;
-use workflows::{Outcome, StorePath};
+use workflows::{Event as WorkflowEvent, Outcome, StorePath};
 
 enum OpenAction {
     Open,
@@ -55,8 +57,8 @@ pub struct Core {
     tasks: tasks::Tasks,
     store: StorePath,
     wake: Arc<dyn Fn() + Send + Sync>,
-    workflow_events: mpsc::UnboundedReceiver<anyhow::Result<Outcome>>,
-    workflow_sender: mpsc::UnboundedSender<anyhow::Result<Outcome>>,
+    workflow_events: mpsc::UnboundedReceiver<WorkflowEvent>,
+    workflow_sender: mpsc::UnboundedSender<WorkflowEvent>,
     open_picker: Option<(u64, Option<PathBuf>)>,
     upgrade_relocated_from: Option<PathBuf>,
     shutdown_ready: bool,
@@ -180,13 +182,19 @@ impl Core {
 
     /// Rechecks availability before changing state or returning a host effect.
     pub fn execute(&mut self, command: Command) -> Option<Effect> {
-        if command == Command::Cancel && self.availability(command).is_enabled() {
-            self.tasks.cancel();
-        }
         if !self.availability(command).is_enabled() {
             return None;
         }
         match command {
+            Command::Cancel => {
+                if let Some(job) = &self.state.git_bundle {
+                    job.cancel();
+                    None
+                } else {
+                    self.tasks.cancel();
+                    self.state.execute(command)
+                }
+            }
             Command::ValidateProject if self.state.project.is_some() => {
                 self.validate_current_project();
                 None
@@ -296,9 +304,19 @@ impl Core {
                 tasks::Event::Finished(id, result) => self.state.finish(id, result),
             }
         }
-        if let Ok(result) = self.workflow_events.try_recv() {
-            self.apply_workflow(result);
+        for _ in 0..32 {
+            let Ok(event) = self.workflow_events.try_recv() else {
+                break;
+            };
             count += 1;
+            match event {
+                WorkflowEvent::GitBundleProgress(progress) => {
+                    if let Some(job) = &mut self.state.git_bundle {
+                        job.progress = progress;
+                    }
+                }
+                WorkflowEvent::Finished(result) => self.apply_workflow(*result),
+            }
         }
         while let Some(event) = self.qemu_job.as_ref().and_then(qemu::QemuJob::next_event) {
             if !event.is_active() {
@@ -325,6 +343,9 @@ impl Core {
         self.build_log_request = None;
         self.upgrade_relocated_from = None;
         self.tasks.cancel();
+        if let Some(job) = &self.state.git_bundle {
+            job.cancel();
+        }
         self.stop_qemu();
         self.state.replace_session();
         if self.open_picker.take().is_some() {
@@ -655,7 +676,7 @@ impl Core {
         if let Err(error) = self.tasks.run_workflow(
             move || operation(store),
             move |result| {
-                let _ = sender.send(result);
+                let _ = sender.send(WorkflowEvent::Finished(Box::new(result)));
                 wake();
             },
         ) {
@@ -665,6 +686,7 @@ impl Core {
 
     fn apply_workflow(&mut self, result: anyhow::Result<Outcome>) {
         self.state.busy = false;
+        self.state.git_bundle = None;
         let closing = std::mem::take(&mut self.closing_project);
         match result {
             Ok(Outcome::Loaded(preferences, recents, build_settings, overrides, warning)) => {
@@ -737,6 +759,7 @@ impl Core {
             }
             Ok(Outcome::Recents(recents)) => self.state.recents = recents,
             Ok(Outcome::FilesChanged) => {}
+            Ok(Outcome::GitBundleCancelled) => {}
             Ok(Outcome::ConfigurationHistoryDiscarded) => {
                 self.configuration_undo.clear();
                 self.configuration_redo.clear();
@@ -748,6 +771,7 @@ impl Core {
                     configuration::reconcile_workspace(previous, &mut project);
                 }
                 self.state.project = Some(*project);
+                self.state.configuration_revision += 1;
                 match (self.configuration_direction.take(), undo) {
                     (Some(false), Some(redo)) => {
                         self.configuration_undo.pop();

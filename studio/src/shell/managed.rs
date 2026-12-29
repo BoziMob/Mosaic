@@ -3,7 +3,10 @@
 use super::forms::DialogForm;
 use eframe::egui;
 use std::path::PathBuf;
-use studio_core::{BundleTemplate, ConfigurationChange, Core, ServiceTemplate, custom_layer_path};
+use studio_core::{
+    BundleTemplate, ConfigurationChange, Core, GitBundleImport, GitBundleSource, ServiceTemplate,
+    custom_layer_path,
+};
 
 #[derive(Clone)]
 pub(super) enum Request {
@@ -12,6 +15,8 @@ pub(super) enum Request {
     RemoveExternal(String, usize),
     RestoreExternal,
     CreateBundle,
+    ImportGit,
+    UpdateGit(String, GitBundleSource),
     Adopt,
     AddService(String),
     RenameBundle(String),
@@ -26,6 +31,12 @@ pub(super) enum Request {
     DiscardHistory,
 }
 
+impl Request {
+    pub(super) fn is_git(&self) -> bool {
+        matches!(self, Self::ImportGit | Self::UpdateGit(..))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Managed {
     dialog: Option<Dialog>,
@@ -37,6 +48,7 @@ struct Dialog {
     request: Request,
     name: String,
     extra: String,
+    bundle_path: String,
     template: usize,
     form: DialogForm,
 }
@@ -65,6 +77,7 @@ impl Managed {
             request,
             name: String::new(),
             extra: String::new(),
+            bundle_path: String::new(),
             template: 0,
             form: DialogForm::default(),
         });
@@ -78,7 +91,13 @@ impl Managed {
         self.dialog.is_some() || self.layers.pending() || self.blocked
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, core: &mut Core, dirty: bool) {
+    pub(super) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        core: &mut Core,
+        dirty: bool,
+        git_blocked: bool,
+    ) {
         self.layers.show(ctx, core, dirty);
         if self.blocked {
             let modal = egui::Modal::new(egui::Id::new("managed-dirty-draft")).show(ctx, |ui| {
@@ -116,6 +135,24 @@ impl Managed {
                         &["Empty draft", "Qt Widgets", "Qt Quick"],
                     );
                     ("New Bundle", "Create")
+                }
+                Request::ImportGit => {
+                    ui.heading("Import from Git");
+                    field(&mut dialog.form, ui, "Repository URL", &mut dialog.name);
+                    field(&mut dialog.form, ui, "Revision (branch, tag, or commit)", &mut dialog.extra);
+                    field(&mut dialog.form, ui, "Bundle path (optional)", &mut dialog.bundle_path);
+                    ("Import from Git", "Import")
+                }
+                Request::UpdateGit(bundle, source) => {
+                    ui.heading(format!("Update {bundle} from Git"));
+                    ui.label("Repository URL");
+                    ui.monospace(&source.url);
+                    ui.label("Bundle path");
+                    ui.monospace(&source.path);
+                    ui.label(format!("Current revision ({})", source.revision));
+                    ui.monospace(&source.commit);
+                    field(&mut dialog.form, ui, "New revision (branch, tag, or commit)", &mut dialog.extra);
+                    ("Update from Git", "Update")
                 }
                 Request::Adopt => {
                     ui.heading("Generate Manifest");
@@ -232,6 +269,7 @@ impl Managed {
             let needs_name = matches!(
                 dialog.request,
                 Request::CreateBundle
+                    | Request::ImportGit
                     | Request::Adopt
                     | Request::AddService(_)
                     | Request::RenameBundle(_)
@@ -239,23 +277,32 @@ impl Managed {
                     | Request::CreateLayer
                     | Request::AddTarget
             );
-            let needs_extra = matches!(dialog.request, Request::AddService(_) | Request::AddTarget);
+            let git = dialog.request.is_git();
+            let needs_extra = git || matches!(dialog.request, Request::AddService(_) | Request::AddTarget);
             let valid = (!needs_name || !dialog.name.trim().is_empty())
                 && (!needs_extra || !dialog.extra.trim().is_empty())
                 && valid_layer_name
-                && !core.state().busy;
+                && !core.state().busy
+                && (!git || (core.can_import_git_bundle() && !git_blocked));
             let _ = title;
             ui.separator();
             ui.horizontal(|ui| {
                 let cancel = ui.button("Cancel").clicked();
-                let apply = ui.add_enabled(valid, egui::Button::new(action)).clicked();
-                (cancel, apply)
+                let mut apply = ui.add_enabled(valid, egui::Button::new(action));
+                if git && git_blocked {
+                    apply = apply.on_disabled_hover_text(
+                        "Save or discard drafts and finish other workspace operations first",
+                    );
+                }
+                (cancel, apply.clicked())
             })
             .inner
         });
         if modal.inner.1 {
             let dialog = self.dialog.take().expect("open dialog");
-            if let Some(change) = dialog.change(core) {
+            if dialog.request.is_git() {
+                core.import_git_bundle(dialog.git_request());
+            } else if let Some(change) = dialog.change(core) {
                 core.change_configuration(change);
             }
         } else if modal.inner.0 || modal.should_close() {
@@ -265,10 +312,33 @@ impl Managed {
 }
 
 impl Dialog {
+    fn git_request(self) -> GitBundleImport {
+        let revision = self.extra.trim().to_owned();
+        match self.request {
+            Request::ImportGit => {
+                let path = self.bundle_path;
+                GitBundleImport {
+                    url: self.name,
+                    revision,
+                    path: (!path.is_empty()).then_some(path),
+                    update: None,
+                }
+            }
+            Request::UpdateGit(id, source) => GitBundleImport {
+                url: source.url,
+                revision,
+                path: None,
+                update: Some(id),
+            },
+            _ => unreachable!("Git bundle dialog"),
+        }
+    }
+
     fn change(self, core: &Core) -> Option<ConfigurationChange> {
         let name = self.name.trim().to_owned();
         let extra = self.extra.trim().to_owned();
         Some(match self.request {
+            Request::ImportGit | Request::UpdateGit(..) => unreachable!("Git bundle dialog"),
             Request::AddExternal
             | Request::UpdateExternal(_)
             | Request::RemoveExternal(..)
@@ -366,7 +436,7 @@ mod tests {
             let add_target = matches!(request, Request::AddTarget);
             managed.open(request, &mut studio.core);
 
-            let mut draw = |ctx: &egui::Context| managed.show(ctx, &mut studio.core, false);
+            let mut draw = |ctx: &egui::Context| managed.show(ctx, &mut studio.core, false, false);
             frame(&ctx, vec![], &mut draw);
             frame(&ctx, vec![egui::Event::Text("board".into())], &mut draw);
 

@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod builder;
+mod bundle;
 mod project_build;
 mod remote;
 
@@ -32,6 +33,11 @@ enum Action {
     Project {
         #[command(subcommand)]
         command: ProjectAction,
+    },
+    /// Import or update an application bundle from Git
+    Bundle {
+        #[command(subcommand)]
+        command: bundle::BundleCommand,
     },
     /// Generate or regenerate a bundle manifest from source evidence
     Manifest {
@@ -147,6 +153,7 @@ fn main() -> ExitCode {
 fn run(action: Action) -> Result<()> {
     match action {
         Action::Remote { command } => command.run()?,
+        Action::Bundle { command } => command.run()?,
         Action::Project { command } => match command {
             ProjectAction::Build(args) => args.run(false)?,
             ProjectAction::Rebuild(args) => args.run(true)?,

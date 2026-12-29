@@ -173,6 +173,23 @@ to save the new pin, or use managed change undo to return to the previous
 revision. Use **Restore Missing Layers** if a pinned checkout is missing. Store product
 overrides in a project-owned layer.
 
+.. _studio-git-bundles:
+
+Import Git bundles in Studio
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In the Explorer's **Project** view, open the **…** menu and choose
+**Import from Git…**. Enter the repository URL, a revision and, if needed,
+the bundle directory within the repository. Use **Cancel** in the status bar
+to stop a transfer. The imported bundle appears in the Explorer when the
+operation succeeds.
+
+To update an imported bundle, choose **Update from Git…** from the bundle's
+context menu. Studio shows the current commit and uses the recorded repository
+and bundle path. Enter the revision to import. An update requires the copy on
+disk to match the previously imported source tree. See :ref:`git-bundles` for
+supported layouts, Git authentication and sharing the imported files.
+
 Bundles and files
 ~~~~~~~~~~~~~~~~~
 

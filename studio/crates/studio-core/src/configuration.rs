@@ -2,12 +2,15 @@
 
 use crate::{
     Core,
-    workflows::{self, Outcome},
+    workflows::{self, Event, Outcome},
 };
 use anyhow::{Context, Result};
+use mosaic_build::CancellationToken;
 use mosaic_project::{
     Project,
-    operations::{self, BundleTemplate, ServiceTemplate, Undo},
+    operations::{
+        self, BundleTemplate, GitBundleCancelled, GitBundleImport, ServiceTemplate, Undo,
+    },
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -78,7 +81,79 @@ pub enum ConfigurationChange {
     DiscardHistory,
 }
 
+/// The current phase of an import or update and its cancellation request.
+pub struct GitBundleJob {
+    pub progress: String,
+    token: CancellationToken,
+}
+
+impl GitBundleJob {
+    pub fn cancelling(&self) -> bool {
+        self.token.is_cancelled()
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.token.cancel();
+    }
+}
+
+impl Drop for GitBundleJob {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
 impl Core {
+    pub fn can_import_git_bundle(&self) -> bool {
+        self.state.project.is_some()
+            && !self.state.busy
+            && !self.state.stopping
+            && self.state.task.is_none()
+            && self.state.build.active.is_none()
+    }
+
+    /// Vendor a Git snapshot on the project worker while Studio retains the project lock.
+    pub fn import_git_bundle(&mut self, request: GitBundleImport) {
+        if !self.can_import_git_bundle() {
+            return;
+        }
+        let root = self
+            .state
+            .project
+            .as_ref()
+            .expect("open project")
+            .root
+            .clone();
+        let token = CancellationToken::default();
+        self.state.git_bundle = Some(GitBundleJob {
+            progress: if request.update.is_some() {
+                "Preparing bundle update".into()
+            } else {
+                "Preparing Git import".into()
+            },
+            token: token.clone(),
+        });
+        self.configuration_direction = None;
+        let sender = self.workflow_sender.clone();
+        let wake = self.wake.clone();
+        self.run_workflow(move |_| {
+            let undo = mosaic_build::with_project_build_lock(&root, || {
+                operations::import_git_bundle(&root, &request, &|| token.is_cancelled(), &|phase| {
+                    let _ = sender.send(Event::GitBundleProgress(phase.to_owned()));
+                    wake();
+                })
+            });
+            match undo {
+                Ok(undo) => {
+                    let project = workflows::reload_project(&root)?;
+                    Ok(Outcome::ConfigurationChanged(Box::new(project), Some(undo)))
+                }
+                Err(error) if error.is::<GitBundleCancelled>() => Ok(Outcome::GitBundleCancelled),
+                Err(error) => Err(error),
+            }
+        });
+    }
+
     /// Apply a managed change while retaining the current project lock.
     pub fn change_configuration(&mut self, change: ConfigurationChange) {
         if self.state.busy || self.state.stopping {

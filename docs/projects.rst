@@ -132,6 +132,72 @@ until explicitly discarded. Changes made outside Studio can prevent undo from
 overwriting a file. Save validates the draft and preserves the previous file
 when validation fails or the file changed externally.
 
+.. _git-bundles:
+
+Import bundles from Git
+-----------------------
+
+Import a compatible application or service bundle from a Git repository on
+the Mosaic host. The selected directory, at the repository root or nested
+inside it, must contain a tracked ``mosaic-app.json``, the license and every
+source file referenced by the manifest. See :doc:`applications` for the bundle
+contract. Mosaic detects one manifest automatically. If the revision contains
+several manifests, supply the repository-relative bundle directory with
+``--path``. Use ``--path .`` to select the repository root explicitly.
+
+The import copies tracked regular files and preserves executable bits. Mosaic
+rejects symlinks, submodules and Git LFS pointers in the selected bundle. Put
+all source and resources needed by the bundle inside that directory.
+
+Pass a branch, tag, ``HEAD`` or full commit ID as the revision. For a SHA-256
+repository, pass the full commit ID. Mosaic resolves the revision to an exact
+commit and copies the bundle into ``apps/<id>``, using the ID from the manifest.
+The resolved commit, repository and bundle path are recorded
+in ``apps/<id>/mosaic-git.json``. The command reports the commit as part of its
+progress output. Validation and local or remote builds use the imported files
+directly. Later changes to the upstream branch take effect when you update the
+bundle explicitly.
+
+.. code-block:: bash
+
+   mosaic bundle import kitchen https://git.example.org/team/sensor-panel.git \
+     --revision v1.2.0 --path packages/sensor-panel
+   mosaic bundle update kitchen sensor-panel --revision v1.3.0
+
+The update uses the recorded repository and directory. Pass ``--path`` on the
+update if the bundle moved within the repository. The manifest must still
+declare the same bundle ID. Mosaic refuses an update when the imported files or
+their provenance have changed or when local files have been added. Preserve
+those changes before restoring the original snapshot and retrying. To carry
+changes into the next snapshot, commit them to the source repository and update
+to that revision. Press **Ctrl+C** to cancel a transfer.
+
+Commit the complete ``apps/<id>`` directory, including ``mosaic-git.json``, in
+the product repository so collaborators can validate and build a clean clone
+with the matching Mosaic release. If ignore rules match files that were tracked
+upstream, explicitly stage those imported files with ``git add -f -- apps/<id>``
+from the project root. Configure the product checkout to preserve the imported
+file bytes and executable bits for reproducible builds and updates. Product
+Git attributes, including imported ``.gitattributes``, filters and line-ending
+conversion can transform files when staging or checking out the snapshot and
+count as local edits.
+Fetch access to the upstream repository is required for explicit imports and
+updates. Use a shared repository URL if your collaborators will update the bundle
+themselves. The usual :doc:`remote-builds` synchronization rules apply to imported
+files.
+
+The Git executable on the Mosaic host does the fetching. Use an HTTPS URL with
+a configured Git credential helper, an SSH URL with host configuration and an
+agent, or a local Git path or ``file://`` URL. Set up access in Git first because
+imports run without terminal prompts. Keep credentials out of the URL because
+Mosaic records it in the project files. Review imported source files, build
+scripts and service units before building or running the application. Mosaic
+copies files from the selected commit without running their code during import.
+Builds can execute code supplied by the bundle, including on a remote build
+server.
+
+See :ref:`studio-git-bundles` for the Studio workflow.
+
 Variants
 --------
 

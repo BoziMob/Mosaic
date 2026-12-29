@@ -27,7 +27,7 @@ pub enum ServiceTemplate {
     Python,
 }
 
-fn id_valid(id: &str) -> bool {
+pub(super) fn id_valid(id: &str) -> bool {
     id.as_bytes()
         .first()
         .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())

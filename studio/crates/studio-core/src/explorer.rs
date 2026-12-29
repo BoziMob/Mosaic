@@ -28,6 +28,7 @@ pub struct Bundle {
     pub include_in_prod: bool,
     pub enabled: bool,
     pub selected: bool,
+    pub git_source: Option<crate::GitBundleSource>,
 }
 
 pub struct BundleSource {

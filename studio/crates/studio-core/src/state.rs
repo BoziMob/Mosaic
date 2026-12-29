@@ -240,6 +240,8 @@ pub struct State {
     /// Overrides keyed by command ID, with an empty list disabling a shortcut.
     pub shortcut_overrides: BTreeMap<String, Vec<Shortcut>>,
     pub busy: bool,
+    pub git_bundle: Option<crate::GitBundleJob>,
+    pub configuration_revision: u64,
     pub error: Option<String>,
     pub project: Option<ProjectSession>,
     pub recents: Vec<RecentProject>,
@@ -260,6 +262,8 @@ impl Default for State {
             advanced: false,
             shortcut_overrides: BTreeMap::new(),
             busy: false,
+            git_bundle: None,
+            configuration_revision: 0,
             error: None,
             project: None,
             recents: Vec::new(),
@@ -299,6 +303,11 @@ impl State {
                 Availability::Enabled
             }
             _ if self.stopping => Availability::Disabled("Studio is shutting down"),
+            Command::SaveFile | Command::Undo | Command::Redo | Command::CloseTab
+                if self.git_bundle.is_some() =>
+            {
+                Availability::Disabled("Git bundle operation in progress")
+            }
             Command::CloseTab
             | Command::NextTab
             | Command::PreviousTab
@@ -420,6 +429,17 @@ impl State {
             }
             Command::ValidateProject if self.task.is_some() || self.busy => {
                 Availability::Disabled("Another operation is in progress")
+            }
+            Command::Cancel if self.git_bundle.is_some() => {
+                if self
+                    .git_bundle
+                    .as_ref()
+                    .is_some_and(crate::GitBundleJob::cancelling)
+                {
+                    Availability::Disabled("Cancelling Git bundle operation")
+                } else {
+                    Availability::Enabled
+                }
             }
             Command::Cancel if self.task.is_none() => {
                 Availability::Disabled("No validation is in progress")

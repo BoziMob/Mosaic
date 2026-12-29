@@ -462,6 +462,13 @@ impl Studio {
                     if ui.button("Cancel preparation").clicked() {
                         chosen = Some(Command::CancelBuild);
                     }
+                } else if let Some(job) = &self.core.state().git_bundle {
+                    ui.spinner();
+                    ui.label(if job.cancelling() {
+                        "Cancelling Git bundle operation"
+                    } else {
+                        &job.progress
+                    });
                 } else {
                     match &self.core.state().task {
                         Some(TaskStatus::Picking { .. }) => {
@@ -820,11 +827,13 @@ impl eframe::App for Studio {
             }
         }
         self.creation(ctx, frame);
+        let git_blocked = self.configuration_edits_pending() || self.build.locked();
         self.managed.show(
             ctx,
             &mut self.core,
             self.forms
                 .is_dirty(std::path::Path::new("mosaic-project.json")),
+            git_blocked,
         );
         self.build_dialogs(ctx);
         self.about(ctx);

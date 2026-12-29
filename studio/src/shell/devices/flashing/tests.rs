@@ -1,6 +1,7 @@
 use super::*;
-use crate::shell::tests::{click, frame, text_position};
+use crate::shell::tests::{click, frame, test_studio, text_position};
 use std::{cell::Cell, path::Path};
+use studio_core::Command;
 
 #[test]
 fn flash_review_shows_the_exact_image_and_drive_and_requires_a_button_press() {
@@ -57,4 +58,52 @@ fn cancelling_with_modified_media_keeps_the_partial_write_warning() {
     text_position(&result, "Flash cancelled");
     text_position(&result, "Fixture interrupted write");
     text_position(&result, INTERRUPTED_MEDIA);
+}
+
+#[test]
+fn flash_failures_stay_accessible_when_devices_is_closed() {
+    let ctx = egui::Context::default();
+    let (mut studio, _directory) = test_studio(&ctx);
+    assert!(!studio.devices.is_open());
+
+    for (cancelled, media_may_be_modified, status) in [
+        (false, false, "SD card flash failed"),
+        (true, false, "SD card flash cancelled"),
+        (true, true, "Check the SD card"),
+    ] {
+        studio.devices.flash.scope = Some(Scope {
+            session: 1,
+            target: "fixture".into(),
+            profile: Profile::Dev,
+            variant: None,
+        });
+        studio.devices.flash.outcome = Some(Err(FlashFailure {
+            message: "Fixture flash result".into(),
+            cancelled,
+            media_may_be_modified,
+        }));
+        studio.devices.flash.poll(&studio.core);
+        let clicked = Cell::new(None);
+        let draw = |ctx: &egui::Context| clicked.set(studio.status(ctx));
+        let result = frame(&ctx, vec![], draw);
+        click(&ctx, text_position(&result, status), draw);
+        assert_eq!(clicked.get(), Some(Command::Devices));
+    }
+}
+
+#[test]
+fn verified_flash_explains_platform_removal() {
+    let ctx = egui::Context::default();
+    let result = frame(&ctx, vec![], |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| show_result(ui, &Ok(()), true));
+    });
+    if cfg!(target_os = "macos") {
+        text_position(&result, "Image verified and card ejected");
+    } else {
+        text_position(&result, "Image verified");
+        text_position(
+            &result,
+            "If the desktop remounted the card, use Safe Removal before unplugging it.",
+        );
+    }
 }

@@ -72,10 +72,13 @@ impl FlashUi {
         match &self.stage {
             Stage::Writing(job) if job.cancelling() => Some("Stopping SD card flash"),
             Stage::Writing(_) => Some("SD card flash in progress"),
+            Stage::Checking(_) => Some("Checking SD card image"),
             _ => match &self.outcome {
                 Some(Ok(())) => Some("SD card flash complete"),
                 Some(Err(error)) if error.media_may_be_modified => Some("Check the SD card"),
-                _ => None,
+                Some(Err(error)) if error.cancelled => Some("SD card flash cancelled"),
+                Some(Err(_)) => Some("SD card flash failed"),
+                None => None,
             },
         }
     }
@@ -84,6 +87,14 @@ impl FlashUi {
         self.ask_cancel = false;
         match &self.stage {
             Stage::Writing(job) => job.cancel(),
+            Stage::Checking(_) => {
+                self.stage = Stage::Selecting;
+                self.outcome = Some(Err(FlashFailure {
+                    message: "The image and card check was cancelled".into(),
+                    cancelled: true,
+                    media_may_be_modified: false,
+                }));
+            }
             _ => self.stage = Stage::Selecting,
         }
     }
@@ -104,8 +115,7 @@ impl FlashUi {
             self.image = None;
             self.card = None;
             if !self.flashing() {
-                self.stage = Stage::Selecting;
-                self.outcome = None;
+                self.cancel();
             }
         }
     }
@@ -154,7 +164,7 @@ impl FlashUi {
                     self.stage = Stage::Selecting;
                     self.outcome = Some(result);
                     self.ask_cancel = false;
-                    // The successful card was ejected. Failed operations can also change mount state.
+                    // Both completed and interrupted operations can change mount state.
                     self.inventory = Inventory::Idle;
                     self.image = None;
                     self.card = None;
@@ -244,6 +254,7 @@ impl FlashUi {
             |name| format!("{name} variant"),
         );
         ui.weak(format!("{profile} profile, {variant}"));
+        ui.weak("Use a WIC image and an SD card with 512-byte logical sectors.");
 
         let can_scan = enabled && self.stage.selecting();
         if (can_scan && matches!(self.inventory, Inventory::Idle))
@@ -443,12 +454,15 @@ fn show_progress(ui: &mut egui::Ui, progress: Option<&FlashProgress>, cancelling
 fn show_result(ui: &mut egui::Ui, result: &Result<(), FlashFailure>, image_verified: bool) {
     match result {
         Ok(()) => {
-            ui.strong(if cfg!(target_os = "macos") {
-                "Image verified and card ejected"
+            if cfg!(target_os = "macos") {
+                ui.strong("Image verified and card ejected");
+                ui.label("You can remove the SD card.");
             } else {
-                "Image verified"
-            });
-            ui.label("You can remove the SD card.");
+                ui.strong("Image verified");
+                ui.label(
+                    "If the desktop remounted the card, use Safe Removal before unplugging it.",
+                );
+            }
         }
         Err(error) => {
             let heading = if error.cancelled {

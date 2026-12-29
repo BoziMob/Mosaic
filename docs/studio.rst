@@ -462,7 +462,8 @@ Flash an SD card
 
 An SD card flash erases the selected drive. Use a spare card and disconnect
 other removable drives before starting. The card must have room for the
-uncompressed disk image.
+uncompressed disk image. Studio supports WIC images and cards with
+512-byte logical sectors.
 
 #. Open the Mosaic project and choose the intended profile and variant in
    the build configuration. Build the image for the intended hardware. If
@@ -482,8 +483,8 @@ uncompressed disk image.
    size before showing the destructive confirmation. Verify the image
    path and drive again, then choose **Erase and Flash**.
 #. Keep the card connected while Studio writes, flushes and reads back the
-   written data for verification. Remove it only when Studio reports that
-   verification succeeded and the card is ready to remove.
+   written data for verification. Wait for the result before removing the
+   card. If you close Devices, the status bar opens the flash result.
 
 On Linux, use a host with kernel disk sequence support (Linux 5.15 or
 later). Unmount every filesystem on the selected card in the host file
@@ -491,9 +492,13 @@ manager while keeping the device connected. Studio needs write access to
 the card's whole block device. If access is denied, ask the host
 administrator to configure scoped device access for the removable reader
 or card. Studio checks the mounts again and opens the card exclusively.
+After verification, Studio releases the card and Linux may rescan its
+partitions. If the desktop mounts the card again, use the host's **Safe
+Removal** action before unplugging it.
 
 On macOS, Studio uses the system disk tools to unmount the selected drive
-and eject it after verification. Close files or applications using the
+and eject it after verification. Remove the card after Studio reports that
+it was ejected. Close files or applications using the
 card if unmounting fails. If macOS prompts for access to removable volumes,
 allow access for Studio. See `Apple's guide to app file access
 <https://support.apple.com/guide/security/controlling-app-access-to-files-secddd1d86a6/web>`_.

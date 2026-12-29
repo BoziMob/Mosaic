@@ -167,9 +167,12 @@ pub fn list_flash_images(
     let profile = build::profile_name(profile);
     let directory = build::artifact_directory(root, variant, target, profile);
     let missing = || {
+        let scope = variant.map_or_else(
+            || "base project".to_owned(),
+            |name| format!("variant {name}"),
+        );
         format!(
-            "No local WIC image for {target}, {profile} profile, {} variant. Build this image or download its artifacts from Build History. Expected exports in {}",
-            variant.unwrap_or("default"),
+            "No local WIC image for {target}, {profile} profile, {scope}. Build this image or download its artifacts from Build History. Expected exports in {}",
             directory.display(),
         )
     };

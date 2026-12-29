@@ -1,4 +1,4 @@
-use super::FlashCancellation;
+use super::{FlashCancellation, SECTOR, gpt::Gpt};
 use crate::{Profile, build};
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
@@ -8,8 +8,6 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-
-const SECTOR: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -111,7 +109,11 @@ impl FlashImage {
         reader
             .read_exact(&mut header)
             .context("Reading WIC partition table")?;
-        let minimum_sectors = minimum_sectors(&header)?;
+        let (minimum_sectors, has_gpt) = mbr_geometry(&header[..SECTOR])?;
+        let mut gpt = has_gpt.then(|| Gpt::new(&header[SECTOR..])).transpose()?;
+        if let Some(gpt) = &gpt {
+            fits(gpt.image_size(), capacity)?;
+        }
         let mut digest = Sha256::new();
         digest.update(header);
         let mut size = header.len() as u64;
@@ -124,8 +126,12 @@ impl FlashImage {
             if count == 0 {
                 break;
             }
+            let offset = size;
             size += count as u64;
             fits(size, capacity)?;
+            if let Some(gpt) = &mut gpt {
+                gpt.observe(offset, &buffer[..count]);
+            }
             digest.update(&buffer[..count]);
         }
         self.check_identity(reader.file())?;
@@ -134,6 +140,9 @@ impl FlashImage {
             size.is_multiple_of(SECTOR as u64) && size / SECTOR as u64 >= minimum_sectors,
             "The WIC image is truncated or does not contain complete sectors"
         );
+        if let Some(gpt) = gpt {
+            gpt.validate(size)?;
+        }
         Ok(ImageData {
             size,
             digest: digest.finalize().into(),
@@ -286,12 +295,13 @@ pub(super) struct ImageData {
     pub(super) digest: [u8; 32],
 }
 
-fn minimum_sectors(header: &[u8; 2 * SECTOR]) -> Result<u64> {
+fn mbr_geometry(header: &[u8]) -> Result<(u64, bool)> {
     ensure!(
         header[510..512] == [0x55, 0xaa],
         "The image has no WIC partition table"
     );
     let mut minimum = 0;
+    let mut has_gpt = false;
     for partition in header[446..510]
         .chunks_exact(16)
         .filter(|entry| entry[4] != 0)
@@ -304,14 +314,15 @@ fn minimum_sectors(header: &[u8; 2 * SECTOR]) -> Result<u64> {
         );
         if partition[4] == 0xee {
             ensure!(
-                &header[SECTOR..SECTOR + 8] == b"EFI PART",
-                "The WIC image has an invalid GPT header"
+                start == 1 && !has_gpt,
+                "The WIC image has an invalid protective MBR"
             );
+            has_gpt = true;
         }
         minimum = minimum.max(u64::from(start) + u64::from(length));
     }
     ensure!(minimum > 0, "The WIC image has no partitions");
-    Ok(minimum)
+    Ok((minimum, has_gpt))
 }
 
 fn fits(size: u64, capacity: u64) -> Result<()> {

@@ -1,5 +1,6 @@
 //! Select, confirm, write and verify local SD card images.
 
+mod gpt;
 mod image;
 mod media;
 
@@ -19,6 +20,7 @@ pub use image::{FlashImage, list_flash_images};
 pub use media::{RemovableMedia, list_removable_media};
 
 const CHUNK_SIZE: usize = 1024 * 1024;
+const SECTOR: usize = 512;
 
 /// A cooperative cancellation token for preflight and flashing.
 #[derive(Debug, Clone, Default)]

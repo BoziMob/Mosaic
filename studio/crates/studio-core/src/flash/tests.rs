@@ -150,20 +150,13 @@ fn rejects_corrupt_truncated_and_changed_exports() {
 #[test]
 fn recognizes_gpt_wic_images() {
     let root = tempfile::tempdir().unwrap();
-    let path = export(root.path(), None, TARGET, Profile::Dev).join(RAW);
+    let path = export(root.path(), None, TARGET, Profile::Dev).join(format!("{RAW}.gz"));
     let token = FlashCancellation::default();
-    let mut bytes = wic();
-    bytes[450] = 0xee;
-    fs::write(&path, &bytes).unwrap();
-    let [image] = list_flash_images(root.path(), TARGET, Profile::Dev, None)
-        .unwrap()
-        .try_into()
-        .unwrap();
-    let error = image.inspect(u64::MAX, &token).unwrap_err();
-    assert!(error.to_string().contains("invalid GPT header"));
+    let bytes = gpt_wic();
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(&bytes).unwrap();
+    fs::write(&path, gzip.finish().unwrap()).unwrap();
 
-    bytes[512..520].copy_from_slice(b"EFI PART");
-    fs::write(&path, &bytes).unwrap();
     let [image] = list_flash_images(root.path(), TARGET, Profile::Dev, None)
         .unwrap()
         .try_into()
@@ -172,6 +165,95 @@ fn recognizes_gpt_wic_images() {
         image.inspect(u64::MAX, &token).unwrap().size,
         bytes.len() as u64
     );
+}
+
+const BACKUP_GPT: usize = 127 * SECTOR;
+
+fn gpt_wic() -> Vec<u8> {
+    let mut image = vec![0; BACKUP_GPT + SECTOR];
+    image[450] = 0xee;
+    image[454..458].copy_from_slice(&1_u32.to_le_bytes());
+    image[458..462].copy_from_slice(&127_u32.to_le_bytes());
+    image[510..512].copy_from_slice(&[0x55, 0xaa]);
+    let mut entries = [0_u8; 128 * 128];
+    entries[..16].copy_from_slice(&[0xaf; 16]);
+    entries[16..32].copy_from_slice(&[0xaa; 16]);
+    entries[32..40].copy_from_slice(&34_u64.to_le_bytes());
+    entries[40..48].copy_from_slice(&94_u64.to_le_bytes());
+    let mut checksum = flate2::Crc::new();
+    checksum.update(&entries);
+    for (current, alternate, entries_lba) in [(1_u64, 127_u64, 2_u64), (127, 1, 95)] {
+        let start = entries_lba as usize * SECTOR;
+        image[start..start + entries.len()].copy_from_slice(&entries);
+        let start = current as usize * SECTOR;
+        let header = &mut image[start..start + SECTOR];
+        header[..8].copy_from_slice(b"EFI PART");
+        header[8..12].copy_from_slice(&0x0001_0000_u32.to_le_bytes());
+        header[12..16].copy_from_slice(&92_u32.to_le_bytes());
+        header[24..32].copy_from_slice(&current.to_le_bytes());
+        header[32..40].copy_from_slice(&alternate.to_le_bytes());
+        header[40..48].copy_from_slice(&34_u64.to_le_bytes());
+        header[48..56].copy_from_slice(&94_u64.to_le_bytes());
+        header[56..72].copy_from_slice(&[0x55; 16]);
+        header[72..80].copy_from_slice(&entries_lba.to_le_bytes());
+        header[80..84].copy_from_slice(&128_u32.to_le_bytes());
+        header[84..88].copy_from_slice(&128_u32.to_le_bytes());
+        header[88..92].copy_from_slice(&checksum.sum().to_le_bytes());
+        seal_gpt_header(header);
+    }
+    image
+}
+
+fn seal_gpt_header(header: &mut [u8]) {
+    header[16..20].fill(0);
+    let mut checksum = flate2::Crc::new();
+    checksum.update(&header[..92]);
+    header[16..20].copy_from_slice(&checksum.sum().to_le_bytes());
+}
+
+#[test]
+fn rejects_invalid_gpt_headers_and_partition_arrays() {
+    let root = tempfile::tempdir().unwrap();
+    let path = export(root.path(), None, TARGET, Profile::Dev).join(RAW);
+    let token = FlashCancellation::default();
+    let inspect_error = |bytes: &[u8]| {
+        fs::write(&path, bytes).unwrap();
+        let [image] = list_flash_images(root.path(), TARGET, Profile::Dev, None)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        format!("{:#}", image.inspect(u64::MAX, &token).unwrap_err())
+    };
+
+    let mut bytes = gpt_wic();
+    bytes[SECTOR + 12] = 1;
+    assert!(inspect_error(&bytes).contains("invalid primary GPT header"));
+
+    let mut bytes = gpt_wic();
+    bytes[SECTOR + 16] ^= 1;
+    assert!(inspect_error(&bytes).contains("Invalid GPT header checksum"));
+
+    let mut bytes = gpt_wic();
+    bytes[SECTOR + 72] = 4;
+    seal_gpt_header(&mut bytes[SECTOR..2 * SECTOR]);
+    assert!(inspect_error(&bytes).contains("inconsistent primary GPT sector locations"));
+
+    let mut bytes = gpt_wic();
+    bytes[2 * SECTOR] ^= 1;
+    assert!(inspect_error(&bytes).contains("corrupt GPT partition entry array"));
+
+    let mut bytes = gpt_wic();
+    bytes[BACKUP_GPT] ^= 1;
+    assert!(inspect_error(&bytes).contains("invalid backup GPT header"));
+
+    let mut bytes = gpt_wic();
+    bytes[BACKUP_GPT + 24] = 126;
+    seal_gpt_header(&mut bytes[BACKUP_GPT..]);
+    assert!(inspect_error(&bytes).contains("inconsistent primary and backup GPT metadata"));
+
+    let mut bytes = gpt_wic();
+    bytes.extend([0; SECTOR]);
+    assert!(inspect_error(&bytes).contains("GPT disk size does not match"));
 }
 
 #[cfg(unix)]

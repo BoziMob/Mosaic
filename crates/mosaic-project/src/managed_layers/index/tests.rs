@@ -220,6 +220,7 @@ fn descriptions_are_loaded_on_demand_without_affecting_search() {
 #[test]
 fn prepares_bundled_dependencies_and_expands_scope_without_git() {
     let root = tempfile::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
     let framework = tempfile::tempdir().unwrap();
     let repo = framework.path().join("yocto/sources/meta-openembedded");
     for layer in ["meta-oe", "meta-perl", "meta-python"] {
@@ -231,8 +232,8 @@ fn prepares_bundled_dependencies_and_expands_scope_without_git() {
         )
         .unwrap();
     }
-    fs::create_dir(root.path().join("variants")).unwrap();
-    fs::write(root.path().join("variants/a.json"), "{}").unwrap();
+    fs::create_dir(project.join("variants")).unwrap();
+    fs::write(project.join("variants/a.json"), "{}").unwrap();
     let catalog = Catalog {
         release: "wrynose".into(),
         items: serde_json::from_str(r#"[
@@ -259,7 +260,7 @@ fn prepares_bundled_dependencies_and_expands_scope_without_git() {
     ]);
     let scope = ["a".into()];
     let plan = prepare_add(
-        root.path(),
+        &project,
         &catalog,
         &[],
         &providers,
@@ -293,14 +294,14 @@ fn prepares_bundled_dependencies_and_expands_scope_without_git() {
             .unwrap()
             .is_empty()
     );
-    super::super::restore(root.path(), &plan.sources, Some("a"), &|| false).unwrap();
+    super::super::restore(&project, &plan.sources, Some("a"), &|| false).unwrap();
 
     providers
         .get_mut("a")
         .unwrap()
         .extend(["meta-perl".into(), "meta-python".into()]);
     let promoted = prepare_add(
-        root.path(),
+        &project,
         &catalog,
         &plan.sources,
         &providers,
@@ -320,7 +321,7 @@ fn prepares_bundled_dependencies_and_expands_scope_without_git() {
     );
 
     let overridden = prepare_add(
-        root.path(),
+        &project,
         &catalog,
         &[],
         &providers,
@@ -334,7 +335,7 @@ fn prepares_bundled_dependencies_and_expands_scope_without_git() {
     .unwrap_err();
     assert!(overridden.to_string().contains("cannot override"));
     let update = prepare_update(
-        root.path(),
+        &project,
         &catalog,
         &plan.sources,
         &providers,
@@ -349,10 +350,10 @@ fn prepares_bundled_dependencies_and_expands_scope_without_git() {
     fs::remove_file(repo.join("meta-perl/conf/layer.conf")).unwrap();
     let messages = std::cell::RefCell::new(Vec::new());
     let missing = prepare_add_with_subdir(
-        root.path(),
+        &project,
         &catalog,
         &[],
-        &providers,
+        &BTreeMap::new(),
         "meta-external",
         None,
         None,
@@ -370,4 +371,37 @@ fn prepares_bundled_dependencies_and_expands_scope_without_git() {
             .iter()
             .all(|message| !message.contains("Fetching"))
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_external_pins_for_framework_aliases_and_escaping_layers() {
+    use std::os::unix::fs::symlink;
+
+    let framework = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let repo = framework.path().join("yocto/sources/meta-openembedded");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir(outside.path().join("conf")).unwrap();
+    fs::write(outside.path().join("conf/layer.conf"), "").unwrap();
+    symlink(outside.path(), repo.join("meta-perl")).unwrap();
+
+    let mut source = ManagedSource {
+        url: "https://github.com/openembedded/meta-openembedded.git".into(),
+        branch: "wrynose".into(),
+        commit: "1".repeat(40),
+        layers: vec![ManagedLayer {
+            name: "meta-perl".into(),
+            subdir: "meta-perl".into(),
+            variants: Vec::new(),
+        }],
+    };
+    let error = super::super::validate(std::slice::from_ref(&source)).unwrap_err();
+    assert!(error.to_string().contains("framework://meta-openembedded"));
+    source.url = "framework://meta-openembedded".into();
+    assert!(super::super::validate(std::slice::from_ref(&source)).is_err());
+    source.branch.clear();
+    source.commit.clear();
+    super::super::validate(std::slice::from_ref(&source)).unwrap();
+    assert!(bundled_path(framework.path(), &source).is_err());
 }

@@ -49,6 +49,13 @@ static BUNDLED: LazyLock<BundledRepositories> = LazyLock::new(|| {
         .expect("valid bundled repository table")
 });
 
+pub(crate) fn bundled_urls() -> impl Iterator<Item = &'static str> {
+    BUNDLED
+        .repositories
+        .iter()
+        .map(|repository| repository.url.as_str())
+}
+
 /// Resolve a known framework URL or upstream Git alias to its portable identity.
 pub fn bundled_url(url: &str) -> Option<&'static str> {
     let remote = url.trim_end_matches('/').trim_end_matches(".git");

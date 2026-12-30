@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 fn properties() -> Value {
+    let bundled_urls = crate::managed_layers::bundled_urls().collect::<Vec<_>>();
     json!({
         "schema_version": {"const": 1},
         "name": {"type": "string", "minLength": 1},
@@ -14,7 +15,17 @@ fn properties() -> Value {
         "bundles": {"type": ["array", "null"], "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "managed_layers": {"type": "array", "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["url", "branch", "commit", "layers"],
+            "required": ["url", "layers"],
+            "oneOf": [
+                {
+                    "properties": {"url": {"enum": bundled_urls}},
+                    "not": {"anyOf": [{"required": ["branch"]}, {"required": ["commit"]}]}
+                },
+                {
+                    "properties": {"url": {"not": {"pattern": "^framework://"}}},
+                    "required": ["branch", "commit"]
+                }
+            ],
             "properties": {
                 "url": {"type": "string", "minLength": 1},
                 "branch": {"type": "string", "minLength": 1},

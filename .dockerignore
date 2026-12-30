@@ -2,6 +2,7 @@
 !Dockerfile
 !Cargo.toml
 !Cargo.lock
+!yocto/bundled-repositories.toml
 !crates/mosaic-manifest/Cargo.toml
 !crates/mosaic-manifest/src/**
 !crates/mosaic-project/Cargo.toml

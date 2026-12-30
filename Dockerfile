@@ -2,6 +2,7 @@ FROM rust:1.95-bookworm AS mosaic-tools
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY yocto/bundled-repositories.toml yocto/bundled-repositories.toml
 COPY crates/mosaic-build/Cargo.toml crates/mosaic-build/Cargo.toml
 COPY crates/mosaic-build/src/ crates/mosaic-build/src/
 COPY crates/mosaic-manifest/Cargo.toml crates/mosaic-manifest/Cargo.toml

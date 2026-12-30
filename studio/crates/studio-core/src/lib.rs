@@ -21,7 +21,9 @@ pub use build::{
     Diagnostic, RemoteBuild, RemoteConnection,
 };
 pub use configuration::{ConfigurationChange, GitBundleJob};
-pub use layers::{CancellationToken, Candidate, Catalog, LayerRequest, ManagedSource, Plan};
+pub use layers::{
+    CancellationToken, Candidate, Catalog, LayerRequest, ManagedSource, Plan, bundled_url,
+};
 pub use mosaic_project::operations::{
     BundleTemplate, GitBundleImport, GitBundleSource, ServiceTemplate, custom_layer_path,
 };

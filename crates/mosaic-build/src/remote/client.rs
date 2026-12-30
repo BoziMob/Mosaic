@@ -840,6 +840,14 @@ mod tests {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("project");
         mosaic_project::create(&root, None, mosaic_project::Template::Empty).unwrap();
+        let configuration = root.join("mosaic-project.json");
+        let mut project: serde_json::Value =
+            serde_json::from_slice(&fs::read(&configuration).unwrap()).unwrap();
+        project["managed_layers"] = serde_json::json!([{
+            "url": "framework://meta-openembedded",
+            "layers": [{"name": "meta-networking", "subdir": "meta-networking", "variants": []}],
+        }]);
+        fs::write(&configuration, serde_json::to_vec(&project).unwrap()).unwrap();
         let request = JobRequest {
             id: JobId {
                 project: project_id(&root).unwrap(),
@@ -873,9 +881,6 @@ mod tests {
             .unwrap();
         assert!(output.status.success());
         fs::write(root.join(".gitignore"), "local-layer/conf/layer.conf\n").unwrap();
-        let configuration = root.join("mosaic-project.json");
-        let mut project: serde_json::Value =
-            serde_json::from_slice(&fs::read(&configuration).unwrap()).unwrap();
         project["layers"] = serde_json::json!(["local-layer"]);
         fs::write(configuration, serde_json::to_vec(&project).unwrap()).unwrap();
         fs::create_dir_all(root.join("local-layer/conf")).unwrap();

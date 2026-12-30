@@ -49,6 +49,7 @@ impl Backend {
                 return Err(process::Cancelled.into());
             }
             let variant = selection.variant.as_deref();
+            managed_layers::bundled_layers(&framework, sources, variant)?;
             managed_layers::restore(&root, sources, variant, &|| cancel.is_cancelled())?;
             let (project, _) =
                 mosaic_project::open_with_managed_layers(&root, &selection, sources)?;

@@ -43,7 +43,9 @@ impl ProjectSession {
 }
 
 pub(crate) fn open_project(path: &Path) -> Result<(ProjectSession, Option<String>)> {
-    load_project(project_root(path)?, true)
+    let opened = load_project(project_root(path)?, true)?;
+    prune_layer_cache(&opened.0.root);
+    Ok(opened)
 }
 
 pub(crate) fn upgrade_project(
@@ -55,7 +57,18 @@ pub(crate) fn upgrade_project(
     mosaic_project::upgrade_from(&root, expected_release)?;
     let (mut project, warning) = load_project(root, false)?;
     project._lock = Some(lock);
+    prune_layer_cache(&project.root);
     Ok((project, warning))
+}
+
+pub(crate) fn prune_layer_cache(root: &Path) {
+    if root.join(".mosaic/layers").exists() {
+        // Cache maintenance is best effort. Retry at the next session boundary
+        // if another process is building or the cache cannot be cleaned.
+        let _ = mosaic_build::with_project_build_lock(root, || {
+            mosaic_project::managed_layers::prune_unused_checkouts(root)
+        });
+    }
 }
 
 // The caller retains the existing project lock while reloading.

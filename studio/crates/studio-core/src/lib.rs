@@ -660,6 +660,7 @@ impl Core {
         self.closing_project = true;
         self.run_workflow(move |_| {
             workspace.save(&root)?;
+            workflows::prune_layer_cache(&root);
             Ok(Outcome::Closed)
         });
     }
@@ -739,6 +740,9 @@ impl Core {
                 }
             }
             Ok(Outcome::Closed) => {
+                self.configuration_undo.clear();
+                self.configuration_redo.clear();
+                self.configuration_archive.clear();
                 self.state.project = None;
                 self.load_build_history(Vec::new());
                 self.state.build.server = None;

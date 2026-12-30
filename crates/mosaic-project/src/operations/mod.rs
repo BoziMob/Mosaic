@@ -58,7 +58,7 @@ pub fn save_managed_layers(
 }
 
 // Validate variants as well as the base project before accepting managed changes.
-fn selections(root: &Path) -> Result<Vec<Selection>> {
+pub(crate) fn selections(root: &Path) -> Result<Vec<Selection>> {
     let mut selections = vec![Selection::default()];
     let variants = files::safe_path(root, Path::new("variants"))?;
     if variants.try_exists()? {

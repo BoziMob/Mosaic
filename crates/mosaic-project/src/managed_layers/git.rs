@@ -9,6 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod prune;
+pub use prune::prune_unused_checkouts;
+
 fn repository(root: &Path, url: &str) -> PathBuf {
     root.join(".mosaic/layers")
         .join(format!("{:x}", Sha256::digest(url.as_bytes())))

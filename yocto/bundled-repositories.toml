@@ -1,0 +1,7 @@
+[[repositories]]
+url = "framework://meta-openembedded"
+path = "yocto/sources/meta-openembedded"
+aliases = [
+    "https://git.openembedded.org/meta-openembedded",
+    "https://github.com/openembedded/meta-openembedded",
+]

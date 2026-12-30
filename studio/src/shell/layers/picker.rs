@@ -216,8 +216,7 @@ impl Dialog {
                     .clicked()
                 {
                     self.error = None;
-                    self.progress = Default::default();
-                    let progress = self.progress.clone();
+                    let progress = self.start_progress();
                     self.plan_job = Some(
                         core.preview_layer(
                             catalog.clone(),
@@ -233,7 +232,7 @@ impl Dialog {
                                 },
                                 dependencies: self.dependencies,
                             },
-                            move |message| *progress.lock().unwrap() = message,
+                            progress,
                             self.token.clone(),
                         ),
                     );
@@ -269,6 +268,8 @@ mod tests {
             error: None,
             token: CancellationToken::default(),
             applying: false,
+            cancelling: false,
+            validation: None,
         };
         let previous_token = dialog.token.clone();
         dialog.clear_selection();
@@ -321,6 +322,8 @@ mod tests {
                 error: None,
                 token: CancellationToken::default(),
                 applying: false,
+                cancelling: false,
+                validation: None,
             }),
         };
         let draw = |ctx: &egui::Context, layers: &mut super::super::Layers, core: &mut Core| {

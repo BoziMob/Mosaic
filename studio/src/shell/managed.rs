@@ -14,6 +14,7 @@ pub(super) enum Request {
     UpdateExternal(String),
     RemoveExternal(String, usize),
     RestoreExternal,
+    ValidateExternal,
     CreateBundle,
     ImportGit,
     UpdateGit(String, GitBundleSource),
@@ -61,6 +62,7 @@ impl Managed {
                 | Request::UpdateExternal(_)
                 | Request::RemoveExternal(..)
                 | Request::RestoreExternal
+                | Request::ValidateExternal
         ) {
             self.layers.open(request, core);
             return;
@@ -117,7 +119,7 @@ impl Managed {
             ui.set_width((ctx.content_rect().width() - 40.0).clamp(200.0, 300.0));
             let mut valid_layer_name = true;
             let (title, action) = match &dialog.request {
-                Request::AddExternal | Request::UpdateExternal(_) | Request::RemoveExternal(..) | Request::RestoreExternal => unreachable!("layer dialog"),
+                Request::AddExternal | Request::UpdateExternal(_) | Request::RemoveExternal(..) | Request::RestoreExternal | Request::ValidateExternal => unreachable!("layer dialog"),
                 Request::Undo | Request::Redo => {
                     unreachable!("history actions do not open dialogs")
                 }
@@ -345,7 +347,8 @@ impl Dialog {
             Request::AddExternal
             | Request::UpdateExternal(_)
             | Request::RemoveExternal(..)
-            | Request::RestoreExternal => return None,
+            | Request::RestoreExternal
+            | Request::ValidateExternal => return None,
             Request::DiscardHistory => ConfigurationChange::DiscardHistory,
             Request::Undo => ConfigurationChange::Undo,
             Request::Redo => ConfigurationChange::Redo,

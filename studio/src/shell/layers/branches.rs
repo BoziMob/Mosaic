@@ -1,7 +1,7 @@
 //! Upstream branch selection with cancellable, generation-guarded lookup.
 use eframe::egui;
 use std::sync::mpsc::Receiver;
-use studio_core::{CancellationToken, Core};
+use studio_core::{CancellationToken, Core, bundled_url};
 
 #[derive(Default)]
 pub(super) struct BranchPicker {
@@ -28,7 +28,12 @@ impl BranchPicker {
         self.selected = self.mapped.clone().unwrap_or_default();
         self.url = candidate.url.clone();
         self.choices.clear();
-        self.load(core);
+        if !self.is_bundled() {
+            self.load(core);
+        }
+    }
+    pub(super) fn is_bundled(&self) -> bool {
+        bundled_url(&self.url).is_some()
     }
     fn load(&mut self, core: &Core) {
         self.cancel();
@@ -62,13 +67,15 @@ impl BranchPicker {
         }
     }
     pub(super) fn valid(&self) -> bool {
-        self.job.is_none()
-            && self.error.is_none()
-            && !self.selected.is_empty()
-            && self.choices.contains(&self.selected)
+        self.is_bundled()
+            || (self.job.is_none()
+                && self.error.is_none()
+                && !self.selected.is_empty()
+                && self.choices.contains(&self.selected))
     }
     pub(super) fn override_branch(&self) -> Option<String> {
-        (self.mapped.as_deref() != Some(self.selected.as_str())).then(|| self.selected.clone())
+        (!self.is_bundled() && self.mapped.as_deref() != Some(self.selected.as_str()))
+            .then(|| self.selected.clone())
     }
     pub(super) fn show(&mut self, ui: &mut egui::Ui, core: &Core) -> bool {
         self.show_with(ui, |picker| picker.load(core))
@@ -119,7 +126,7 @@ impl BranchPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::tests::frame;
+    use crate::shell::tests::{frame, test_studio};
 
     #[test]
     fn branch_status_keeps_following_controls_in_place() {
@@ -166,6 +173,27 @@ mod tests {
             assert_eq!(initial, loaded);
             assert!(failed.1.top() > initial.1.top());
         }
+    }
+
+    #[test]
+    fn bundled_candidate_is_ready_without_loading_branches() {
+        let ctx = egui::Context::default();
+        let (studio, _directory) = test_studio(&ctx);
+        let mut picker = BranchPicker::default();
+        picker.choose(
+            &studio_core::Candidate {
+                name: "meta-networking".into(),
+                summary: String::new(),
+                url: "https://github.com/openembedded/meta-openembedded.git".into(),
+                branch: Some("wrynose".into()),
+                subdir: "meta-networking".into(),
+            },
+            &studio.core,
+        );
+        assert!(picker.is_bundled());
+        assert!(picker.valid());
+        assert!(!picker.pending());
+        assert_eq!(picker.override_branch(), None);
     }
 
     #[test]

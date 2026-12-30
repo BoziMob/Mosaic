@@ -24,7 +24,11 @@ pub(super) fn table(ui: &mut egui::Ui, project: &ProjectSession, dirty: bool) ->
             if ui.button("Add Layer…").clicked() {
                 request = Some(Request::AddExternal);
             }
-            if project.managed_ready.contains(&false)
+            if project
+                .managed_layers
+                .iter()
+                .zip(&project.managed_ready)
+                .any(|(source, ready)| !source.is_bundled() && !ready)
                 && ui.button("Restore Missing Layers").clicked()
             {
                 request = Some(Request::RestoreExternal);
@@ -33,7 +37,7 @@ pub(super) fn table(ui: &mut egui::Ui, project: &ProjectSession, dirty: bool) ->
         for (index, source) in project.managed_layers.iter().enumerate() {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.label(&source.url);
-                ui.monospace(format!("{} ({})", source.branch, source.commit));
+                ui.monospace(source_revision(source, &project.mosaic_version));
                 for (layer_index, layer) in source.layers.iter().enumerate() {
                     let scope = if layer.variants.is_empty() {
                         "Whole project".to_owned()
@@ -50,18 +54,26 @@ pub(super) fn table(ui: &mut egui::Ui, project: &ProjectSession, dirty: bool) ->
                 }
                 ui.label(if project.managed_ready.get(index) == Some(&true) {
                     "Ready"
+                } else if source.is_bundled() {
+                    "Layer missing from the Mosaic framework"
                 } else {
                     "Checkout missing (restore required)"
                 });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Check for Updates").clicked() {
-                        request = Some(Request::UpdateExternal(source.url.clone()));
-                    }
-                });
+                if !source.is_bundled() && ui.button("Check for Updates").clicked() {
+                    request = Some(Request::UpdateExternal(source.url.clone()));
+                }
             });
         }
     });
     request
+}
+
+fn source_revision(source: &studio_core::ManagedSource, mosaic_version: &str) -> String {
+    if source.is_bundled() {
+        format!("Bundled with Mosaic {mosaic_version}")
+    } else {
+        format!("{} ({})", source.branch, source.commit)
+    }
 }
 
 #[derive(Default)]
@@ -288,7 +300,11 @@ impl Layers {
                                 .as_ref()
                                 .is_some_and(|project| project.managed_layers == plan.sources)
                             {
-                                ui.label("Source is up to date.");
+                                ui.label(if matches!(dialog.request, Request::AddExternal) {
+                                    "Layer is already enabled for the selected scope."
+                                } else {
+                                    "Source is up to date."
+                                });
                             }
                             for affected in &plan.affected {
                                 ui.label(affected);
@@ -305,9 +321,17 @@ impl Layers {
                                 {
                                     ui.monospace(format!("Previous revision: {}", previous.commit));
                                 }
+                                let mosaic_version = core
+                                    .state()
+                                    .project
+                                    .as_ref()
+                                    .map_or(env!("CARGO_PKG_VERSION"), |project| {
+                                        project.mosaic_version.as_str()
+                                    });
                                 ui.monospace(format!(
-                                    "{}\n{} ({})",
-                                    source.url, source.branch, source.commit
+                                    "{}\n{}",
+                                    source.url,
+                                    source_revision(source, mosaic_version)
                                 ));
                                 for layer in &source.layers {
                                     ui.label(format!(

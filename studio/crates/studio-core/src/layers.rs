@@ -3,10 +3,13 @@ use crate::Core;
 use anyhow::Result;
 pub use mosaic_build::CancellationToken;
 pub use mosaic_project::managed_layers::{
-    ManagedSource,
+    ManagedSource, bundled_url,
     index::{Candidate, Catalog, Plan},
 };
-use mosaic_project::{Selection, managed_layers::index};
+use mosaic_project::{
+    Selection,
+    managed_layers::{bundled_layers, checkout_path, index},
+};
 use std::{
     collections::BTreeMap,
     sync::{Arc, mpsc::Receiver},
@@ -33,6 +36,10 @@ impl Core {
         cancel: CancellationToken,
     ) -> Receiver<Result<Vec<String>, String>> {
         self.run_file_task(move |files| {
+            anyhow::ensure!(
+                bundled_url(&url).is_none(),
+                "Bundled layers use the Mosaic framework revision"
+            );
             mosaic_project::managed_layers::branches(files.root(), &url, &|| cancel.is_cancelled())
         })
     }
@@ -90,6 +97,7 @@ impl Core {
             .unwrap_or_default();
         self.run_file_task(move |files| {
             let root = files.root();
+            let framework = files.framework_root();
             let updating = match &request {
                 LayerRequest::Update { url, .. } => Some(url.as_str()),
                 _ => None,
@@ -106,14 +114,10 @@ impl Core {
                     collections.extend(index::collections(&root.join(layer))?);
                 }
                 for source in &sources {
-                    if updating == Some(source.url.as_str()) {
+                    if source.is_bundled() || updating == Some(source.url.as_str()) {
                         continue;
                     }
-                    let checkout = mosaic_project::managed_layers::checkout_path(
-                        root,
-                        &source.url,
-                        &source.commit,
-                    );
+                    let checkout = checkout_path(root, &source.url, &source.commit);
                     for layer in &source.layers {
                         if layer.variants.is_empty() || layer.variants.contains(&variant) {
                             let path = checkout.join(&layer.subdir);
@@ -123,7 +127,10 @@ impl Core {
                         }
                     }
                 }
-                if let Some(framework) = files.framework_root() {
+                if let Some(framework) = framework {
+                    for path in bundled_layers(framework, &sources, selection.variant.as_deref())? {
+                        collections.extend(index::collections(&path)?);
+                    }
                     for path in mosaic_build::framework_layer_paths(framework)? {
                         if path.join("conf/layer.conf").is_file() {
                             collections.extend(index::collections(&path)?);
@@ -151,6 +158,7 @@ impl Core {
                     dependencies,
                     &progress,
                     &|| cancel.is_cancelled(),
+                    framework,
                 ),
                 LayerRequest::Update { url, dependencies } => index::prepare_update(
                     root,
@@ -160,6 +168,7 @@ impl Core {
                     &url,
                     dependencies,
                     &|| cancel.is_cancelled(),
+                    framework,
                 ),
             }
         })

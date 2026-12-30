@@ -228,8 +228,14 @@ fn load_project(root: PathBuf, acquire_lock: bool) -> Result<(ProjectSession, Op
         .managed_layers
         .iter()
         .map(|source| {
-            let checkout =
-                mosaic_project::managed_layers::checkout_path(&root, &source.url, &source.commit);
+            use mosaic_project::managed_layers::{bundled_path, checkout_path};
+
+            if source.is_bundled() {
+                return files
+                    .framework_root()
+                    .is_some_and(|framework| bundled_path(framework, source).is_ok());
+            }
+            let checkout = checkout_path(&root, &source.url, &source.commit);
             source.layers.iter().all(|layer| {
                 checkout
                     .join(&layer.subdir)

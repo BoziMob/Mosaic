@@ -2,7 +2,7 @@
 use super::{Core, Dialog, LayerRequest};
 use crate::shell::forms::form_text_edit;
 use eframe::egui;
-use studio_core::{CancellationToken, Candidate};
+use studio_core::{CancellationToken, Candidate, bundled_url};
 
 #[derive(Clone, Copy)]
 enum Pane {
@@ -61,7 +61,11 @@ fn layer_results(
                 let label = format!(
                     "{} ({})",
                     candidate.name,
-                    candidate.branch.as_deref().unwrap_or("choose branch")
+                    if bundled_url(&candidate.url).is_some() {
+                        "bundled"
+                    } else {
+                        candidate.branch.as_deref().unwrap_or("choose branch")
+                    }
                 );
                 if ui
                     .selectable_label(selected == candidate.name, label)
@@ -170,17 +174,22 @@ impl Dialog {
                     .then(|| catalog.description(&self.selected))
                     .flatten();
                 layer_description(ui, &self.selected, description);
-                if self.branch.show(ui, core) {
-                    self.token.cancel();
-                    self.token = CancellationToken::default();
-                    self.plan_job = None;
+                let bundled = self.branch.is_bundled();
+                if bundled {
+                    ui.label("Uses the revision bundled with Mosaic.");
+                } else {
+                    if self.branch.show(ui, core) {
+                        self.token.cancel();
+                        self.token = CancellationToken::default();
+                        self.plan_job = None;
+                    }
+                    ui.label("Repository subdirectory (optional override)");
+                    form_text_edit(
+                        ui,
+                        egui::TextEdit::singleline(&mut self.subdir)
+                            .hint_text("Use . for repository root"),
+                    );
                 }
-                ui.label("Repository subdirectory (optional override)");
-                form_text_edit(
-                    ui,
-                    egui::TextEdit::singleline(&mut self.subdir)
-                        .hint_text("Use . for repository root"),
-                );
                 ui.checkbox(&mut self.dependencies, "Add required dependencies");
                 ui.radio_value(&mut self.whole, true, "Whole project");
                 ui.radio_value(&mut self.whole, false, "Specific variants");

@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn repository(root: &Path, url: &str) -> PathBuf {
@@ -46,6 +46,15 @@ pub(super) fn safe_cache_path(root: &Path, relative: &Path) -> Result<PathBuf> {
 }
 
 fn run(directory: &Path, args: &[&str], cancel: &dyn Fn() -> bool) -> Result<String> {
+    run_with_timeout(directory, args, cancel, Duration::from_secs(120))
+}
+
+fn run_with_timeout(
+    directory: &Path,
+    args: &[&str],
+    cancel: &dyn Fn() -> bool,
+    timeout: Duration,
+) -> Result<String> {
     ensure!(!cancel(), "managed layer operation cancelled");
     let output = tempfile::tempfile()?;
     let errors = tempfile::tempfile()?;
@@ -84,8 +93,10 @@ fn run(directory: &Path, args: &[&str], cancel: &dyn Fn() -> bool) -> Result<Str
         command.process_group(0);
     }
     let mut child = command.spawn().context("starting host Git")?;
+    let started = Instant::now();
     let status = loop {
-        if cancel() {
+        let cancelled = cancel();
+        if cancelled || started.elapsed() >= timeout {
             #[cfg(unix)]
             let _ = Command::new("/bin/kill")
                 .args(["-KILL", "--", &format!("-{}", child.id())])
@@ -94,7 +105,12 @@ fn run(directory: &Path, args: &[&str], cancel: &dyn Fn() -> bool) -> Result<Str
                 .status();
             let _ = child.kill();
             let _ = child.wait();
-            bail!("managed layer operation cancelled");
+            ensure!(!cancelled, "managed layer operation cancelled");
+            bail!(
+                "Git {} timed out after {} seconds. Check the connection and retry.",
+                args[0],
+                timeout.as_secs()
+            );
         }
         if let Some(status) = child.try_wait()? {
             break status;
@@ -164,20 +180,20 @@ fn prepare(root: &Path, url: &str, cancel: &dyn Fn() -> bool) -> Result<PathBuf>
     Ok(git)
 }
 
-fn fetch_branch(git: &Path, branch: &str, cancel: &dyn Fn() -> bool) -> Result<String> {
+fn fetch_branch(
+    git: &Path,
+    branch: &str,
+    shallow: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<String> {
     ensure!(valid_branch(branch), "invalid Git branch");
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
-    run(
-        git,
-        &[
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "origin",
-            &refspec,
-        ],
-        cancel,
-    )?;
+    let mut args = vec!["fetch", "--no-tags", "--no-recurse-submodules"];
+    if shallow {
+        args.push("--depth=1");
+    }
+    args.extend(["origin", &refspec]);
+    run(git, &args, cancel)?;
     let revision = format!("refs/remotes/origin/{branch}^{{commit}}");
     let commit = run(git, &["rev-parse", "--verify", &revision], cancel)?;
     ensure!(valid_commit(&commit), "unsupported Git revision");
@@ -200,14 +216,16 @@ fn checkout(
         let destination = staging.path().join("checkout");
         let destination_text = destination.to_str().context("non-UTF-8 checkout path")?;
         let repository_text = git.to_str().context("non-UTF-8 repository path")?;
+        run(staging.path(), &["init", destination_text], cancel)?;
+        // A shallow bare cache may have no local branch for clone to follow.
         run(
-            git,
+            &destination,
             &[
-                "clone",
-                "--no-checkout",
-                "--no-hardlinks",
+                "fetch",
+                "--no-tags",
+                "--update-shallow",
                 repository_text,
-                destination_text,
+                commit,
             ],
             cancel,
         )?;
@@ -227,10 +245,21 @@ pub fn checkout_branch(
     branch: &str,
     cancel: &dyn Fn() -> bool,
 ) -> Result<String> {
+    stage_branch(root, url, branch, false, cancel)
+}
+
+pub(super) fn stage_branch(
+    root: &Path,
+    url: &str,
+    branch: &str,
+    shallow: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<String> {
     ensure!(valid_branch(branch), "invalid Git branch");
     let root = root.canonicalize()?;
     let git = prepare(&root, url, cancel)?;
-    let commit = fetch_branch(&git, branch, cancel)?;
+    let commit = fetch_branch(&git, branch, shallow, cancel)
+        .with_context(|| format!("Fetching {url} ({branch})"))?;
     checkout(&root, url, &git, &commit, cancel)?;
     Ok(commit)
 }
@@ -256,7 +285,7 @@ pub fn restore(
         let git = prepare(&root, &source.url, cancel)?;
         let revision = format!("{}^{{commit}}", source.commit);
         if run(&git, &["cat-file", "-e", &revision], cancel).is_err() {
-            let _ = fetch_branch(&git, &source.branch, cancel);
+            let _ = fetch_branch(&git, &source.branch, false, cancel);
             if run(&git, &["cat-file", "-e", &revision], cancel).is_err() {
                 run(
                     &git,
@@ -349,6 +378,20 @@ pub fn is_ancestor(
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[test]
+    fn timeout_stops_unresponsive_git() {
+        let root = tempfile::tempdir().unwrap();
+        let started = std::time::Instant::now();
+        let result = super::run_with_timeout(
+            root.path(),
+            &["-c", "alias.pause=!sleep 30", "pause"],
+            &|| false,
+            std::time::Duration::from_millis(100),
+        );
+        assert!(result.unwrap_err().to_string().contains("timed out"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    }
+
     #[test]
     fn cancellation_stops_git_during_a_running_operation() {
         let root = tempfile::tempdir().unwrap();

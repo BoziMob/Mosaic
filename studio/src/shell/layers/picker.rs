@@ -41,9 +41,13 @@ impl Dialog {
                     let description = (!self.selected.is_empty())
                         .then(|| catalog.description(&self.selected))
                         .flatten();
-                    if let Some(candidate) =
-                        candidate_picker(ui, &candidates, &self.selected, description)
-                    {
+                    if let Some(candidate) = candidate_picker(
+                        ui,
+                        &candidates,
+                        &self.selected,
+                        description,
+                        response.rect.width(),
+                    ) {
                         self.clear_selection();
                         self.selected = candidate.name.clone();
                         self.branch.choose(&candidate, core);
@@ -115,6 +119,7 @@ fn candidate_picker(
     candidates: &[Candidate],
     selected: &str,
     description: Option<&str>,
+    search_width: f32,
 ) -> Option<Candidate> {
     let mut choice = None;
     let list = |ui: &mut egui::Ui, choice: &mut Option<Candidate>| {
@@ -160,9 +165,27 @@ fn candidate_picker(
             });
     };
     if ui.available_width() >= 520.0_f32 {
-        ui.columns(2, |columns| {
-            list(&mut columns[0], &mut choice);
-            details(&mut columns[1]);
+        let spacing = ui.spacing().item_spacing.x;
+        let list_width =
+            search_width.min((ui.available_width() - spacing - 200.0_f32).max(0.0_f32));
+        let details_width = ui.available_width() - list_width - spacing;
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(list_width, 0.0_f32),
+                egui::Layout::top_down_justified(egui::Align::LEFT),
+                |ui| {
+                    ui.set_width(list_width);
+                    list(ui, &mut choice);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(details_width, 0.0_f32),
+                egui::Layout::top_down_justified(egui::Align::LEFT),
+                |ui| {
+                    ui.set_width(details_width);
+                    details(ui);
+                },
+            );
         });
     } else {
         list(ui, &mut choice);
@@ -220,6 +243,53 @@ mod tests {
     }
 
     #[test]
+    fn wide_picker_matches_search_width_without_shifting_for_long_labels() {
+        fn text_left(output: &egui::FullOutput, text: &str) -> f32 {
+            fn find(shape: &egui::Shape, text: &str) -> Option<f32> {
+                match shape {
+                    egui::Shape::Text(shape) if shape.galley.job.text == text => Some(shape.pos.x),
+                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
+                    _ => None,
+                }
+            }
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| find(&shape.shape, text))
+                .expect("text geometry")
+        }
+
+        let ctx = egui::Context::default();
+        let mut description_positions = Vec::new();
+        for name in [
+            "meta-short",
+            "meta-a-very-long-layer-name-with-many-components-to-test-width",
+        ] {
+            let candidates = [candidate(name)];
+            let mut query = String::new();
+            let mut search_rect = egui::Rect::NOTHING;
+            let mut draw = |ctx: &egui::Context| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.allocate_ui(egui::vec2(860.0_f32, 300.0_f32), |ui| {
+                        search_rect = form_text_edit(
+                            ui,
+                            egui::TextEdit::singleline(&mut query).hint_text("Search layers"),
+                        )
+                        .rect;
+                        candidate_picker(ui, &candidates, "", None, search_rect.width());
+                    });
+                });
+            };
+            let output = frame(&ctx, vec![], &mut draw);
+            let description_left = text_left(&output, "Layer Description");
+            let spacing = ctx.style().spacing.item_spacing.x;
+            assert!((description_left - spacing - search_rect.right()).abs() <= 1.0_f32);
+            description_positions.push(description_left);
+        }
+        assert!((description_positions[0] - description_positions[1]).abs() <= 1.0_f32);
+    }
+
+    #[test]
     fn picker_shows_details_for_selection_and_supports_narrow_layouts() {
         for width in [700.0_f32, 400.0_f32] {
             let ctx = egui::Context::default();
@@ -230,7 +300,7 @@ mod tests {
                     ui.allocate_ui(egui::vec2(width, 300.0_f32), |ui| {
                         let description = (!selected.is_empty()).then_some("Selected description");
                         if let Some(choice) =
-                            candidate_picker(ui, &candidates, &selected, description)
+                            candidate_picker(ui, &candidates, &selected, description, 288.0_f32)
                         {
                             selected = choice.name;
                         }
@@ -258,7 +328,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut draw = |ctx: &egui::Context| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                candidate_picker(ui, &[], "meta-missing", None);
+                candidate_picker(ui, &[], "meta-missing", None, 288.0_f32);
             });
         };
         let output = frame(&ctx, vec![], &mut draw);

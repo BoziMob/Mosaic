@@ -207,6 +207,8 @@ impl Dialog {
                     .clicked()
                 {
                     self.error = None;
+                    self.progress = Default::default();
+                    let progress = self.progress.clone();
                     self.plan_job = Some(
                         core.preview_layer(
                             catalog.clone(),
@@ -222,6 +224,7 @@ impl Dialog {
                                 },
                                 dependencies: self.dependencies,
                             },
+                            move |message| *progress.lock().unwrap() = message,
                             self.token.clone(),
                         ),
                     );
@@ -251,6 +254,7 @@ mod tests {
             variants: Vec::new(),
             catalog: None,
             catalog_job: None,
+            progress: Default::default(),
             plan_job: Some(receive),
             plan: None,
             error: None,
@@ -302,6 +306,7 @@ mod tests {
                 variants: Vec::new(),
                 catalog: Some(std::sync::Arc::new(catalog)),
                 catalog_job: None,
+                progress: Default::default(),
                 plan_job: None,
                 plan: None,
                 error: None,

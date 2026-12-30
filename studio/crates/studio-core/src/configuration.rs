@@ -21,7 +21,6 @@ pub enum ConfigurationChange {
         expected: String,
         sources: Vec<mosaic_project::managed_layers::ManagedSource>,
         cancel: mosaic_build::CancellationToken,
-        needs_bitbake: bool,
     },
     RestoreManagedLayers {
         cancel: mosaic_build::CancellationToken,
@@ -156,6 +155,14 @@ impl Core {
 
     /// Apply a managed change while retaining the current project lock.
     pub fn change_configuration(&mut self, change: ConfigurationChange) {
+        self.change_configuration_with_progress(change, |_| {});
+    }
+
+    pub fn change_configuration_with_progress(
+        &mut self,
+        change: ConfigurationChange,
+        progress: impl Fn(String) + Send + 'static,
+    ) {
         if self.state.busy || self.state.stopping {
             return;
         }
@@ -196,51 +203,10 @@ impl Core {
         {
             return;
         }
-        let settings = self.state.build.settings.clone();
-        let server = self.state.build.server.clone();
         self.run_workflow(move |_| {
-            if let ConfigurationChange::SaveManagedLayers {
-                sources,
-                cancel,
-                needs_bitbake,
-                ..
-            } = &change
-            {
-                let options = mosaic_build::BuildOptions {
-                    project: root.clone(),
-                    selection: Default::default(),
-                    jobs: settings.jobs,
-                    mirrors: settings.mirrors,
-                    source: settings.source,
-                    image: settings.image,
-                };
-                if *needs_bitbake {
-                    let mut errors = std::collections::VecDeque::new();
-                    let mut emit = |event| {
-                        if let mosaic_build::BuildEvent::Log { line, stderr } = event
-                            && (stderr || line.contains("ERROR:"))
-                        {
-                            if errors.len() == 20 {
-                                errors.pop_front();
-                            }
-                            errors.push_back(line);
-                        }
-                    };
-                    match &server {
-                        Some(host) => mosaic_build::remote::RemoteClient::new(host)?
-                            .validate_managed_layers(&options, sources, cancel, &mut emit),
-                        None => mosaic_build::Backend::discover()?
-                            .validate_managed_layers(&options, sources, cancel, emit),
-                    }
-                    .with_context(|| {
-                        if errors.is_empty() {
-                            "Validating managed layers".to_owned()
-                        } else {
-                            errors.into_iter().collect::<Vec<_>>().join("\n")
-                        }
-                    })?;
-                }
-                anyhow::ensure!(!cancel.is_cancelled(), "Layer operation cancelled");
+            let saving_layers = matches!(change, ConfigurationChange::SaveManagedLayers { .. });
+            if saving_layers {
+                progress("Checking and saving managed layers".into());
             }
             let locked = matches!(
                 change,
@@ -254,6 +220,9 @@ impl Core {
             } else {
                 apply(&root, change, undo)?
             };
+            if saving_layers {
+                progress("Reloading project configuration".into());
+            }
             let project = workflows::reload_project(&root)?;
             Ok(Outcome::ConfigurationChanged(Box::new(project), undo))
         });
@@ -285,7 +254,6 @@ fn apply(
             expected,
             sources,
             cancel,
-            ..
         } => {
             anyhow::ensure!(!cancel.is_cancelled(), "Layer operation cancelled");
             if mosaic_project::open_for_edit(root, &Default::default())?

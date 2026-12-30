@@ -72,6 +72,7 @@ pub struct Core {
     configuration_redo: Vec<mosaic_project::operations::Undo>,
     configuration_archive: Vec<mosaic_project::operations::Undo>,
     configuration_direction: Option<bool>,
+    layer_validation: Option<mosaic_build::CancellationToken>,
     build_sender: blocking_channel::Sender<build::Update>,
     build_events: blocking_channel::Receiver<build::Update>,
     build_logs_sender: blocking_channel::SyncSender<(u64, String)>,
@@ -122,6 +123,7 @@ impl Core {
             configuration_redo: Vec::new(),
             configuration_archive: Vec::new(),
             configuration_direction: None,
+            layer_validation: None,
             build_sender,
             build_events,
             build_logs_sender,
@@ -347,6 +349,9 @@ impl Core {
         self.build_log_request = None;
         self.upgrade_relocated_from = None;
         self.tasks.cancel();
+        if let Some(cancel) = &self.layer_validation {
+            cancel.cancel();
+        }
         if let Some(job) = &self.state.git_bundle {
             job.cancel();
         }
@@ -691,6 +696,7 @@ impl Core {
     fn apply_workflow(&mut self, result: anyhow::Result<Outcome>) {
         self.state.busy = false;
         self.state.git_bundle = None;
+        self.layer_validation = None;
         let closing = std::mem::take(&mut self.closing_project);
         match result {
             Ok(Outcome::Loaded(preferences, recents, build_settings, overrides, warning)) => {
@@ -769,6 +775,7 @@ impl Core {
                 self.configuration_redo.clear();
                 self.configuration_archive.clear();
             }
+            Ok(Outcome::ManagedLayersValidated) => {}
             Ok(Outcome::ConfigurationChanged(mut project, undo)) => {
                 if let Some(previous) = self.state.project.as_mut() {
                     project._lock = previous._lock.take();

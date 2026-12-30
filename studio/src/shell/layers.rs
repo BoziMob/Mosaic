@@ -681,30 +681,26 @@ mod tests {
         finish_work(&mut studio);
         let project = studio.core.state().project.as_ref().unwrap();
         for dirty in [true, false] {
-            let mut request = None;
-            let mut draw = |ctx: &egui::Context| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    if let Some(action) = table(ui, project, dirty) {
-                        request = Some(action);
-                    }
-                });
-            };
-            let output = frame(&ctx, vec![], &mut draw);
-            let position = text_position(&output, "Add Layer…");
-            frame(&ctx, vec![egui::Event::PointerMoved(position)], &mut draw);
-            for pressed in [true, false] {
-                frame(
-                    &ctx,
-                    vec![egui::Event::PointerButton {
-                        pos: position,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    }],
-                    &mut draw,
-                );
+            for action in ["Add Layer…", "Validate Saved Layers…"] {
+                let mut request = None;
+                let mut draw = |ctx: &egui::Context| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if let Some(action) = table(ui, project, dirty) {
+                            request = Some(action);
+                        }
+                    });
+                };
+                let output = frame(&ctx, vec![], &mut draw);
+                click(&ctx, text_position(&output, action), &mut draw);
+                assert_eq!(request.is_some(), !dirty);
+                if let Some(request) = request {
+                    assert!(matches!(
+                        (action, request),
+                        ("Add Layer…", Request::AddExternal)
+                            | ("Validate Saved Layers…", Request::ValidateExternal)
+                    ));
+                }
             }
-            assert_eq!(matches!(request, Some(Request::AddExternal)), !dirty);
         }
     }
 }

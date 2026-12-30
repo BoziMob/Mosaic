@@ -71,15 +71,22 @@ impl BranchPicker {
         (self.mapped.as_deref() != Some(self.selected.as_str())).then(|| self.selected.clone())
     }
     pub(super) fn show(&mut self, ui: &mut egui::Ui, core: &Core) -> bool {
+        self.show_with(ui, |picker| picker.load(core))
+    }
+
+    fn show_with(&mut self, ui: &mut egui::Ui, refresh: impl FnOnce(&mut Self)) -> bool {
         let previous = self.selected.clone();
         let label = ui.label("Branch");
         egui::ComboBox::from_id_salt("managed-layer-branch")
             .icon(super::super::icons::combo_icon)
-            .selected_text(if self.selected.is_empty() {
-                "Choose branch"
-            } else {
-                &self.selected
-            })
+            .truncate()
+            .selected_text(
+                if self.selected.is_empty() || (self.job.is_none() && !self.valid()) {
+                    "Choose branch"
+                } else {
+                    &self.selected
+                },
+            )
             .show_ui(ui, |ui| {
                 for branch in &self.choices {
                     ui.selectable_value(&mut self.selected, branch.clone(), branch);
@@ -87,20 +94,23 @@ impl BranchPicker {
             })
             .response
             .labelled_by(label.id);
-        if self.job.is_some() {
-            ui.spinner();
-            ui.weak("Loading upstream branches…");
-        }
+        ui.horizontal(|ui| {
+            ui.set_min_width(ui.available_width());
+            if ui
+                .add_enabled(
+                    !self.url.is_empty() && self.job.is_none(),
+                    egui::Button::new("Refresh Branches"),
+                )
+                .clicked()
+            {
+                refresh(self);
+            }
+            if self.job.is_some() {
+                ui.spinner().on_hover_text("Loading upstream branches…");
+            }
+        });
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        if !self.url.is_empty() && self.job.is_none() {
-            if self.error.is_none() && !self.valid() {
-                ui.weak("Choose an available upstream branch.");
-            }
-            if ui.button("Refresh Branches").clicked() {
-                self.load(core);
-            }
         }
         previous != self.selected
     }
@@ -109,6 +119,55 @@ impl BranchPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::tests::frame;
+
+    #[test]
+    fn branch_status_keeps_following_controls_in_place() {
+        fn geometry(
+            ctx: &egui::Context,
+            picker: &mut BranchPicker,
+            width: f32,
+        ) -> (egui::Rect, egui::Rect) {
+            let mut rects = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+            frame(ctx, vec![], |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.allocate_ui(egui::vec2(width, 0.0_f32), |ui| {
+                        rects.0 = ui
+                            .vertical(|ui| {
+                                picker.show_with(ui, |_| panic!("unexpected refresh"));
+                            })
+                            .response
+                            .rect;
+                        rects.1 = ui.label("Repository subdirectory").rect;
+                    });
+                });
+            });
+            rects
+        }
+
+        for width in [200.0_f32, 700.0_f32] {
+            let ctx = egui::Context::default();
+            let mut picker = BranchPicker::default();
+            let initial = geometry(&ctx, &mut picker, width);
+            let (send, receive) = std::sync::mpsc::channel();
+            picker.url = "https://example.org/layer.git".into();
+            picker.selected = "stable".into();
+            picker.job = Some(BranchJob {
+                generation: 0,
+                receive,
+            });
+            let loading = geometry(&ctx, &mut picker, width);
+            send.send(Ok(vec!["stable".into()])).unwrap();
+            picker.poll();
+            let loaded = geometry(&ctx, &mut picker, width);
+            picker.error = Some("Remote unavailable".into());
+            let failed = geometry(&ctx, &mut picker, width);
+            assert_eq!(initial, loading);
+            assert_eq!(initial, loaded);
+            assert!(failed.1.top() > initial.1.top());
+        }
+    }
+
     #[test]
     fn branch_mapping_survives_failures_and_stale_results() {
         let mut picker = BranchPicker {

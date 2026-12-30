@@ -122,11 +122,15 @@ fn candidate_picker(
     search_width: f32,
 ) -> Option<Candidate> {
     let mut choice = None;
+    let wide = ui.available_width() >= 520.0_f32;
+    let pane_height = if wide { 220.0_f32 } else { 140.0_f32 };
     let list = |ui: &mut egui::Ui, choice: &mut Option<Candidate>| {
         ui.strong("Layers");
         egui::ScrollArea::vertical()
             .id_salt("layer-results")
-            .max_height(220.0_f32)
+            .max_height(pane_height)
+            .min_scrolled_height(pane_height)
+            .auto_shrink([true, false])
             .show(ui, |ui| {
                 if candidates.is_empty() {
                     ui.weak("No matching layers.");
@@ -150,7 +154,9 @@ fn candidate_picker(
         ui.strong("Layer Description");
         egui::ScrollArea::vertical()
             .id_salt(("layer-description", selected))
-            .max_height(220.0_f32)
+            .max_height(pane_height)
+            .min_scrolled_height(pane_height)
+            .auto_shrink([true, false])
             .show(ui, |ui| {
                 if selected.is_empty() {
                     ui.weak("Select a layer to view its description.");
@@ -164,7 +170,7 @@ fn candidate_picker(
                 }
             });
     };
-    if ui.available_width() >= 520.0_f32 {
+    if wide {
         let spacing = ui.spacing().item_spacing.x;
         let list_width =
             search_width.min((ui.available_width() - spacing - 200.0_f32).max(0.0_f32));
@@ -334,5 +340,42 @@ mod tests {
         let output = frame(&ctx, vec![], &mut draw);
         text_position(&output, "No matching layers.");
         text_position(&output, "No description available.");
+    }
+
+    #[test]
+    fn picker_height_is_stable_for_short_lists_and_long_descriptions() {
+        let long_description = "A detailed description of the selected layer. ".repeat(100);
+        let candidates = [candidate("meta-first")];
+        for width in [400.0_f32, 860.0_f32] {
+            let ctx = egui::Context::default();
+            let mut positions = Vec::new();
+            for selected in ["", "meta-first"] {
+                let mut following = egui::Rect::NOTHING;
+                let mut start = 0.0_f32;
+                frame(&ctx, vec![], |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.allocate_ui(egui::vec2(width, 0.0_f32), |ui| {
+                            start = ui.next_widget_position().y;
+                            candidate_picker(
+                                ui,
+                                &candidates,
+                                selected,
+                                Some(&long_description),
+                                288.0_f32,
+                            );
+                            following = ui.label("Following control").rect;
+                        });
+                    });
+                });
+                let minimum_height = if width >= 520.0_f32 {
+                    220.0_f32
+                } else {
+                    280.0_f32
+                };
+                assert!(following.top() - start >= minimum_height);
+                positions.push(following);
+            }
+            assert_eq!(positions[0], positions[1]);
+        }
     }
 }

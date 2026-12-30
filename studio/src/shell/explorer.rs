@@ -2,7 +2,7 @@ use super::{
     forms::DialogForm,
     icons::{self, Icon},
     managed::Request,
-    workspace::open_tab,
+    workspace::{copy_path_actions, open_tab},
 };
 use eframe::egui::{self, RichText};
 use std::{
@@ -122,29 +122,7 @@ impl Explorer {
                     )
                 });
                 egui::Popup::menu(&more).show(|ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    if compact {
-                        if ui
-                            .add_enabled(refresh_enabled, egui::Button::new("Refresh Explorer"))
-                            .clicked()
-                        {
-                            self.directories.clear();
-                            self.status_requested = None;
-                            ui.close();
-                        }
-                        if project_view || can_create {
-                            ui.separator();
-                        }
-                    }
-                    if project_view {
-                        ui.add_enabled_ui(!busy && !configuration_blocked, |ui| {
-                            self.project_actions(ui, core);
-                        });
-                    } else if can_create {
-                        ui.add_enabled_ui(!busy, |ui| {
-                            creation_menu(ui, Path::new(""), &mut self.prompt);
-                        });
-                    }
+                    self.root_actions(ui, core, project, view, configuration_blocked, compact);
                 });
                 more.on_hover_text("More Explorer actions");
                 if !compact {
@@ -159,8 +137,7 @@ impl Explorer {
                         )
                     });
                     if refresh.on_hover_text("Refresh Explorer").clicked() {
-                        self.directories.clear();
-                        self.status_requested = None;
+                        self.refresh();
                     }
                 }
 
@@ -216,12 +193,23 @@ impl Explorer {
             git_available: core.can_import_git_bundle(),
             request: &mut self.request,
         };
-        ui.push_id(tree.workspace.explorer_view, |ui| {
-            tree_scroll(session).show(ui, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                tree.show(ui);
-            });
-        });
+        let view = tree.workspace.explorer_view;
+        let background = ui
+            .push_id(view, |ui| {
+                tree_scroll(session)
+                    .show_viewport(ui, |ui, viewport| {
+                        let background = ui.interact(
+                            viewport.translate(ui.max_rect().min.to_vec2()),
+                            ui.id().with("background"),
+                            egui::Sense::click(),
+                        );
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        tree.show(ui);
+                        background
+                    })
+                    .inner
+            })
+            .inner;
         if let Some(directory) = tree.directory_request
             && self.pending.is_none()
             && !busy
@@ -230,6 +218,9 @@ impl Explorer {
             self.pending = Some((directory, pending));
         }
         let file_opened = tree.file_opened;
+        background.context_menu(|ui| {
+            self.root_actions(ui, core, project, view, configuration_blocked, true);
+        });
         let Some(prompt) = self.prompt.as_mut() else {
             return (None, file_opened);
         };
@@ -244,6 +235,51 @@ impl Explorer {
         }
         (change, file_opened)
     }
+
+    fn refresh(&mut self) {
+        self.directories.clear();
+        self.status_requested = None;
+    }
+
+    fn root_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        core: &Core,
+        project: &ProjectSession,
+        view: ExplorerView,
+        configuration_blocked: bool,
+        show_refresh: bool,
+    ) {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let busy = core.state().busy;
+        let project_view = view == ExplorerView::Project;
+        let can_create = project.file_policy().can_create_in(Path::new(""));
+        if show_refresh {
+            if ui
+                .add_enabled(
+                    self.pending.is_none() && !busy,
+                    egui::Button::new("Refresh Explorer"),
+                )
+                .clicked()
+            {
+                self.refresh();
+                ui.close();
+            }
+            if project_view || can_create {
+                ui.separator();
+            }
+        }
+        if project_view {
+            ui.add_enabled_ui(!busy && !configuration_blocked, |ui| {
+                self.project_actions(ui, core);
+            });
+        } else if can_create {
+            ui.add_enabled_ui(!busy, |ui| {
+                creation_menu(ui, Path::new(""), &mut self.prompt);
+            });
+        }
+    }
+
     fn project_actions(&mut self, ui: &mut egui::Ui, core: &Core) {
         for (label, request, enabled) in [
             ("Import External Layer…", Request::AddExternal, true),
@@ -313,10 +349,11 @@ impl Tree<'_> {
             for layer in &self.project.layers {
                 let path = Path::new(layer);
                 if !self.project.file_policy().is_internal(path) {
-                    self.branch(ui, &file_name(path), path, false, true, |tree, ui| {
+                    let response = self.branch(ui, &file_name(path), path, false, |tree, ui| {
                         tree.children(ui, path, false);
-                    })
-                    .on_hover_text(layer);
+                    });
+                    self.row_menu(&response, path, false, EntryKind::Directory, &[]);
+                    response.on_hover_text(layer);
                 }
             }
         } else {
@@ -324,17 +361,13 @@ impl Tree<'_> {
             if self.workspace.explorer_view == ExplorerView::FullFilesystem {
                 ui.separator();
                 if let Some(framework) = self.project.file_policy().framework_root() {
-                    self.branch(
-                        ui,
-                        "Framework (read-only)",
-                        Path::new(""),
-                        true,
-                        false,
-                        |tree, ui| {
-                            tree.children(ui, Path::new(""), true);
-                        },
-                    )
-                    .on_hover_text(framework.display().to_string());
+                    let path = Path::new("");
+                    let response =
+                        self.branch(ui, "Framework (read-only)", path, true, |tree, ui| {
+                            tree.children(ui, path, true);
+                        });
+                    self.row_menu(&response, path, true, EntryKind::Directory, &[]);
+                    response.on_hover_text(framework.display().to_string());
                 } else {
                     ui.weak("Framework installation unavailable");
                 }
@@ -347,99 +380,83 @@ impl Tree<'_> {
             ui.weak("No bundles");
             return;
         }
-        self.branch(
-            ui,
-            "Bundles",
-            Path::new("apps"),
-            false,
-            false,
-            |tree, ui| {
-                for bundle in &tree.project.bundles {
-                    let excluded = !bundle.selected
-                        || (tree.workspace.profile == studio_core::Profile::Prod
-                            && !bundle.include_in_prod);
-                    let label = if excluded {
-                        format!("{} (excluded)", bundle.name)
-                    } else {
-                        bundle.name.clone()
-                    };
-                    let directory = bundle.manifest.parent().expect("bundle has a directory");
-                    let response = tree.branch(ui, &label, directory, false, false, |tree, ui| {
-                        tree.file(ui, &bundle.manifest, "Manifest", false);
-                        if let Some(application) = &bundle.application {
-                            tree.source(ui, "Application", application);
-                        }
-                        for service in &bundle.services {
-                            let response = tree.source(ui, "Service", service);
-                            tree.managed_menu(
-                                &response,
-                                &[
-                                    (
-                                        "Rename Service…",
-                                        Request::RenameService(
-                                            bundle.id.clone(),
-                                            service.name.clone(),
-                                        ),
-                                    ),
-                                    (
-                                        "Remove Service…",
-                                        Request::RemoveService(
-                                            bundle.id.clone(),
-                                            service.name.clone(),
-                                        ),
-                                    ),
-                                ],
-                            );
-                        }
-                    });
-                    let mut actions = Vec::with_capacity(5);
-                    if let Some(source) = &bundle.git_source {
-                        actions.push((
-                            "Update from Git…",
-                            Request::UpdateGit(bundle.id.clone(), source.clone()),
-                        ));
+        let path = Path::new("apps");
+        let response = self.branch(ui, "Bundles", path, false, |tree, ui| {
+            for bundle in &tree.project.bundles {
+                let excluded = !bundle.selected
+                    || (tree.workspace.profile == studio_core::Profile::Prod
+                        && !bundle.include_in_prod);
+                let label = if excluded {
+                    format!("{} (excluded)", bundle.name)
+                } else {
+                    bundle.name.clone()
+                };
+                let directory = bundle.manifest.parent().expect("bundle has a directory");
+                let response = tree.branch(ui, &label, directory, false, |tree, ui| {
+                    tree.file(ui, &bundle.manifest, "Manifest", false);
+                    if let Some(application) = &bundle.application {
+                        tree.source(ui, "Application", application, &[]);
                     }
-                    actions.extend([
-                        ("Add Service…", Request::AddService(bundle.id.clone())),
-                        ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
-                        ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
-                        ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
-                    ]);
-                    tree.managed_menu(&response, &actions);
+                    for service in &bundle.services {
+                        tree.source(
+                            ui,
+                            "Service",
+                            service,
+                            &[
+                                (
+                                    "Rename Service…",
+                                    Request::RenameService(bundle.id.clone(), service.name.clone()),
+                                ),
+                                (
+                                    "Remove Service…",
+                                    Request::RemoveService(bundle.id.clone(), service.name.clone()),
+                                ),
+                            ],
+                        );
+                    }
+                });
+                let mut actions = Vec::with_capacity(5);
+                if let Some(source) = &bundle.git_source {
+                    actions.push((
+                        "Update from Git…",
+                        Request::UpdateGit(bundle.id.clone(), source.clone()),
+                    ));
                 }
-            },
-        );
+                actions.extend([
+                    ("Add Service…", Request::AddService(bundle.id.clone())),
+                    ("Regenerate Manifest…", Request::Generate(bundle.id.clone())),
+                    ("Rename Bundle…", Request::RenameBundle(bundle.id.clone())),
+                    ("Remove Bundle…", Request::RemoveBundle(bundle.id.clone())),
+                ]);
+                tree.row_menu(&response, directory, false, EntryKind::Other, &actions);
+            }
+        });
+        self.row_menu(&response, path, false, EntryKind::Other, &[]);
     }
 
-    fn source(&mut self, ui: &mut egui::Ui, kind: &str, source: &BundleSource) -> egui::Response {
+    fn source(
+        &mut self,
+        ui: &mut egui::Ui,
+        kind: &str,
+        source: &BundleSource,
+        actions: &[(&str, Request)],
+    ) {
         let label = format!("{kind} ({})", source.name);
-        self.branch(ui, &label, &source.directory, false, true, |tree, ui| {
+        let response = self.branch(ui, &label, &source.directory, false, |tree, ui| {
             for unit in &source.units {
                 if !unit.starts_with(&source.directory) {
                     tree.file(ui, unit, &file_name(unit), false);
                 }
             }
             tree.children(ui, &source.directory, false);
-        })
-    }
-
-    fn managed_menu(&mut self, response: &egui::Response, actions: &[(&str, Request)]) {
-        response.context_menu(|ui| {
-            ui.add_enabled_ui(!self.busy && !self.configuration_blocked, |ui| {
-                for (label, request) in actions {
-                    if ui
-                        .add_enabled(
-                            !request.is_git() || self.git_available,
-                            egui::Button::new(*label),
-                        )
-                        .clicked()
-                    {
-                        *self.request = Some(request.clone());
-                        ui.close();
-                    }
-                }
-            });
         });
+        self.row_menu(
+            &response,
+            &source.directory,
+            false,
+            EntryKind::Directory,
+            actions,
+        );
     }
 
     fn row_style(
@@ -464,7 +481,6 @@ impl Tree<'_> {
         label: &str,
         path: &Path,
         framework: bool,
-        ordinary: bool,
         body: impl FnOnce(&mut Self, &mut egui::Ui),
     ) -> egui::Response {
         let expanded = if framework {
@@ -521,9 +537,6 @@ impl Tree<'_> {
                 expanded.retain(|expanded| expanded != path);
             }
         }
-        if ordinary && !framework {
-            self.context_menu(&response, path, true);
-        }
         show_status(&response, status, true);
         response
     }
@@ -553,19 +566,26 @@ impl Tree<'_> {
                     let name = entry.name.to_string_lossy();
                     match entry.kind {
                         EntryKind::Directory => {
-                            self.branch(ui, &name, &child, framework, !internal, |tree, ui| {
+                            let response = self.branch(ui, &name, &child, framework, |tree, ui| {
                                 tree.children(ui, &child, framework);
                             });
+                            self.row_menu(&response, &child, framework, entry.kind, &[]);
                         }
-                        EntryKind::File if finder_metadata => {
-                            let response =
-                                ui.add(egui::Label::new(name).sense(egui::Sense::click()));
-                            self.context_menu(&response, &child, false);
+                        EntryKind::File if !internal && !finder_metadata => {
+                            self.file(ui, &child, &name, framework);
                         }
-                        EntryKind::File if !internal => self.file(ui, &child, &name, framework),
                         _ => {
-                            ui.add(egui::Label::new(RichText::new(name).weak()))
-                                .on_hover_text("Read-only path");
+                            let label = if finder_metadata {
+                                RichText::new(name)
+                            } else {
+                                RichText::new(name).weak()
+                            };
+                            let response =
+                                ui.add(egui::Label::new(label).sense(egui::Sense::click()));
+                            self.row_menu(&response, &child, framework, entry.kind, &[]);
+                            if !finder_metadata {
+                                response.on_hover_text("Read-only path");
+                            }
                         }
                     }
                 }
@@ -606,22 +626,57 @@ impl Tree<'_> {
             open_tab(self.workspace, tab);
             self.file_opened = true;
         }
-        if !framework {
-            self.context_menu(&response, path, false);
-        }
+        self.row_menu(&response, path, framework, EntryKind::File, &[]);
         show_status(&response, status, false);
     }
 
-    fn context_menu(&mut self, response: &egui::Response, path: &Path, directory: bool) {
-        let files = self.project.file_policy();
-        let create = directory && files.can_create_in(path);
-        let can_rename = files.can_move(path, &self.workspace.tabs);
-        let can_delete = can_rename
-            || (!directory
-                && is_finder_metadata(path)
-                && files.can_delete_file(path, &self.workspace.tabs));
-        if create || can_rename || can_delete {
-            response.context_menu(|ui| {
+    fn row_menu(
+        &mut self,
+        response: &egui::Response,
+        path: &Path,
+        framework: bool,
+        kind: EntryKind,
+        managed_actions: &[(&str, Request)],
+    ) {
+        response.context_menu(|ui| {
+            let files = self.project.file_policy();
+            let root = if framework {
+                let Some(root) = files.framework_root() else {
+                    return;
+                };
+                root
+            } else {
+                files.root()
+            };
+            let directory = kind == EntryKind::Directory;
+            let finder_metadata = kind == EntryKind::File && is_finder_metadata(path);
+            let ordinary = !framework && kind != EntryKind::Other && !files.is_internal(path);
+            let can_open = kind == EntryKind::File && !finder_metadata && (framework || ordinary);
+            let create = ordinary && directory && files.can_create_in(path);
+            let can_rename = ordinary && files.can_move(path, &self.workspace.tabs);
+            let can_delete = can_rename
+                || (ordinary
+                    && finder_metadata
+                    && files.can_delete_file(path, &self.workspace.tabs));
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            if can_open {
+                if ui
+                    .add_enabled(!self.busy, egui::Button::new("Open"))
+                    .clicked()
+                {
+                    if framework {
+                        open_tab(self.workspace, &root.join(path));
+                    } else {
+                        open_tab(self.workspace, path);
+                    }
+                    self.file_opened = true;
+                    ui.close();
+                }
+                ui.separator();
+            }
+            copy_path_actions(ui, root, path);
+            if create || can_rename || can_delete {
+                ui.separator();
                 ui.add_enabled_ui(!self.busy, |ui| {
                     if create {
                         creation_menu(ui, path, self.prompt);
@@ -652,8 +707,25 @@ impl Tree<'_> {
                         ui.close();
                     }
                 });
-            });
-        }
+            }
+            if !managed_actions.is_empty() {
+                ui.separator();
+                ui.add_enabled_ui(!self.busy && !self.configuration_blocked, |ui| {
+                    for (label, request) in managed_actions {
+                        if ui
+                            .add_enabled(
+                                !request.is_git() || self.git_available,
+                                egui::Button::new(*label),
+                            )
+                            .clicked()
+                        {
+                            *self.request = Some(request.clone());
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
     }
 }
 

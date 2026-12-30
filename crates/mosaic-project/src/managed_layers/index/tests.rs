@@ -18,6 +18,7 @@ fn release_mapping_required_closure_and_scoped_providers() {
         id: 4,
         name: "aaa-unmapped".into(),
         summary: String::new(),
+        description: None,
         vcs_url: "https://example.org/unmapped".into(),
     });
     assert_eq!(
@@ -95,12 +96,14 @@ fn plans_pin_sibling_layers_and_update_the_whole_source() {
                 id: 1,
                 name: "meta-one".into(),
                 summary: String::new(),
+                description: None,
                 vcs_url: url.clone(),
             },
             Item {
                 id: 2,
                 name: "meta-two".into(),
                 summary: String::new(),
+                description: None,
                 vcs_url: url.clone(),
             },
         ],
@@ -171,4 +174,26 @@ fn plans_pin_sibling_layers_and_update_the_whole_source() {
     assert_ne!(updated.sources[0].commit, added.sources[0].commit);
     assert_eq!(updated.affected, ["meta-one", "meta-two"]);
     assert_eq!(updated.sources[0].layers, added.sources[0].layers);
+}
+
+#[test]
+fn descriptions_are_loaded_on_demand_without_affecting_search() {
+    let catalog = Catalog {
+        release: "wrynose".into(),
+        items: serde_json::from_str(r#"[
+            {"id":1,"name":"one","summary":"short","description":"full details","vcs_url":"https://example.org/one"},
+            {"id":2,"name":"two","summary":"fallback","description":null,"vcs_url":"https://example.org/two"},
+            {"id":3,"name":"three","summary":"other","vcs_url":"https://example.org/three"},
+            {"id":4,"name":"four","summary":"blank fallback","description":"  ","vcs_url":"https://example.org/four"}
+        ]"#).unwrap(),
+        branches: vec![],
+        dependencies: vec![],
+    };
+    assert_eq!(catalog.description("one"), Some("full details"));
+    assert_eq!(catalog.description("two"), Some("fallback"));
+    assert_eq!(catalog.description("three"), Some("other"));
+    assert_eq!(catalog.description("four"), Some("blank fallback"));
+    assert_eq!(catalog.description("missing"), None);
+    assert!(catalog.search("full details").is_empty());
+    assert_eq!(catalog.search("short")[0].name, "one");
 }

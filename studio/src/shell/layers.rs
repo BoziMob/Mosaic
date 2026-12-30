@@ -1,6 +1,7 @@
 //! Managed Git layer picker and review dialog.
-use super::{forms::form_text_edit, managed::Request};
+use super::managed::Request;
 mod branches;
+mod picker;
 use branches::BranchPicker;
 use eframe::egui;
 use std::sync::{Arc, mpsc::Receiver};
@@ -82,6 +83,20 @@ struct Dialog {
     token: CancellationToken,
     applying: bool,
 }
+
+impl Dialog {
+    fn clear_selection(&mut self) {
+        self.token.cancel();
+        self.branch.cancel();
+        self.token = CancellationToken::default();
+        self.branch = BranchPicker::default();
+        self.selected.clear();
+        self.subdir.clear();
+        self.plan_job = None;
+        self.plan = None;
+    }
+}
+
 impl Layers {
     pub(super) fn pending(&self) -> bool {
         self.dialog.is_some()
@@ -136,7 +151,12 @@ impl Layers {
                 dialog.applying = true;
             }
             _ => {
-                dialog.catalog_job = Some(core.layer_catalog(dialog.token.clone()));
+                dialog.catalog_job =
+                    Some(if matches!(dialog.request, Request::UpdateExternal(_)) {
+                        core.refresh_layer_catalog(dialog.token.clone())
+                    } else {
+                        core.layer_catalog(dialog.token.clone())
+                    });
             }
         }
         self.dialog = Some(dialog);
@@ -186,177 +206,113 @@ impl Layers {
             }
         }
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("managed-layers")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 40.0).clamp(260.0, 640.0));
+        let modal = egui::Modal::new(egui::Id::new("managed-layers"));
+        let modal = if matches!(dialog.request, Request::AddExternal) {
+            modal.frame(egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(12)))
+        } else {
+            modal
+        };
+        let modal = modal.show(ctx, |ui| {
+            let max_width = if matches!(dialog.request, Request::AddExternal) {
+                610.0_f32
+            } else {
+                640.0_f32
+            };
+            ui.set_width((ctx.content_rect().width() - 40.0_f32).clamp(200.0_f32, max_width));
             ui.heading(match dialog.request {
                 Request::AddExternal => "Add Managed Layer",
                 Request::UpdateExternal(_) => "Update Managed Source",
                 Request::RemoveExternal(..) => "Remove Managed Layer",
                 _ => "Restore Managed Sources",
             });
-            if dialog.catalog_job.is_some() || dialog.plan_job.is_some() || dialog.applying {
-                ui.spinner();
-                ui.label(if dialog.applying {
-                    "Validating and applying layers…"
-                } else if dialog.plan_job.is_some() {
-                    "Resolving sources and required dependencies…"
-                } else {
-                    "Loading release-matching layer catalog…"
-                });
-            }
-            if let Some(error) = &dialog.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-            if dirty {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    "Save or discard the project draft before applying layers.",
-                );
-            }
-            if let Some(plan) = &dialog.plan {
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        if core
-                            .state()
-                            .project
-                            .as_ref()
-                            .is_some_and(|project| project.managed_layers == plan.sources)
-                        {
-                            ui.label("Source is up to date.");
-                        }
-                        for affected in &plan.affected {
-                            ui.label(affected);
-                        }
-                        for source in &plan.sources {
-                            if let Some(previous) =
-                                core.state().project.as_ref().and_then(|project| {
-                                    project
-                                        .managed_layers
-                                        .iter()
-                                        .find(|old| old.url == source.url)
-                                })
-                                && previous.commit != source.commit
-                            {
-                                ui.monospace(format!("Previous revision: {}", previous.commit));
-                            }
-                            ui.monospace(format!(
-                                "{}\n{} ({})",
-                                source.url, source.branch, source.commit
-                            ));
-                            for layer in &source.layers {
-                                ui.label(format!(
-                                    "{} ({})",
-                                    layer.name,
-                                    if layer.variants.is_empty() {
-                                        "Whole project".to_owned()
-                                    } else {
-                                        layer.variants.join(", ")
-                                    }
-                                ));
-                            }
-                        }
-                        for warning in &plan.warnings {
-                            ui.label(warning);
-                        }
-                        if plan.needs_bitbake {
-                            ui.weak("BitBake will validate dependencies before saving.");
-                        }
+            let picker_open = matches!(dialog.request, Request::AddExternal)
+                && dialog.plan.is_none()
+                && !dialog.applying;
+            let body_height = (ctx.content_rect().height() - 150.0_f32)
+                .clamp(100.0_f32, if picker_open { 408.0_f32 } else { 620.0_f32 });
+            let body = egui::ScrollArea::vertical()
+                .id_salt("managed-layer-body")
+                .max_height(body_height);
+            let body = if picker_open {
+                body.min_scrolled_height(body_height)
+                    .auto_shrink([true, false])
+            } else {
+                body
+            };
+            body.show(ui, |ui| {
+                if dialog.catalog_job.is_some() || dialog.plan_job.is_some() || dialog.applying {
+                    ui.spinner();
+                    ui.label(if dialog.applying {
+                        "Validating and applying layers…"
+                    } else if dialog.plan_job.is_some() {
+                        "Resolving sources and required dependencies…"
+                    } else {
+                        "Loading release-matching layer catalog…"
                     });
-            } else if matches!(dialog.request, Request::AddExternal)
-                && !dialog.applying
-                && let Some(catalog) = &dialog.catalog
-            {
-                let response = form_text_edit(
-                    ui,
-                    egui::TextEdit::singleline(&mut dialog.query).hint_text("Search layers"),
-                );
-                if response.changed() {
-                    dialog.error = None;
                 }
-                egui::ScrollArea::vertical()
-                    .max_height(180.0)
-                    .show(ui, |ui| {
-                        for candidate in catalog.search(&dialog.query).into_iter().take(100) {
-                            let label = format!(
-                                "{} ({})",
-                                candidate.name,
-                                candidate.branch.as_deref().unwrap_or("choose branch")
-                            );
-                            if ui
-                                .selectable_label(dialog.selected == candidate.name, label)
-                                .clicked()
-                            {
-                                dialog.selected = candidate.name.clone();
-                                dialog.token.cancel();
-                                dialog.token = CancellationToken::default();
-                                dialog.plan_job = None;
-                                dialog.plan = None;
-                                dialog.subdir.clear();
-                                dialog.branch.choose(&candidate, core);
-                            }
-                            if dialog.selected == candidate.name {
-                                ui.weak(candidate.summary);
-                            }
-                        }
-                    });
-                if dialog.branch.show(ui, core) {
-                    dialog.token.cancel();
-                    dialog.token = CancellationToken::default();
-                    dialog.plan_job = None;
+                if let Some(error) = &dialog.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 }
-                ui.label("Repository subdirectory (optional override)");
-                form_text_edit(
-                    ui,
-                    egui::TextEdit::singleline(&mut dialog.subdir)
-                        .hint_text("Use . for repository root"),
-                );
-                ui.checkbox(&mut dialog.dependencies, "Add required dependencies");
-                ui.radio_value(&mut dialog.whole, true, "Whole project");
-                ui.radio_value(&mut dialog.whole, false, "Specific variants");
-                if !dialog.whole
-                    && let Some(project) = &core.state().project
-                {
-                    for variant in &project.variants {
-                        let mut checked = dialog.variants.contains(variant);
-                        if ui.checkbox(&mut checked, variant).changed() {
-                            if checked {
-                                dialog.variants.push(variant.clone());
-                            } else {
-                                dialog.variants.retain(|name| name != variant);
-                            }
-                        }
-                    }
-                }
-                let valid = !dialog.selected.is_empty()
-                    && dialog.branch.valid()
-                    && (dialog.whole || !dialog.variants.is_empty())
-                    && dialog.plan_job.is_none();
-                if ui
-                    .add_enabled(valid, egui::Button::new("Preview"))
-                    .clicked()
-                {
-                    dialog.error = None;
-                    dialog.plan_job = Some(
-                        core.preview_layer(
-                            catalog.clone(),
-                            LayerRequest::Add {
-                                name: dialog.selected.clone(),
-                                branch: dialog.branch.override_branch(),
-                                subdir: (!dialog.subdir.trim().is_empty())
-                                    .then(|| dialog.subdir.trim().to_owned()),
-                                variants: if dialog.whole {
-                                    Vec::new()
-                                } else {
-                                    dialog.variants.clone()
-                                },
-                                dependencies: dialog.dependencies,
-                            },
-                            dialog.token.clone(),
-                        ),
+                if dirty {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        "Save or discard the project draft before applying layers.",
                     );
                 }
-            }
+                if let Some(plan) = &dialog.plan {
+                    egui::ScrollArea::vertical()
+                        .max_height(320.0)
+                        .show(ui, |ui| {
+                            if core
+                                .state()
+                                .project
+                                .as_ref()
+                                .is_some_and(|project| project.managed_layers == plan.sources)
+                            {
+                                ui.label("Source is up to date.");
+                            }
+                            for affected in &plan.affected {
+                                ui.label(affected);
+                            }
+                            for source in &plan.sources {
+                                if let Some(previous) =
+                                    core.state().project.as_ref().and_then(|project| {
+                                        project
+                                            .managed_layers
+                                            .iter()
+                                            .find(|old| old.url == source.url)
+                                    })
+                                    && previous.commit != source.commit
+                                {
+                                    ui.monospace(format!("Previous revision: {}", previous.commit));
+                                }
+                                ui.monospace(format!(
+                                    "{}\n{} ({})",
+                                    source.url, source.branch, source.commit
+                                ));
+                                for layer in &source.layers {
+                                    ui.label(format!(
+                                        "{} ({})",
+                                        layer.name,
+                                        if layer.variants.is_empty() {
+                                            "Whole project".to_owned()
+                                        } else {
+                                            layer.variants.join(", ")
+                                        }
+                                    ));
+                                }
+                            }
+                            for warning in &plan.warnings {
+                                ui.label(warning);
+                            }
+                            if plan.needs_bitbake {
+                                ui.weak("BitBake will validate dependencies before saving.");
+                            }
+                        });
+                } else if matches!(dialog.request, Request::AddExternal) && !dialog.applying {
+                    dialog.show_picker(ui, core);
+                }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 if ui

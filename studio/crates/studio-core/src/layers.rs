@@ -41,12 +41,31 @@ impl Core {
         &self,
         cancel: CancellationToken,
     ) -> Receiver<Result<Arc<Catalog>, String>> {
+        self.load_layer_catalog(cancel, false)
+    }
+
+    pub fn refresh_layer_catalog(
+        &self,
+        cancel: CancellationToken,
+    ) -> Receiver<Result<Arc<Catalog>, String>> {
+        self.load_layer_catalog(cancel, true)
+    }
+
+    fn load_layer_catalog(
+        &self,
+        cancel: CancellationToken,
+        refresh: bool,
+    ) -> Receiver<Result<Arc<Catalog>, String>> {
         self.run_file_task(move |_| {
             let backend = mosaic_build::Backend::discover()?;
             let release = mosaic_build::yocto_series(backend.framework())?;
-            Ok(Arc::new(Catalog::load(&release, &|| {
-                cancel.is_cancelled()
-            })?))
+            let cancelled = || cancel.is_cancelled();
+            let catalog = if refresh {
+                Catalog::refresh(&release, &cancelled)?
+            } else {
+                Catalog::load(&release, &cancelled)?
+            };
+            Ok(Arc::new(catalog))
         })
     }
 

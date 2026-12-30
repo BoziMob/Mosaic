@@ -2,12 +2,15 @@
 
 use super::subdir;
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     process::{Command, Stdio},
     thread,
     time::Duration,
 };
+
+mod cache;
 
 const API: &str = "https://layers.openembedded.org/layerindex/api/";
 
@@ -20,16 +23,18 @@ pub struct Candidate {
     pub subdir: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct Item {
     pub(super) id: u64,
     pub(super) name: String,
     #[serde(default)]
     pub(super) summary: String,
+    #[serde(default)]
+    pub(super) description: Option<String>,
     pub(super) vcs_url: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct Branch {
     pub(super) id: u64,
     pub(super) layer: u64,
@@ -41,14 +46,14 @@ pub(super) struct Branch {
     pub(super) collection: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct Dependency {
     pub(super) layerbranch: u64,
     pub(super) dependency: u64,
     pub(super) required: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Catalog {
     pub(super) release: String,
     pub(super) items: Vec<Item>,
@@ -57,8 +62,17 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Fetch catalog metadata. Requires curl on the host; cancellation stops the child.
+    /// Load a recent release catalog, fetching it when the cache is unavailable or stale.
     pub fn load(release: &str, cancel: &dyn Fn() -> bool) -> Result<Self> {
+        Self::load_cached(release, false, cancel)
+    }
+
+    /// Fetch fresh catalog metadata, replacing the cache on success.
+    pub fn refresh(release: &str, cancel: &dyn Fn() -> bool) -> Result<Self> {
+        Self::load_cached(release, true, cancel)
+    }
+
+    fn load_cached(release: &str, refresh: bool, cancel: &dyn Fn() -> bool) -> Result<Self> {
         ensure!(
             !release.is_empty()
                 && release
@@ -66,6 +80,10 @@ impl Catalog {
                     .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c)),
             "invalid Yocto release"
         );
+        cache::load(release, refresh, cancel, || Self::fetch(release, cancel))
+    }
+
+    fn fetch(release: &str, cancel: &dyn Fn() -> bool) -> Result<Self> {
         Ok(Self {
             release: release.to_owned(),
             items: fetch("layerItems/", cancel)?,
@@ -80,8 +98,21 @@ impl Catalog {
         })
     }
 
+    /// Return the full description when available, falling back to the summary.
+    pub fn description(&self, name: &str) -> Option<&str> {
+        let item = self.items.iter().find(|item| item.name == name)?;
+        item.description
+            .as_deref()
+            .filter(|description| !description.trim().is_empty())
+            .or_else(|| (!item.summary.trim().is_empty()).then_some(item.summary.as_str()))
+    }
+
     pub fn search(&self, query: &str) -> Vec<Candidate> {
         let query = query.to_lowercase();
+        let mut branches = HashMap::new();
+        for branch in &self.branches {
+            branches.entry(branch.layer).or_insert(branch);
+        }
         let mut result: Vec<_> = self
             .items
             .iter()
@@ -90,7 +121,7 @@ impl Catalog {
                     || item.summary.to_lowercase().contains(&query)
             })
             .map(|item| {
-                let branch = self.branches.iter().find(|b| b.layer == item.id);
+                let branch = branches.get(&item.id).copied();
                 Candidate {
                     name: item.name.clone(),
                     summary: item.summary.clone(),

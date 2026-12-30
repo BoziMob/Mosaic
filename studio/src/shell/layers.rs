@@ -206,7 +206,13 @@ impl Layers {
             }
         }
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("managed-layers")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::new("managed-layers"));
+        let modal = if matches!(dialog.request, Request::AddExternal) {
+            modal.frame(egui::Frame::popup(&ctx.style()).inner_margin(egui::Margin::same(12)))
+        } else {
+            modal
+        };
+        let modal = modal.show(ctx, |ui| {
             let max_width = if matches!(dialog.request, Request::AddExternal) {
                 610.0_f32
             } else {

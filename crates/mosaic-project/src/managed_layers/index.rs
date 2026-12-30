@@ -4,7 +4,10 @@ mod catalog;
 #[cfg(test)]
 mod tests;
 
-use super::{ManagedLayer, ManagedSource, checkout_branch, checkout_path, is_ancestor};
+use super::{
+    ManagedLayer, ManagedSource, bundled_checkout, bundled_path, bundled_url, checkout_branch,
+    checkout_path, is_ancestor,
+};
 use anyhow::{Context, Result, ensure};
 use catalog::Item;
 pub use catalog::{Candidate, Catalog};
@@ -169,6 +172,7 @@ pub fn prepare_add(
     scope: &[String],
     add_dependencies: bool,
     cancel: &dyn Fn() -> bool,
+    framework: Option<&Path>,
 ) -> Result<Plan> {
     prepare_add_with_subdir(
         root,
@@ -182,6 +186,7 @@ pub fn prepare_add(
         add_dependencies,
         &|_| {},
         cancel,
+        framework,
     )
 }
 
@@ -198,13 +203,20 @@ pub fn prepare_add_with_subdir(
     add_dependencies: bool,
     progress: &dyn Fn(String),
     cancel: &dyn Fn() -> bool,
+    framework: Option<&Path>,
 ) -> Result<Plan> {
+    super::validate(sources)?;
     let item = catalog
         .items
         .iter()
         .find(|item| item.name == name)
         .context("layer is not in the Layer Index")?;
     let primary_url = item.vcs_url.as_str();
+    ensure!(
+        bundled_url(primary_url).is_none()
+            || branch_override.is_none_or(|branch| branch.trim().is_empty()),
+        "framework layer {name} cannot override the Git branch"
+    );
     let mut items = Vec::new();
     expand(
         catalog,
@@ -221,6 +233,8 @@ pub fn prepare_add_with_subdir(
         warnings: Vec::new(),
         needs_bitbake: false,
     };
+    // Validate framework dependencies before staging any external repository.
+    items.sort_by_key(|item| bundled_url(&item.vcs_url).is_none());
     let total = items.len();
     for (index, item) in items.into_iter().enumerate() {
         let position = index + 1;
@@ -245,6 +259,72 @@ pub fn prepare_add_with_subdir(
             continue;
         }
         let indexed = catalog.branches.iter().find(|b| b.layer == item.id);
+        let bundled = bundled_url(&item.vcs_url);
+        let dir = if item.name == name {
+            subdir_override
+        } else {
+            None
+        }
+        .filter(|dir| !dir.is_empty())
+        .or_else(|| {
+            indexed
+                .map(|branch| branch.vcs_subdir.as_str())
+                .filter(|dir| !dir.is_empty())
+        })
+        .unwrap_or_else(|| bundled.map_or(".", |_| item.name.as_str()))
+        .to_owned();
+        ensure!(
+            super::valid_subdir(&dir),
+            "invalid repository-relative layer directory"
+        );
+        if let Some(url) = bundled {
+            progress(format!(
+                "Checking framework layer {} ({position}/{total})…",
+                item.name
+            ));
+            let layer = ManagedLayer {
+                name: item.name.clone(),
+                subdir: dir,
+                variants: scope.to_vec(),
+            };
+            let bundled = ManagedSource {
+                url: url.into(),
+                branch: String::new(),
+                commit: String::new(),
+                layers: vec![layer.clone()],
+            };
+            let checkout = bundled_path(
+                framework.context("Mosaic framework location is required for bundled layers")?,
+                &bundled,
+            )?;
+            let ids = collections(&checkout.join(&layer.subdir))?;
+            if ids.iter().any(|id| provided(providers, scope, id)) {
+                continue;
+            }
+            let existing_source = plan.sources.iter_mut().find(|source| source.url == url);
+            let prior_layer = existing_source.as_ref().and_then(|source| {
+                source
+                    .layers
+                    .iter()
+                    .find(|prior| prior.name == layer.name && prior.subdir == layer.subdir)
+            });
+            ensure!(
+                !providers.iter().any(|(variant, existing)| {
+                    (scope.is_empty() || scope.contains(variant))
+                        && ids.iter().any(|id| existing.contains(id))
+                        && !prior_layer.is_some_and(|prior| super::selected(prior, Some(variant)))
+                }),
+                "framework layer {} is already enabled in part of the requested scope",
+                item.name
+            );
+            if let Some(source) = existing_source {
+                add_layer(source, layer)?;
+            } else {
+                plan.sources.push(bundled);
+            }
+            plan.affected.push(item.name.clone());
+            continue;
+        }
         let selected_branch = if item.name == name || item.vcs_url == primary_url {
             branch_override.filter(|s| !s.trim().is_empty())
         } else {
@@ -284,16 +364,6 @@ pub fn prepare_add_with_subdir(
                 item.name
             ));
         }
-        let dir = if item.name == name {
-            subdir_override.filter(|s| !s.is_empty()).map(str::to_owned)
-        } else {
-            None
-        }
-        .unwrap_or_else(|| indexed.map_or_else(|| ".".into(), |b| subdir(&b.vcs_subdir)));
-        ensure!(
-            super::valid_subdir(&dir),
-            "invalid repository-relative layer directory"
-        );
         if let Some(source) = plan.sources.iter_mut().find(|s| s.url == item.vcs_url) {
             ensure!(
                 source.branch == branch,
@@ -312,23 +382,14 @@ pub fn prepare_add_with_subdir(
                     .map(String::as_str),
                 cancel,
             )?;
-            if let Some(layer) = source.layers.iter_mut().find(|l| l.name == item.name) {
-                if scope.is_empty() {
-                    layer.variants.clear();
-                } else {
-                    for variant in scope {
-                        if !layer.variants.contains(variant) {
-                            layer.variants.push(variant.clone());
-                        }
-                    }
-                }
-            } else {
-                source.layers.push(ManagedLayer {
+            add_layer(
+                source,
+                ManagedLayer {
                     name: item.name.clone(),
                     subdir: dir,
                     variants: scope.to_vec(),
-                });
-            }
+                },
+            )?;
         } else {
             let repository = item
                 .vcs_url
@@ -358,7 +419,11 @@ pub fn prepare_add_with_subdir(
     }
     progress("Validating layer metadata…".into());
     // A branch without an Index mapping may still use the conventional named sublayer.
-    for source in &mut plan.sources {
+    for source in plan
+        .sources
+        .iter_mut()
+        .filter(|source| !source.is_bundled())
+    {
         let checkout = checkout_path(root, &source.url, &source.commit);
         for layer in &mut source.layers {
             if plan.affected.contains(&layer.name)
@@ -377,13 +442,22 @@ pub fn prepare_add_with_subdir(
             }
         }
     }
-    validate_plan(root, catalog, &mut plan, branch_override.is_some())?;
+    validate_plan(
+        root,
+        catalog,
+        &mut plan,
+        branch_override.is_some(),
+        framework,
+    )?;
     for source in &plan.sources {
         for layer in source
             .layers
             .iter()
             .filter(|l| plan.affected.contains(&l.name))
         {
+            if source.is_bundled() {
+                continue;
+            }
             let dir = checkout_path(root, &source.url, &source.commit).join(&layer.subdir);
             let ids = collections(&dir)?;
             if providers.iter().any(|(variant, existing)| {
@@ -397,6 +471,33 @@ pub fn prepare_add_with_subdir(
     Ok(plan)
 }
 
+fn add_layer(source: &mut ManagedSource, requested: ManagedLayer) -> Result<()> {
+    let bundled = source.is_bundled();
+    if let Some(layer) = source
+        .layers
+        .iter_mut()
+        .find(|layer| layer.name == requested.name)
+    {
+        ensure!(
+            !bundled || layer.subdir == requested.subdir,
+            "framework layer {} already uses another directory",
+            requested.name
+        );
+        if requested.variants.is_empty() {
+            layer.variants.clear();
+        } else {
+            for variant in requested.variants {
+                if !layer.variants.contains(&variant) {
+                    layer.variants.push(variant);
+                }
+            }
+        }
+    } else {
+        source.layers.push(requested);
+    }
+    Ok(())
+}
+
 /// Update the complete repository so sibling layers retain one shared commit.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_update(
@@ -407,11 +508,17 @@ pub fn prepare_update(
     url: &str,
     add_dependencies: bool,
     cancel: &dyn Fn() -> bool,
+    framework: Option<&Path>,
 ) -> Result<Plan> {
+    super::validate(sources)?;
     let previous = sources
         .iter()
         .find(|s| s.url == url)
         .context("unknown managed source")?;
+    ensure!(
+        !previous.is_bundled(),
+        "framework repository {url} updates with Mosaic"
+    );
     let commit = checkout_branch(root, url, &previous.branch, cancel)?;
     ensure!(
         is_ancestor(root, url, &previous.commit, &commit, cancel)?,
@@ -441,13 +548,14 @@ pub fn prepare_update(
             &layer.variants,
             add_dependencies,
             cancel,
+            framework,
         )?;
         plan.sources = addition.sources;
         plan.affected.extend(addition.affected);
         plan.warnings.extend(addition.warnings);
         plan.needs_bitbake |= addition.needs_bitbake;
     }
-    validate_plan(root, catalog, &mut plan, true)?;
+    validate_plan(root, catalog, &mut plan, true, framework)?;
     plan.affected.sort();
     plan.affected.dedup();
     plan.warnings.sort();
@@ -460,6 +568,7 @@ fn validate_plan(
     catalog: &Catalog,
     plan: &mut Plan,
     allow_incompatible: bool,
+    framework: Option<&Path>,
 ) -> Result<()> {
     super::validate(&plan.sources)?;
     super::validate_scopes(root, &plan.sources)?;
@@ -468,7 +577,15 @@ fn validate_plan(
             if !plan.affected.contains(&layer.name) {
                 continue;
             }
-            let checkout = checkout_path(root, &source.url, &source.commit);
+            let checkout = if source.is_bundled() {
+                bundled_checkout(
+                    framework
+                        .context("Mosaic framework location is required for bundled layers")?,
+                    source,
+                )?
+            } else {
+                checkout_path(root, &source.url, &source.commit)
+            };
             let dir = checkout.join(&layer.subdir);
             let canonical = dir.canonicalize().context("locating checked-out layer")?;
             ensure!(
@@ -501,6 +618,12 @@ fn validate_plan(
                 match literal(&text, &format!("LAYERSERIES_COMPAT_{id}")) {
                     Some(series) if series.iter().any(|s| s == &catalog.release) => {}
                     Some(_) => {
+                        ensure!(
+                            !source.is_bundled(),
+                            "framework layer {} does not declare compatibility with {}",
+                            layer.name,
+                            catalog.release
+                        );
                         ensure!(
                             allow_incompatible,
                             "layer {} does not declare compatibility with {}; explicitly acknowledge the mismatch to continue",

@@ -140,7 +140,8 @@ fn plans_pin_sibling_layers_and_update_the_whole_source() {
             None,
             &[],
             false,
-            &|| false
+            &|| false,
+            None,
         )
         .is_err()
     );
@@ -157,6 +158,7 @@ fn plans_pin_sibling_layers_and_update_the_whole_source() {
         true,
         &|message| messages.borrow_mut().push(message),
         &|| false,
+        None,
     )
     .unwrap();
     let messages = messages.into_inner();
@@ -185,6 +187,7 @@ fn plans_pin_sibling_layers_and_update_the_whole_source() {
         &url,
         true,
         &|| false,
+        None,
     )
     .unwrap();
     assert_ne!(updated.sources[0].commit, added.sources[0].commit);
@@ -212,4 +215,159 @@ fn descriptions_are_loaded_on_demand_without_affecting_search() {
     assert_eq!(catalog.description("missing"), None);
     assert!(catalog.search("full details").is_empty());
     assert_eq!(catalog.search("short")[0].name, "one");
+}
+
+#[test]
+fn prepares_bundled_dependencies_and_expands_scope_without_git() {
+    let root = tempfile::tempdir().unwrap();
+    let framework = tempfile::tempdir().unwrap();
+    let repo = framework.path().join("yocto/sources/meta-openembedded");
+    for layer in ["meta-oe", "meta-perl", "meta-python"] {
+        let conf = repo.join(layer).join("conf");
+        fs::create_dir_all(&conf).unwrap();
+        fs::write(
+            conf.join("layer.conf"),
+            format!("BBFILE_COLLECTIONS = \"{layer}\"\nLAYERSERIES_COMPAT_{layer} = \"wrynose\"\n"),
+        )
+        .unwrap();
+    }
+    fs::create_dir(root.path().join("variants")).unwrap();
+    fs::write(root.path().join("variants/a.json"), "{}").unwrap();
+    let catalog = Catalog {
+        release: "wrynose".into(),
+        items: serde_json::from_str(r#"[
+            {"id":1,"name":"meta-perl","vcs_url":"https://git.openembedded.org/meta-openembedded"},
+            {"id":2,"name":"meta-oe","vcs_url":"https://github.com/openembedded/meta-openembedded.git"},
+            {"id":3,"name":"meta-python","vcs_url":"https://github.com/openembedded/meta-openembedded.git"},
+            {"id":4,"name":"meta-external","vcs_url":"https://example.invalid/meta-external"}
+        ]"#).unwrap(),
+        branches: serde_json::from_str(r#"[
+            {"id":11,"layer":1,"collection":"meta-perl"},
+            {"id":12,"layer":2,"collection":"meta-oe","vcs_subdir":"meta-oe"},
+            {"id":13,"layer":3,"collection":"meta-python"},
+            {"id":14,"layer":4,"collection":"meta-external"}
+        ]"#).unwrap(),
+        dependencies: serde_json::from_str(r#"[
+            {"layerbranch":11,"dependency":2,"required":true},
+            {"layerbranch":11,"dependency":3,"required":true},
+            {"layerbranch":14,"dependency":1,"required":true}
+        ]"#).unwrap(),
+    };
+    let mut providers = BTreeMap::from([
+        (String::new(), vec!["meta-oe".into()]),
+        ("a".into(), vec!["meta-oe".into()]),
+    ]);
+    let scope = ["a".into()];
+    let plan = prepare_add(
+        root.path(),
+        &catalog,
+        &[],
+        &providers,
+        "meta-perl",
+        None,
+        &scope,
+        true,
+        &|| false,
+        Some(framework.path()),
+    )
+    .unwrap();
+    assert_eq!(plan.affected, ["meta-python", "meta-perl"]);
+    assert_eq!(plan.sources.len(), 1);
+    let source = &plan.sources[0];
+    assert_eq!(source.url, "framework://meta-openembedded");
+    let serialized = serde_json::to_value(source).unwrap();
+    assert!(serialized.get("branch").is_none());
+    assert!(serialized.get("commit").is_none());
+    assert_eq!(
+        serde_json::from_value::<ManagedSource>(serialized).unwrap(),
+        *source
+    );
+    assert_eq!(
+        super::super::bundled_layers(framework.path(), &plan.sources, Some("a"))
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        super::super::bundled_layers(framework.path(), &plan.sources, None)
+            .unwrap()
+            .is_empty()
+    );
+    super::super::restore(root.path(), &plan.sources, Some("a"), &|| false).unwrap();
+
+    providers
+        .get_mut("a")
+        .unwrap()
+        .extend(["meta-perl".into(), "meta-python".into()]);
+    let promoted = prepare_add(
+        root.path(),
+        &catalog,
+        &plan.sources,
+        &providers,
+        "meta-perl",
+        None,
+        &[],
+        true,
+        &|| false,
+        Some(framework.path()),
+    )
+    .unwrap();
+    assert!(
+        promoted.sources[0]
+            .layers
+            .iter()
+            .all(|layer| layer.variants.is_empty())
+    );
+
+    let overridden = prepare_add(
+        root.path(),
+        &catalog,
+        &[],
+        &providers,
+        "meta-perl",
+        Some("other"),
+        &[],
+        true,
+        &|| false,
+        Some(framework.path()),
+    )
+    .unwrap_err();
+    assert!(overridden.to_string().contains("cannot override"));
+    let update = prepare_update(
+        root.path(),
+        &catalog,
+        &plan.sources,
+        &providers,
+        &source.url,
+        true,
+        &|| false,
+        Some(framework.path()),
+    )
+    .unwrap_err();
+    assert!(update.to_string().contains("updates with Mosaic"));
+
+    fs::remove_file(repo.join("meta-perl/conf/layer.conf")).unwrap();
+    let messages = std::cell::RefCell::new(Vec::new());
+    let missing = prepare_add_with_subdir(
+        root.path(),
+        &catalog,
+        &[],
+        &providers,
+        "meta-external",
+        None,
+        None,
+        &[],
+        true,
+        &|message| messages.borrow_mut().push(message),
+        &|| false,
+        Some(framework.path()),
+    )
+    .unwrap_err();
+    assert!(missing.to_string().contains("framework layer meta-perl"));
+    assert!(
+        messages
+            .into_inner()
+            .iter()
+            .all(|message| !message.contains("Fetching"))
+    );
 }

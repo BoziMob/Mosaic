@@ -275,7 +275,7 @@ pub fn restore(
     let root = root.canonicalize()?;
     for source in sources
         .iter()
-        .filter(|s| s.layers.iter().any(|l| selected(l, variant)))
+        .filter(|s| !s.is_bundled() && s.layers.iter().any(|l| selected(l, variant)))
     {
         ensure!(!cancel(), "managed layer operation cancelled");
         if checkout_path(&root, &source.url, &source.commit).try_exists()? {

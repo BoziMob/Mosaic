@@ -69,8 +69,9 @@ The Builds view displays the connection, progress and logs. Closing during
 synchronization can cancel the transfer. After submission, choose Leave
 Running to detach without cancelling the server job, or Cancel and Close
 to request cancellation. Reopening the project resumes the recorded job.
-The managed-layer candidate check uses the selected backend before applying
-new pins locally. The builder terminal is only available for Local builds.
+Managed layer changes are saved locally. Choosing **Validate** after saving
+runs the optional BitBake check on the selected backend. The builder terminal
+is only available for Local builds.
 The remote server uses the matching published builder image; custom images,
 source builds and local Compose overrides are not supported in remote mode.
 

@@ -688,6 +688,8 @@ fn editor(
 ) {
     let project = core.state().project.as_ref().expect("open project");
     let advanced = core.state().advanced;
+    let framework_root = project.file_policy().framework_root();
+    let can_close_tab = editor.availability(Command::CloseTab, core).is_enabled();
     let reveal_active_tab = std::mem::take(&mut editor.reveal_active_tab);
     let mut activate = None;
     let mut close = None;
@@ -707,8 +709,7 @@ fn editor(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 3.0;
                         for path in &workspace.tabs {
-                            let mut title =
-                                document_title(path, project.file_policy().framework_root());
+                            let mut title = document_title(path, framework_root);
                             if editor.is_dirty(path) || forms.is_dirty(path) {
                                 title.push_str(" *");
                             }
@@ -725,6 +726,20 @@ fn editor(
                             if cross.clicked() {
                                 close = Some(path.clone());
                             }
+                            tab.union(cross).context_menu(|ui| {
+                                let root = framework_root
+                                    .filter(|root| path.starts_with(root))
+                                    .unwrap_or(&project.root);
+                                copy_path_actions(ui, root, path);
+                                ui.separator();
+                                if ui
+                                    .add_enabled(can_close_tab, egui::Button::new("Close"))
+                                    .clicked()
+                                {
+                                    close = Some(path.clone());
+                                    ui.close();
+                                }
+                            });
                         }
                         if settings.is_some() {
                             let (tab, cross) = editor_tab(
@@ -760,7 +775,7 @@ fn editor(
         settings.active = settings_active;
     }
     if let Some(path) = close
-        && editor.availability(Command::CloseTab, core).is_enabled()
+        && can_close_tab
     {
         if forms.is_dirty(&path) {
             editor.request_close_dirty(super::editor::CloseTarget::Tab(path.clone()));
@@ -872,6 +887,32 @@ pub(super) fn editor_tab(
     }
 
     (tab, close.on_hover_text(close_label))
+}
+
+pub(super) fn copy_path_actions(ui: &mut egui::Ui, root: &Path, path: &Path) {
+    let relative = if path.is_absolute() {
+        path.strip_prefix(root).ok()
+    } else {
+        Some(path)
+    };
+    if ui
+        .add_enabled(relative.is_some(), egui::Button::new("Copy Relative Path"))
+        .clicked()
+        && let Some(relative) = relative
+    {
+        let relative = if relative.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            relative
+        };
+        ui.ctx().copy_text(relative.to_string_lossy().into_owned());
+        ui.close();
+    }
+    if ui.button("Copy Path").clicked() {
+        ui.ctx()
+            .copy_text(root.join(path).to_string_lossy().into_owned());
+        ui.close();
+    }
 }
 
 fn document_title(path: &Path, framework: Option<&Path>) -> String {

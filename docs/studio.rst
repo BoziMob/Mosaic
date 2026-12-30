@@ -226,11 +226,19 @@ before checking their status in the Explorer.
 Drag the right edge of the Explorer to resize it. Scroll horizontally inside
 the tree to see long names and deeply nested entries in a narrow panel.
 
-Use the context menu on a file or folder to rename it, delete a file or
-empty folder, or create a file or folder. Close any open tabs under a path
-before renaming or deleting it. Studio protects bundle manifests, bundle
-directories, and paths referenced by bundle manifests from these operations.
-Use **Delete File…** to remove project-local ``.DS_Store`` files.
+Right-click a file to open it or copy its path. Folders also offer
+**Copy Relative Path** and **Copy Path**. Relative paths start at the project
+root or, for framework entries, at the framework installation.
+
+Right-click blank space in the Explorer to refresh the tree. This menu also
+offers the project's managed actions in **Project** view or creation actions
+at the project root in **User files** and **Full filesystem**.
+
+Use the context menu on eligible rows to rename them, delete a file or empty
+folder, or create a file or folder. Close any open tabs under a path before
+renaming or deleting it. Studio protects bundle manifests, bundle directories,
+and paths referenced by bundle manifests from these operations. Use
+**Delete File…** to remove project-local ``.DS_Store`` files.
 
 Show or hide the tree with the Explorer icon at the left edge or
 **View > Toggle Project Explorer**. Use the minimize button at the right end
@@ -273,6 +281,8 @@ Project Settings and bundle manifests use forms with optional raw JSON. Use **Fi
 **Edit** menu provides undo and redo. Use **File > Close Tab**, **Cmd+W**
 on macOS or **Ctrl+W** on Linux to close the active tab. Studio asks before
 closing a tab, project or window that contains unsaved changes.
+Right-click a document tab to copy its relative or absolute path or close that
+tab. Opening the menu leaves the active tab selected.
 Press **Ctrl+Tab** for the next tab or **Ctrl+Shift+Tab** for the previous
 tab. Both shortcuts wrap around the tab strip and are available in the
 **View** menu.

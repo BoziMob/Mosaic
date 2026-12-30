@@ -553,3 +553,77 @@ fn git_bundle_cancel_keeps_the_project_busy_until_the_worker_finishes() {
     assert!(!core.can_undo_configuration());
     assert!(core.can_import_git_bundle());
 }
+
+#[test]
+fn saving_managed_layers_checks_configuration_and_supports_undo_without_bitbake() {
+    use studio_core::{CancellationToken, ConfigurationChange};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    core.create_project(root.clone(), "Example".into(), Template::Empty);
+    settle(&mut core, &wake);
+
+    let path = root.join("mosaic-project.json");
+    let expected = fs::read_to_string(&path).unwrap();
+    let mut sources: Vec<mosaic_project::managed_layers::ManagedSource> =
+        serde_json::from_value(serde_json::json!([{
+            "url": "framework://meta-openembedded",
+            "layers": [{ "subdir": "meta-oe", "name": "meta-oe", "variants": [] }]
+        }]))
+        .unwrap();
+    let save = |sources| ConfigurationChange::SaveManagedLayers {
+        expected: expected.clone(),
+        sources,
+        cancel: CancellationToken::default(),
+    };
+
+    sources[0].layers[0].variants = vec!["missing-variant".into()];
+    core.change_configuration(save(sources.clone()));
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_some());
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    assert!(!core.can_undo_configuration());
+
+    sources[0].layers[0].variants.clear();
+    core.change_configuration(save(sources.clone()));
+    settle(&mut core, &wake);
+    assert!(core.state().error.is_none(), "{:?}", core.state().error);
+    assert_eq!(
+        core.state().project.as_ref().unwrap().managed_layers,
+        sources
+    );
+    assert!(core.can_undo_configuration());
+
+    core.change_configuration(ConfigurationChange::Undo);
+    settle(&mut core, &wake);
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+}
+
+#[test]
+fn cancelling_managed_layer_validation_preserves_project_configuration() {
+    use studio_core::CancellationToken;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("example");
+    let (mut core, wake) = core(&temp.path().join("preferences.sqlite"));
+    core.create_project(root.clone(), "Example".into(), Template::Empty);
+    settle(&mut core, &wake);
+    let path = root.join("mosaic-project.json");
+    let expected = fs::read(&path).unwrap();
+    let revision = core.state().configuration_revision;
+
+    let cancel = CancellationToken::default();
+    cancel.cancel();
+    let result = core.validate_managed_layers(|_| {}, cancel);
+    assert!(core.state().busy);
+    assert!(!core.availability(Command::CloseProject).is_enabled());
+    assert_eq!(
+        result.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Err("Layer validation cancelled".to_owned())
+    );
+    settle(&mut core, &wake);
+    assert_eq!(fs::read(&path).unwrap(), expected);
+    assert_eq!(core.state().configuration_revision, revision);
+    assert!(!core.can_undo_configuration());
+}

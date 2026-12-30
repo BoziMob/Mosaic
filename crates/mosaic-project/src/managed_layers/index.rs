@@ -360,7 +360,7 @@ pub fn prepare_add_with_subdir(
         {
             plan.needs_bitbake = true;
             plan.warnings.push(format!(
-                "{} uses the explicitly selected branch {branch}; BitBake validation is required",
+                "{} uses the explicitly selected branch {branch}. Consider validating after Apply.",
                 item.name
             ));
         }
@@ -535,7 +535,7 @@ pub fn prepare_update(
     for layer in &previous.layers {
         if !catalog.items.iter().any(|item| item.name == layer.name) {
             plan.needs_bitbake = true;
-            plan.warnings.push(format!("{} is no longer in the Layer Index; checked-out metadata requires BitBake validation", layer.name));
+            plan.warnings.push(format!("{} is no longer in the Layer Index. Consider validating the checked-out metadata after Apply.", layer.name));
             continue;
         }
         let addition = prepare_add(

@@ -9,8 +9,10 @@ use mosaic_project::{
 };
 use std::{fs, io, path::Path};
 
+pub(crate) const PARSE_COMPLETE_PHASE: &str = "parsed BitBake configuration for";
+
 impl Backend {
-    /// Parse a proposed layer configuration in the matching builder before applying it.
+    /// Parse the saved layer configuration for the base project and every variant.
     pub fn validate_managed_layers(
         &self,
         options: &BuildOptions,
@@ -22,11 +24,19 @@ impl Backend {
         let root = options.project.canonicalize().context("locating project")?;
         let _lock = Lock::acquire(&root)?;
         let current = mosaic_project::open_for_edit(&root, &Selection::default())?;
-        let selections = changed_selections(&root, &current.project.managed_layers, sources)?;
-        if selections.is_empty() {
-            return Ok(());
+        ensure!(
+            current.project.managed_layers == sources,
+            "saved managed layers changed before validation"
+        );
+        let selections = project_selections(&root)?;
+        let total = selections.len();
+        if cancel.is_cancelled() {
+            return Err(process::Cancelled.into());
         }
-
+        emit(BuildEvent::Progress {
+            phase: "checking Docker readiness".into(),
+            percent: None,
+        });
         self.ready()?;
         let framework = self
             .framework
@@ -44,11 +54,21 @@ impl Backend {
         )?;
 
         let mut image_ready = false;
-        for selection in selections {
+        for (index, selection) in selections.into_iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(process::Cancelled.into());
             }
             let variant = selection.variant.as_deref();
+            let profile = match selection.profile {
+                Profile::Dev => "dev",
+                Profile::Prod => "prod",
+            };
+            let scope = variant.unwrap_or("base project");
+            let step = format!("{scope} ({profile}) ({}/{total})", index + 1);
+            emit(BuildEvent::Progress {
+                phase: format!("restoring managed layers for {step}"),
+                percent: None,
+            });
             managed_layers::bundled_layers(&framework, sources, variant)?;
             managed_layers::restore(&root, sources, variant, &|| cancel.is_cancelled())?;
             let (project, _) =
@@ -76,10 +96,6 @@ impl Backend {
                 "mosaic-layer-check-{}",
                 config::digest(scratch.path().as_os_str().as_encoded_bytes())
             );
-            let profile = match selection.profile {
-                Profile::Dev => "dev",
-                Profile::Prod => "prod",
-            };
             let mut run = self.compose_command(&framework, &compose, &root);
             run.args(["run", "-T", "--rm", "--no-deps", "--name", &name]);
             self.label_remote_container(&mut run);
@@ -96,9 +112,8 @@ impl Backend {
             for (flag, value) in options.mirrors.cli_args() {
                 run.args([flag, value]);
             }
-            let scope = variant.unwrap_or("base project");
             emit(BuildEvent::Progress {
-                phase: format!("validating layers for {scope} ({profile})"),
+                phase: format!("parsing BitBake configuration for {step}"),
                 percent: None,
             });
             let result = process::stream(&mut run, &mut emit, cancel, Some((&self.docker, &name)));
@@ -106,39 +121,20 @@ impl Backend {
                 let _ = self.docker().args(["rm", "-f", &name]).output();
             }
             result.with_context(|| {
-                format!("BitBake could not parse {scope} ({profile}) with the proposed layers")
+                format!("BitBake could not parse {scope} ({profile}) with the saved managed layers")
             })?;
+            if index + 1 == total {
+                emit(BuildEvent::Progress {
+                    phase: format!("{PARSE_COMPLETE_PHASE} {step}"),
+                    percent: None,
+                });
+            }
         }
         Ok(())
     }
 }
 
-fn changed_selections(
-    root: &Path,
-    current: &[ManagedSource],
-    candidate: &[ManagedSource],
-) -> Result<Vec<Selection>> {
-    fn pins<'a>(
-        sources: &'a [ManagedSource],
-        variant: Option<&str>,
-    ) -> Vec<(&'a str, &'a str, &'a str)> {
-        sources
-            .iter()
-            .flat_map(|source| {
-                source.layers.iter().filter_map(move |layer| {
-                    let enabled = layer.variants.is_empty()
-                        || variant
-                            .is_some_and(|name| layer.variants.iter().any(|value| value == name));
-                    enabled.then_some((
-                        source.url.as_str(),
-                        source.commit.as_str(),
-                        layer.subdir.as_str(),
-                    ))
-                })
-            })
-            .collect()
-    }
-
+fn project_selections(root: &Path) -> Result<Vec<Selection>> {
     let mut variants = vec![None];
     match fs::read_dir(root.join("variants")) {
         Ok(entries) => {
@@ -162,14 +158,12 @@ fn changed_selections(
     variants.sort();
     let mut selections = Vec::new();
     for variant in variants {
-        if pins(current, variant.as_deref()) != pins(candidate, variant.as_deref()) {
-            for profile in [Profile::Dev, Profile::Prod] {
-                selections.push(Selection {
-                    variant: variant.clone(),
-                    profile,
-                    targets: Vec::new(),
-                });
-            }
+        for profile in [Profile::Dev, Profile::Prod] {
+            selections.push(Selection {
+                variant: variant.clone(),
+                profile,
+                targets: Vec::new(),
+            });
         }
     }
     Ok(selections)

@@ -169,6 +169,7 @@ impl RemoteClient {
         }
         let mut cursor = 0;
         let mut cancellation = 0;
+        let mut completed_parse = false;
         loop {
             let requested = if cancel.forced() {
                 2
@@ -183,12 +184,23 @@ impl RemoteClient {
             let advanced = snapshot.next_cursor > cursor;
             cursor = snapshot.next_cursor;
             for event in snapshot.events {
+                if let BuildEvent::Progress { phase, .. } = &event {
+                    completed_parse |=
+                        phase.starts_with(crate::layer_validation::PARSE_COMPLETE_PHASE);
+                }
                 emit(event);
             }
             if snapshot.state.terminal() && !advanced {
                 check_cancelled(cancel)?;
                 match snapshot.state {
-                    JobState::Success => return Ok(()),
+                    JobState::Success => {
+                        ensure!(
+                            completed_parse,
+                            "remote validation job {} reported success without a BitBake parse completion event. Update Mosaic on the server",
+                            job.job
+                        );
+                        return Ok(());
+                    }
                     JobState::Cancelled => return Err(Cancelled.into()),
                     state => bail!(
                         "remote managed-layer validation job {} ended in {state:?}: {}",
@@ -833,6 +845,90 @@ mod tests {
         let error = client.preflight().unwrap_err();
         assert!(!error.is::<RemoteServerError>());
         assert!(error.to_string().contains("Host key verification failed"));
+    }
+
+    #[test]
+    fn validation_relays_parse_progress_and_rejects_success_without_it() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("project");
+        mosaic_project::create(&root, None, mosaic_project::Template::Empty).unwrap();
+        let options = BuildOptions {
+            project: root,
+            selection: Default::default(),
+            jobs: None,
+            mirrors: Default::default(),
+            source: false,
+            image: DEFAULT_IMAGE.into(),
+        };
+        let mut client = RemoteClient::new("builder").unwrap();
+        let ready = serde_json::to_string(&Response::Ready {
+            release: RELEASE.into(),
+        })
+        .unwrap();
+        let phase = format!(
+            "{} base project (prod) (2/2)",
+            crate::layer_validation::PARSE_COMPLETE_PHASE
+        );
+        for includes_parse in [false, true] {
+            let status_response = |events, next_cursor| {
+                serde_json::to_string(&Response::Status {
+                    snapshot: JobSnapshot {
+                        state: JobState::Success,
+                        next_cursor,
+                        events,
+                        message: None,
+                    },
+                })
+                .unwrap()
+            };
+            let first = if includes_parse {
+                status_response(
+                    vec![BuildEvent::Progress {
+                        phase: phase.clone(),
+                        percent: None,
+                    }],
+                    1,
+                )
+            } else {
+                status_response(Vec::new(), 0)
+            };
+            let last = status_response(Vec::new(), 1);
+            install_script(
+                &mut client,
+                fixture.path(),
+                &format!(
+                    r#"case $(cat) in
+ *'"type":"preflight"'*) printf '%s' '{ready}' ;;
+ *'"type":"prepare_validation"'*) printf '%s' '{{"type":"accepted"}}' ;;
+ *'"cursor":0'*) printf '%s' '{first}' ;;
+ *'"cursor":1'*) printf '%s' '{last}' ;;
+ *) exit 19;;
+esac"#
+                ),
+            );
+            let mut phases = Vec::new();
+            let result = client.validate_managed_layers(
+                &options,
+                &[],
+                &CancellationToken::default(),
+                &mut |event| {
+                    if let BuildEvent::Progress { phase, .. } = event {
+                        phases.push(phase);
+                    }
+                },
+            );
+            assert_eq!(phases.contains(&phase), includes_parse);
+            if includes_parse {
+                result.unwrap();
+            } else {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("without a BitBake parse completion event")
+                );
+            }
+        }
     }
 
     #[test]

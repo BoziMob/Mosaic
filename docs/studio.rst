@@ -170,12 +170,21 @@ change that revision.
 For external repositories, Studio preselects the branch mapped to the project's Yocto release. The
 **Branch** dropdown lists the repository's current branches. Choose a branch
 if the Index has no match, and specify the repository subdirectory when the
-layer is nested. Studio validates this configuration with BitBake before adding it.
+layer is nested.
 
 Choose **Whole project** or select specific variants. Leave **Add required
 dependencies** checked to include missing dependencies in the review. Studio
-reuses providers already enabled for the selected builds. Confirm the review to
-register the layers together. Discovery uses ``curl`` and checkouts use Git.
+reuses providers already enabled for the selected builds. Discovery uses
+``curl`` and checkouts use Git.
+
+Choose **Apply** to save the reviewed changes without starting Docker or
+contacting a build server. After saving, choose **Done** to finish or
+**Validate** to check the saved configuration with the selected builder.
+Validation runs ``bitbake -p`` for both profiles of the base project and each
+variant. It parses metadata without building an image. Studio shows the
+current step and identifies the configuration being parsed. Cancelling
+validation or encountering an error leaves the saved layers in place.
+To check them later, open **Managed Layers** and select **Validate Saved Layers…**.
 
 Use **Check for updates** in **Managed Layers** to review a newer commit.
 The review shows which layers and variants use that repository. Apply the update

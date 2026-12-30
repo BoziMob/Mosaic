@@ -763,7 +763,7 @@ impl Prompt {
 
     fn show(&mut self, ctx: &egui::Context, busy: bool) -> (bool, Option<FileChange>) {
         let modal = egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
-            ui.set_min_width(260.0_f32);
+            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 300.0));
             let (action, change) = match &mut self.operation {
                 FileOperation::Create {
                     parent,
@@ -772,7 +772,10 @@ impl Prompt {
                 } => {
                     let title = ui.heading(if *directory { "New Folder" } else { "New File" });
                     self.form
-                        .text_edit(ui, egui::TextEdit::singleline(name))
+                        .text_edit(
+                            ui,
+                            egui::TextEdit::singleline(name).desired_width(f32::INFINITY),
+                        )
                         .labelled_by(title.id);
                     let change = valid_name(name).then(|| {
                         if *directory {
@@ -787,7 +790,10 @@ impl Prompt {
                     let title = ui.heading("Rename");
                     ui.label(path.display().to_string());
                     self.form
-                        .text_edit(ui, egui::TextEdit::singleline(name))
+                        .text_edit(
+                            ui,
+                            egui::TextEdit::singleline(name).desired_width(f32::INFINITY),
+                        )
                         .labelled_by(title.id);
                     let change = (valid_name(name)
                         && path.file_name().is_none_or(|file| file != name.as_str()))

@@ -114,7 +114,7 @@ impl Managed {
             return;
         };
         let modal = egui::Modal::new(egui::Id::new("managed-operation")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 40.0).clamp(240.0, 420.0));
+            ui.set_width((ctx.content_rect().width() - 40.0).clamp(200.0, 300.0));
             let mut valid_layer_name = true;
             let (title, action) = match &dialog.request {
                 Request::AddExternal | Request::UpdateExternal(_) | Request::RemoveExternal(..) | Request::RestoreExternal => unreachable!("layer dialog"),
@@ -159,7 +159,7 @@ impl Managed {
                     ui.label("Use an existing directory under apps.");
                     field(&mut dialog.form, ui, "Bundle folder", &mut dialog.name);
                     let label = ui.label("Optional metadata overrides (JSON object)");
-                    dialog.form.text_edit(ui, egui::TextEdit::multiline(&mut dialog.extra))
+                    dialog.form.text_edit(ui, egui::TextEdit::multiline(&mut dialog.extra).desired_width(f32::INFINITY))
                         .labelled_by(label.id);
                     ("Generate Manifest", "Generate")
                 }
@@ -209,6 +209,7 @@ impl Managed {
                     dialog.form.text_edit(
                         ui,
                         egui::TextEdit::singleline(&mut dialog.name)
+                            .desired_width(f32::INFINITY)
                             .id(egui::Id::new("custom-layer-name")),
                     )
                     .labelled_by(label.id);
@@ -248,7 +249,9 @@ impl Managed {
                         ""
                     };
                     egui::ComboBox::from_id_salt("target-layer")
-            .icon(super::icons::combo_icon)
+                        .icon(super::icons::combo_icon)
+                        .width(ui.available_width())
+                        .truncate()
                         .selected_text(if selected.is_empty() {
                             "Choose layer"
                         } else {
@@ -286,7 +289,7 @@ impl Managed {
                 && (!git || (core.can_import_git_bundle() && !git_blocked));
             let _ = title;
             ui.separator();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let cancel = ui.button("Cancel").clicked();
                 let mut apply = ui.add_enabled(valid, egui::Button::new(action));
                 if git && git_blocked {
@@ -399,13 +402,17 @@ impl Dialog {
 
 fn field(form: &mut DialogForm, ui: &mut egui::Ui, label: &str, value: &mut String) {
     let label = ui.label(label);
-    form.text_edit(ui, egui::TextEdit::singleline(value))
-        .labelled_by(label.id);
+    form.text_edit(
+        ui,
+        egui::TextEdit::singleline(value).desired_width(f32::INFINITY),
+    )
+    .labelled_by(label.id);
 }
 
 fn choices(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) {
     egui::ComboBox::from_id_salt("template")
         .icon(super::icons::combo_icon)
+        .width(ui.available_width())
         .selected_text(options[*selected])
         .show_ui(ui, |ui| {
             for (index, option) in options.iter().enumerate() {
@@ -418,6 +425,52 @@ fn choices(ui: &mut egui::Ui, selected: &mut usize, options: &[&str]) {
 mod tests {
     use super::*;
     use crate::shell::tests::{frame, test_studio};
+
+    #[test]
+    fn compact_managed_forms_fill_the_dialog_width() {
+        for request in [Request::CreateLayer, Request::Adopt] {
+            let ctx = egui::Context::default();
+            let (mut studio, _dir) = test_studio(&ctx);
+            let mut managed = Managed::default();
+            let has_metadata = matches!(request, Request::Adopt);
+            managed.open(request, &mut studio.core);
+            let mut draw = |ctx: &egui::Context| managed.show(ctx, &mut studio.core, false, false);
+            frame(&ctx, vec![], &mut draw);
+            frame(&ctx, vec![], &mut draw);
+            frame(&ctx, vec![], &mut draw);
+            frame(&ctx, vec![], &mut draw);
+            let dialog = ctx
+                .memory(|memory| memory.area_rect(egui::Id::new("managed-operation")))
+                .unwrap();
+            let focused = ctx.memory(|memory| memory.focused()).unwrap();
+            let input = ctx.read_response(focused).unwrap().rect;
+            assert!(dialog.width() <= 330.0, "{dialog:?}");
+            assert!(
+                dialog.right() - input.right() <= 20.0,
+                "{dialog:?} {input:?}"
+            );
+
+            if has_metadata {
+                frame(
+                    &ctx,
+                    vec![egui::Event::Key {
+                        key: egui::Key::Tab,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    &mut draw,
+                );
+                let focused = ctx.memory(|memory| memory.focused()).unwrap();
+                let input = ctx.read_response(focused).unwrap().rect;
+                assert!(
+                    dialog.right() - input.right() <= 20.0,
+                    "{dialog:?} {input:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn managed_dialogs_focus_the_first_text_input_once() {

@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use mosaic_project::{Profile, Selection};
-use std::{env, path::PathBuf, process::Command};
+use std::{collections::HashSet, env, path::PathBuf, process::Command};
 
 #[derive(Args)]
 pub struct BuildInternal {
@@ -50,6 +50,27 @@ impl BuildInternal {
         } else {
             mosaic_project::open_with_manifests(&project, &selection)?
         };
+        let bundled_layers = mosaic_project::managed_layers::bundled_layers(
+            &framework,
+            &resolved.project.managed_layers,
+            selection.variant.as_deref(),
+        )?;
+        let mut layers = resolved.layers;
+        if !bundled_layers.is_empty() {
+            let mut enabled: HashSet<_> = mosaic_build::framework_layer_paths(&framework)?
+                .into_iter()
+                .filter_map(|path| path.canonicalize().ok())
+                .collect();
+            for path in bundled_layers {
+                if enabled.insert(path.canonicalize()?) {
+                    layers.push(
+                        path.to_str()
+                            .context("BitBake paths must be UTF-8")?
+                            .to_owned(),
+                    );
+                }
+            }
+        }
         let profile = match resolved.profile {
             Profile::Dev => "dev",
             Profile::Prod => "prod",
@@ -65,7 +86,7 @@ impl BuildInternal {
             &framework,
             &project,
             &build,
-            &resolved.layers,
+            &layers,
             &resolved.targets,
             mosaic_yocto::BuildConfiguration {
                 profile,

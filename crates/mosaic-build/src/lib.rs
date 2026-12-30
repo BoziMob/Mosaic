@@ -331,6 +331,11 @@ impl Backend {
         let _lock = Lock::acquire(&root)?;
         restore_build_layers(&root, &options.selection, cancel)?;
         let resolved = validate_build(&root, &options.selection)?;
+        mosaic_project::managed_layers::bundled_layers(
+            &self.framework,
+            &resolved.project.managed_layers,
+            options.selection.variant.as_deref(),
+        )?;
         self.ready()?;
         if rebuild {
             self.clean_resolved(&root, &options.selection, &resolved, cancel, Some(options))?;
@@ -348,7 +353,11 @@ impl Backend {
                         .is_some_and(|variant| layer.variants.contains(variant))
             }) {
                 emit(BuildEvent::Log {
-                    line: format!("Using managed source {} at {}", source.url, source.commit),
+                    line: if source.is_bundled() {
+                        format!("Using framework source {}", source.url)
+                    } else {
+                        format!("Using managed source {} at {}", source.url, source.commit)
+                    },
                     stderr: false,
                 });
             }

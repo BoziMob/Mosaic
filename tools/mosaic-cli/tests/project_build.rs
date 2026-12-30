@@ -505,6 +505,103 @@ fn build_restores_pinned_layers_and_rebuild_reuses_them_offline() {
 }
 
 #[test]
+fn bundled_layers_use_the_framework_and_are_enabled_per_variant() {
+    let fixture = Fixture::new();
+    let project = fixture.project("bundled");
+    fs::create_dir_all(project.join("variants")).unwrap();
+    fs::write(
+        project.join("variants/extra.json"),
+        r#"{"schema_version":1}"#,
+    )
+    .unwrap();
+    let sources = json!([{
+        "url": "framework://meta-openembedded",
+        "layers": [
+            {"name": "meta-oe", "subdir": "meta-oe", "variants": []},
+            {"name": "meta-networking", "subdir": "meta-networking", "variants": ["extra"]}
+        ]
+    }]);
+    let manifest = project.join("mosaic-project.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    config["managed_layers"] = sources.clone();
+    fs::write(&manifest, serde_json::to_vec(&config).unwrap()).unwrap();
+    let checkout = fixture.framework.join("yocto/sources/meta-openembedded");
+    fs::create_dir_all(checkout.join("meta-oe/conf")).unwrap();
+    fs::write(checkout.join("meta-oe/conf/layer.conf"), "").unwrap();
+
+    let git = fixture.bin.join("git");
+    fs::write(&git, "#!/bin/sh\ntouch \"$FAKE_LOG.git\"\nexit 99\n").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let output = build_command(&fixture, &project).output().unwrap();
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("framework://meta-openembedded"));
+    assert_failure(
+        build_command(&fixture, &project)
+            .args(["--variant", "extra"])
+            .output()
+            .unwrap(),
+        "framework layer meta-networking",
+    );
+    fs::create_dir_all(checkout.join("meta-networking/conf")).unwrap();
+    fs::write(checkout.join("meta-networking/conf/layer.conf"), "").unwrap();
+    let output = build_command(&fixture, &project)
+        .args(["--variant", "extra"])
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert!(!fixture.root.join("calls.git").exists());
+
+    let template = fixture
+        .framework
+        .join("yocto/layers/meta-mosaic-product/conf/templates/mosaic");
+    fs::create_dir_all(&template).unwrap();
+    fs::write(
+        template.join("bblayers.conf.sample"),
+        include_str!(
+            "../../../yocto/layers/meta-mosaic-product/conf/templates/mosaic/bblayers.conf.sample"
+        ),
+    )
+    .unwrap();
+    fs::write(template.join("local.conf.sample"), "").unwrap();
+    let bitbake = fixture.bin.join("bitbake");
+    fs::write(&bitbake, "#!/bin/sh\n[ \"$#\" -eq 1 ] && [ \"$1\" = -p ]\n").unwrap();
+    fs::set_permissions(&bitbake, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let candidate = fixture.root.join("candidate.json");
+    fs::write(&candidate, serde_json::to_vec(&sources).unwrap()).unwrap();
+    config.as_object_mut().unwrap().remove("managed_layers");
+    fs::write(&manifest, serde_json::to_vec(&config).unwrap()).unwrap();
+    for variant in [None, Some("extra")] {
+        let build = fixture.root.join(variant.unwrap_or("base"));
+        let mut command = fixture.command();
+        command
+            .args([
+                "project",
+                "build-internal",
+                "--profile",
+                "dev",
+                "--managed-layers",
+            ])
+            .arg(&candidate)
+            .env("MOSAIC_INDEPENDENT", "1")
+            .env("MOSAIC_PROJECT_DIR", &project)
+            .env("MOSAIC_BUILD_DIR", &build);
+        if let Some(variant) = variant {
+            command.args(["--variant", variant]);
+        }
+        assert_success(&command.output().unwrap());
+        let layers = fs::read_to_string(build.join("conf/bblayers.conf")).unwrap();
+        assert_eq!(layers.matches("meta-openembedded/meta-oe").count(), 1);
+        let extra = format!(
+            "BBLAYERS += \"{}\"",
+            checkout.join("meta-networking").display()
+        );
+        assert_eq!(layers.contains(&extra), variant.is_some());
+    }
+}
+
+#[test]
 fn pulls_missing_image_or_builds_from_source_and_preserves_mounts() {
     let fixture = Fixture::new();
     let project = fixture.project("one");

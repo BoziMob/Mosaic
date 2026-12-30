@@ -13,6 +13,7 @@ pub struct BuildConfiguration<'a> {
 }
 
 /// Write build-only configuration without modifying the framework or project.
+/// Layer paths are project-relative or absolute paths to selected framework layers.
 pub fn configure(
     framework: &Path,
     project: &Path,
@@ -28,13 +29,10 @@ pub fn configure(
     ensure!(matches!(profile, "dev" | "prod"), "invalid build profile");
     ensure!(jobs != Some(0), "jobs must be positive");
     let mirror_config = mirrors.bitbake_config()?;
-    for path in [
-        framework.to_path_buf(),
-        project.to_path_buf(),
-        build.to_path_buf(),
-    ]
-    .into_iter()
-    .chain(layers.iter().map(|layer| project.join(layer)))
+    let layers: Vec<_> = layers.iter().map(|layer| project.join(layer)).collect();
+    for path in [framework, project, build]
+        .into_iter()
+        .chain(layers.iter().map(PathBuf::as_path))
     {
         let s = path.to_str().context("BitBake paths must be UTF-8")?;
         ensure!(
@@ -53,12 +51,8 @@ pub fn configure(
             .unwrap(),
     );
     let mut bblayers = layers_template;
-    for layer in layers {
-        bblayers.push_str(&format!(
-            "\nBBLAYERS += \"{}/{}\"\n",
-            project.display(),
-            layer
-        ));
+    for layer in &layers {
+        bblayers.push_str(&format!("\nBBLAYERS += \"{}\"\n", layer.display()));
     }
     let mut local = fs::read_to_string(template.join("local.conf.sample"))?;
     fs::create_dir_all(build.join("conf/multiconfig"))?;
@@ -78,12 +72,9 @@ pub fn configure(
             ))
             .is_file();
         if !builtin {
-            let machine = layers.iter().any(|layer| {
-                project
-                    .join(layer)
-                    .join(format!("conf/machine/{target}.conf"))
-                    .is_file()
-            });
+            let machine = layers
+                .iter()
+                .any(|layer| layer.join(format!("conf/machine/{target}.conf")).is_file());
             let body = if machine {
                 format!("MACHINE = \"{target}\"\n")
             } else {

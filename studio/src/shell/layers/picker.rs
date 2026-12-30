@@ -4,207 +4,237 @@ use crate::shell::forms::form_text_edit;
 use eframe::egui;
 use studio_core::{CancellationToken, Candidate};
 
+#[derive(Clone, Copy)]
+enum Pane {
+    Results,
+    Options,
+}
+
+fn picker_layout(ui: &mut egui::Ui, mut show: impl FnMut(&mut egui::Ui, Pane, f32)) {
+    let wide = ui.available_width() >= 560.0_f32;
+    let body_height = (ui.ctx().content_rect().height() - 150.0_f32).clamp(100.0_f32, 408.0_f32);
+    let list_height = if wide {
+        (body_height - 60.0_f32).clamp(100.0_f32, 340.0_f32)
+    } else {
+        (body_height - 80.0_f32).clamp(120.0_f32, 260.0_f32)
+    };
+    if wide {
+        let spacing = ui.spacing().item_spacing.x;
+        let left_width = 288.0_f32.min(ui.available_width() - spacing - 250.0_f32);
+        let right_width = ui.available_width() - left_width - spacing;
+        ui.horizontal_top(|ui| {
+            for (width, pane) in [(left_width, Pane::Results), (right_width, Pane::Options)] {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 0.0_f32),
+                    egui::Layout::top_down_justified(egui::Align::LEFT),
+                    |ui| {
+                        ui.set_width(width);
+                        show(ui, pane, list_height);
+                    },
+                );
+            }
+        });
+    } else {
+        show(ui, Pane::Results, list_height);
+        ui.separator();
+        show(ui, Pane::Options, list_height);
+    }
+}
+
+fn layer_results(
+    ui: &mut egui::Ui,
+    candidates: &[Candidate],
+    selected: &str,
+    height: f32,
+) -> Option<Candidate> {
+    let mut choice = None;
+    egui::ScrollArea::vertical()
+        .id_salt("layer-results")
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([true, false])
+        .show(ui, |ui| {
+            if candidates.is_empty() {
+                ui.weak("No matching layers.");
+            }
+            for candidate in candidates.iter().take(100) {
+                let label = format!(
+                    "{} ({})",
+                    candidate.name,
+                    candidate.branch.as_deref().unwrap_or("choose branch")
+                );
+                if ui
+                    .selectable_label(selected == candidate.name, label)
+                    .clicked()
+                {
+                    choice = Some(candidate.clone());
+                }
+            }
+        });
+    choice
+}
+
+fn layer_description(ui: &mut egui::Ui, selected: &str, description: Option<&str>) {
+    ui.strong("Layer Description");
+    egui::ScrollArea::vertical()
+        .id_salt(("layer-description", selected))
+        .max_height(135.0_f32)
+        .min_scrolled_height(135.0_f32)
+        .auto_shrink([true, false])
+        .show(ui, |ui| {
+            if selected.is_empty() {
+                ui.weak("Select a layer to view its description.");
+            } else {
+                ui.label(selected);
+                ui.label(
+                    description
+                        .filter(|text| !text.trim().is_empty())
+                        .unwrap_or("No description available."),
+                );
+            }
+        });
+}
+
 impl Dialog {
     pub(super) fn show_picker(&mut self, ui: &mut egui::Ui, core: &Core) {
-        if ui
-            .add_enabled(
-                self.catalog_job.is_none(),
-                egui::Button::new("Refresh Layers"),
+        picker_layout(ui, |ui, pane, height| match pane {
+            Pane::Results => self.show_results(ui, core, height),
+            Pane::Options => self.show_options(ui, core),
+        });
+    }
+
+    fn show_results(&mut self, ui: &mut egui::Ui, core: &Core, height: f32) {
+        let response = ui
+            .add_enabled_ui(
+                self.plan_job.is_none() && self.catalog_job.is_none(),
+                |ui| {
+                    form_text_edit(
+                        ui,
+                        egui::TextEdit::singleline(&mut self.query)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Search layers"),
+                    )
+                },
             )
-            .clicked()
-        {
+            .inner;
+        let refresh = ui
+            .horizontal(|ui| {
+                ui.strong("Layers");
+                ui.add_enabled(
+                    self.catalog_job.is_none(),
+                    egui::Button::new("Refresh Layers"),
+                )
+                .clicked()
+            })
+            .inner;
+        if refresh {
             self.clear_selection();
             self.error = None;
             self.catalog_job = Some(core.refresh_layer_catalog(self.token.clone()));
         }
-        if let Some(catalog) = self.catalog.clone() {
-            ui.add_enabled_ui(
-                self.plan_job.is_none() && self.catalog_job.is_none(),
-                |ui| {
-                    let response = form_text_edit(
-                        ui,
-                        egui::TextEdit::singleline(&mut self.query).hint_text("Search layers"),
-                    );
-                    if response.changed() {
-                        self.error = None;
-                    }
-                    let candidates = catalog.search(&self.query);
-                    if response.changed()
-                        && !self.selected.is_empty()
-                        && !candidates
-                            .iter()
-                            .take(100)
-                            .any(|candidate| candidate.name == self.selected)
-                    {
-                        self.clear_selection();
-                    }
-                    let description = (!self.selected.is_empty())
-                        .then(|| catalog.description(&self.selected))
-                        .flatten();
-                    if let Some(candidate) = candidate_picker(
-                        ui,
-                        &candidates,
-                        &self.selected,
-                        description,
-                        response.rect.width(),
-                    ) {
-                        self.clear_selection();
-                        self.selected = candidate.name.clone();
-                        self.branch.choose(&candidate, core);
-                    }
-                    if self.branch.show(ui, core) {
-                        self.token.cancel();
-                        self.token = CancellationToken::default();
-                        self.plan_job = None;
-                    }
-                    ui.label("Repository subdirectory (optional override)");
-                    form_text_edit(
-                        ui,
-                        egui::TextEdit::singleline(&mut self.subdir)
-                            .hint_text("Use . for repository root"),
-                    );
-                    ui.checkbox(&mut self.dependencies, "Add required dependencies");
-                    ui.radio_value(&mut self.whole, true, "Whole project");
-                    ui.radio_value(&mut self.whole, false, "Specific variants");
-                    if !self.whole
-                        && let Some(project) = &core.state().project
-                    {
-                        for variant in &project.variants {
-                            let mut checked = self.variants.contains(variant);
-                            if ui.checkbox(&mut checked, variant).changed() {
-                                if checked {
-                                    self.variants.push(variant.clone());
-                                } else {
-                                    self.variants.retain(|name| name != variant);
-                                }
+        if let Some(catalog) = &self.catalog {
+            let candidates = catalog.search(&self.query);
+            if response.changed() {
+                self.error = None;
+                if !self.selected.is_empty()
+                    && !candidates
+                        .iter()
+                        .take(100)
+                        .any(|candidate| candidate.name == self.selected)
+                {
+                    self.clear_selection();
+                }
+            }
+            let choice = ui
+                .add_enabled_ui(
+                    self.plan_job.is_none() && self.catalog_job.is_none(),
+                    |ui| layer_results(ui, &candidates, &self.selected, height),
+                )
+                .inner;
+            if let Some(candidate) = choice {
+                self.clear_selection();
+                self.selected = candidate.name.clone();
+                self.branch.choose(&candidate, core);
+            }
+        }
+    }
+
+    fn show_options(&mut self, ui: &mut egui::Ui, core: &Core) {
+        let Some(catalog) = self.catalog.clone() else {
+            return;
+        };
+        ui.add_enabled_ui(
+            self.plan_job.is_none() && self.catalog_job.is_none(),
+            |ui| {
+                let description = (!self.selected.is_empty())
+                    .then(|| catalog.description(&self.selected))
+                    .flatten();
+                layer_description(ui, &self.selected, description);
+                if self.branch.show(ui, core) {
+                    self.token.cancel();
+                    self.token = CancellationToken::default();
+                    self.plan_job = None;
+                }
+                ui.label("Repository subdirectory (optional override)");
+                form_text_edit(
+                    ui,
+                    egui::TextEdit::singleline(&mut self.subdir)
+                        .hint_text("Use . for repository root"),
+                );
+                ui.checkbox(&mut self.dependencies, "Add required dependencies");
+                ui.radio_value(&mut self.whole, true, "Whole project");
+                ui.radio_value(&mut self.whole, false, "Specific variants");
+                if !self.whole
+                    && let Some(project) = &core.state().project
+                {
+                    for variant in &project.variants {
+                        let mut checked = self.variants.contains(variant);
+                        if ui.checkbox(&mut checked, variant).changed() {
+                            if checked {
+                                self.variants.push(variant.clone());
+                            } else {
+                                self.variants.retain(|name| name != variant);
                             }
                         }
                     }
-                    let valid = !self.selected.is_empty()
-                        && self.branch.valid()
-                        && (self.whole || !self.variants.is_empty())
-                        && self.plan_job.is_none();
-                    if ui
-                        .add_enabled(valid, egui::Button::new("Preview"))
-                        .clicked()
-                    {
-                        self.error = None;
-                        self.plan_job = Some(
-                            core.preview_layer(
-                                catalog.clone(),
-                                LayerRequest::Add {
-                                    name: self.selected.clone(),
-                                    branch: self.branch.override_branch(),
-                                    subdir: (!self.subdir.trim().is_empty())
-                                        .then(|| self.subdir.trim().to_owned()),
-                                    variants: if self.whole {
-                                        Vec::new()
-                                    } else {
-                                        self.variants.clone()
-                                    },
-                                    dependencies: self.dependencies,
+                }
+                let valid = !self.selected.is_empty()
+                    && self.branch.valid()
+                    && (self.whole || !self.variants.is_empty())
+                    && self.plan_job.is_none();
+                if ui
+                    .add_enabled(valid, egui::Button::new("Preview"))
+                    .clicked()
+                {
+                    self.error = None;
+                    self.plan_job = Some(
+                        core.preview_layer(
+                            catalog.clone(),
+                            LayerRequest::Add {
+                                name: self.selected.clone(),
+                                branch: self.branch.override_branch(),
+                                subdir: (!self.subdir.trim().is_empty())
+                                    .then(|| self.subdir.trim().to_owned()),
+                                variants: if self.whole {
+                                    Vec::new()
+                                } else {
+                                    self.variants.clone()
                                 },
-                                self.token.clone(),
-                            ),
-                        );
-                    }
-                },
-            );
-        }
-    }
-}
-
-fn candidate_picker(
-    ui: &mut egui::Ui,
-    candidates: &[Candidate],
-    selected: &str,
-    description: Option<&str>,
-    search_width: f32,
-) -> Option<Candidate> {
-    let mut choice = None;
-    let wide = ui.available_width() >= 520.0_f32;
-    let pane_height = if wide { 220.0_f32 } else { 140.0_f32 };
-    let list = |ui: &mut egui::Ui, choice: &mut Option<Candidate>| {
-        ui.strong("Layers");
-        egui::ScrollArea::vertical()
-            .id_salt("layer-results")
-            .max_height(pane_height)
-            .min_scrolled_height(pane_height)
-            .auto_shrink([true, false])
-            .show(ui, |ui| {
-                if candidates.is_empty() {
-                    ui.weak("No matching layers.");
-                }
-                for candidate in candidates.iter().take(100) {
-                    let label = format!(
-                        "{} ({})",
-                        candidate.name,
-                        candidate.branch.as_deref().unwrap_or("choose branch")
-                    );
-                    if ui
-                        .selectable_label(selected == candidate.name, label)
-                        .clicked()
-                    {
-                        *choice = Some(candidate.clone());
-                    }
-                }
-            });
-    };
-    let details = |ui: &mut egui::Ui| {
-        ui.strong("Layer Description");
-        egui::ScrollArea::vertical()
-            .id_salt(("layer-description", selected))
-            .max_height(pane_height)
-            .min_scrolled_height(pane_height)
-            .auto_shrink([true, false])
-            .show(ui, |ui| {
-                if selected.is_empty() {
-                    ui.weak("Select a layer to view its description.");
-                } else {
-                    ui.label(selected);
-                    ui.label(
-                        description
-                            .filter(|text| !text.trim().is_empty())
-                            .unwrap_or("No description available."),
+                                dependencies: self.dependencies,
+                            },
+                            self.token.clone(),
+                        ),
                     );
                 }
-            });
-    };
-    if wide {
-        let spacing = ui.spacing().item_spacing.x;
-        let list_width =
-            search_width.min((ui.available_width() - spacing - 200.0_f32).max(0.0_f32));
-        let details_width = ui.available_width() - list_width - spacing;
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(list_width, 0.0_f32),
-                egui::Layout::top_down_justified(egui::Align::LEFT),
-                |ui| {
-                    ui.set_width(list_width);
-                    list(ui, &mut choice);
-                },
-            );
-            ui.allocate_ui_with_layout(
-                egui::vec2(details_width, 0.0_f32),
-                egui::Layout::top_down_justified(egui::Align::LEFT),
-                |ui| {
-                    ui.set_width(details_width);
-                    details(ui);
-                },
-            );
-        });
-    } else {
-        list(ui, &mut choice);
-        ui.separator();
-        details(ui);
+            },
+        );
     }
-    choice
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::tests::{click, frame, text_position};
+    use crate::shell::tests::{frame, test_studio, text_position};
 
     #[test]
     fn clearing_selection_cancels_pending_preview() {
@@ -238,144 +268,88 @@ mod tests {
         assert_eq!(dialog.query, "meta");
     }
 
-    fn candidate(name: &str) -> Candidate {
-        Candidate {
-            name: name.into(),
-            summary: "Summary".into(),
-            url: "https://example.org/layer.git".into(),
-            branch: Some("stable".into()),
-            subdir: ".".into(),
-        }
-    }
-
     #[test]
-    fn wide_picker_matches_search_width_without_shifting_for_long_labels() {
-        fn text_left(output: &egui::FullOutput, text: &str) -> f32 {
-            fn find(shape: &egui::Shape, text: &str) -> Option<f32> {
-                match shape {
-                    egui::Shape::Text(shape) if shape.galley.job.text == text => Some(shape.pos.x),
-                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
-                    _ => None,
-                }
-            }
+    fn modal_shows_tall_list_and_keeps_selection_geometry_stable() {
+        let catalog: super::super::Catalog = serde_json::from_value(serde_json::json!({
+            "release": "stable",
+            "items": (0..100).map(|index| serde_json::json!({
+                "id": index,
+                "name": format!("meta-layer-{index:02}"),
+                "summary": "Summary",
+                "description": "A long layer description. ".repeat(100),
+                "vcs_url": "https://example.org/layer.git"
+            })).collect::<Vec<_>>(),
+            "branches": (0..100).map(|index| serde_json::json!({
+                "id": index,
+                "layer": index,
+                "actual_branch": "stable"
+            })).collect::<Vec<_>>(),
+            "dependencies": []
+        }))
+        .unwrap();
+        let ctx = egui::Context::default();
+        let (mut studio, _directory) = test_studio(&ctx);
+        let mut layers = super::super::Layers {
+            dialog: Some(Dialog {
+                request: super::super::Request::AddExternal,
+                expected: String::new(),
+                query: String::new(),
+                selected: String::new(),
+                branch: Default::default(),
+                subdir: String::new(),
+                dependencies: true,
+                whole: true,
+                variants: Vec::new(),
+                catalog: Some(std::sync::Arc::new(catalog)),
+                catalog_job: None,
+                plan_job: None,
+                plan: None,
+                error: None,
+                token: CancellationToken::default(),
+                applying: false,
+            }),
+        };
+        let draw = |ctx: &egui::Context, layers: &mut super::super::Layers, core: &mut Core| {
+            frame(ctx, vec![], |ctx| layers.show(ctx, core, false))
+        };
+        for _ in 0..3 {
+            let _ = draw(&ctx, &mut layers, &mut studio.core);
+        }
+        let before = draw(&ctx, &mut layers, &mut studio.core);
+        let description = text_position(&before, "Layer Description");
+        let search = text_position(&before, "Search layers");
+        let cancel = text_position(&before, "Cancel");
+        assert!(description.x > search.x + 200.0_f32);
+        assert!((description.y - search.y).abs() < 15.0_f32);
+
+        fn visible_rows(output: &egui::FullOutput) -> usize {
             output
                 .shapes
                 .iter()
-                .find_map(|shape| find(&shape.shape, text))
-                .expect("text geometry")
+                .filter(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text)
+                        if text.galley.job.text.starts_with("meta-layer-")
+                            && text.galley.job.text.ends_with(" (stable)") =>
+                    {
+                        clipped
+                            .clip_rect
+                            .intersects(egui::Rect::from_min_size(text.pos, text.galley.size()))
+                    }
+                    _ => false,
+                })
+                .count()
         }
-
-        let ctx = egui::Context::default();
-        let mut description_positions = Vec::new();
-        for name in [
-            "meta-short",
-            "meta-a-very-long-layer-name-with-many-components-to-test-width",
-        ] {
-            let candidates = [candidate(name)];
-            let mut query = String::new();
-            let mut search_rect = egui::Rect::NOTHING;
-            let mut draw = |ctx: &egui::Context| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.allocate_ui(egui::vec2(860.0_f32, 300.0_f32), |ui| {
-                        search_rect = form_text_edit(
-                            ui,
-                            egui::TextEdit::singleline(&mut query).hint_text("Search layers"),
-                        )
-                        .rect;
-                        candidate_picker(ui, &candidates, "", None, search_rect.width());
-                    });
-                });
-            };
-            let output = frame(&ctx, vec![], &mut draw);
-            let description_left = text_left(&output, "Layer Description");
-            let spacing = ctx.style().spacing.item_spacing.x;
-            assert!((description_left - spacing - search_rect.right()).abs() <= 1.0_f32);
-            description_positions.push(description_left);
-        }
-        assert!((description_positions[0] - description_positions[1]).abs() <= 1.0_f32);
-    }
-
-    #[test]
-    fn picker_shows_details_for_selection_and_supports_narrow_layouts() {
-        for width in [700.0_f32, 400.0_f32] {
-            let ctx = egui::Context::default();
-            let candidates = [candidate("meta-first"), candidate("meta-second")];
-            let mut selected = String::new();
-            let mut draw = |ctx: &egui::Context| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.allocate_ui(egui::vec2(width, 300.0_f32), |ui| {
-                        let description = (!selected.is_empty()).then_some("Selected description");
-                        if let Some(choice) =
-                            candidate_picker(ui, &candidates, &selected, description, 288.0_f32)
-                        {
-                            selected = choice.name;
-                        }
-                    });
-                });
-            };
-            let output = frame(&ctx, vec![], &mut draw);
-            let first = text_position(&output, "meta-first (stable)");
-            let placeholder = text_position(&output, "Select a layer to view its description.");
-            if width > 520.0_f32 {
-                assert!(placeholder.x > first.x);
-            } else {
-                assert!(placeholder.y > first.y);
-                assert!(placeholder.x < first.x + 100.0_f32);
-            }
-            let _ = click(&ctx, first, &mut draw);
-            let output = frame(&ctx, vec![], &mut draw);
-            text_position(&output, "Selected description");
-            assert_eq!(selected, "meta-first");
-        }
-    }
-
-    #[test]
-    fn picker_handles_empty_results_and_missing_descriptions() {
-        let ctx = egui::Context::default();
-        let mut draw = |ctx: &egui::Context| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                candidate_picker(ui, &[], "meta-missing", None, 288.0_f32);
-            });
-        };
-        let output = frame(&ctx, vec![], &mut draw);
-        text_position(&output, "No matching layers.");
-        text_position(&output, "No description available.");
-    }
-
-    #[test]
-    fn picker_height_is_stable_for_short_lists_and_long_descriptions() {
-        let long_description = "A detailed description of the selected layer. ".repeat(100);
-        let candidates = [candidate("meta-first")];
-        for width in [400.0_f32, 860.0_f32] {
-            let ctx = egui::Context::default();
-            let mut positions = Vec::new();
-            for selected in ["", "meta-first"] {
-                let mut following = egui::Rect::NOTHING;
-                let mut start = 0.0_f32;
-                frame(&ctx, vec![], |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.allocate_ui(egui::vec2(width, 0.0_f32), |ui| {
-                            start = ui.next_widget_position().y;
-                            candidate_picker(
-                                ui,
-                                &candidates,
-                                selected,
-                                Some(&long_description),
-                                288.0_f32,
-                            );
-                            following = ui.label("Following control").rect;
-                        });
-                    });
-                });
-                let minimum_height = if width >= 520.0_f32 {
-                    220.0_f32
-                } else {
-                    280.0_f32
-                };
-                assert!(following.top() - start >= minimum_height);
-                positions.push(following);
-            }
-            assert_eq!(positions[0], positions[1]);
-        }
+        assert!(
+            visible_rows(&before) >= 16,
+            "only {} rows visible",
+            visible_rows(&before)
+        );
+        layers.dialog.as_mut().unwrap().selected = "meta-layer-00".into();
+        let _ = draw(&ctx, &mut layers, &mut studio.core);
+        let after = draw(&ctx, &mut layers, &mut studio.core);
+        assert_eq!(description, text_position(&after, "Layer Description"));
+        assert_eq!(search, text_position(&after, "Search layers"));
+        assert_eq!(cancel, text_position(&after, "Cancel"));
+        assert_eq!(visible_rows(&before), visible_rows(&after));
     }
 }

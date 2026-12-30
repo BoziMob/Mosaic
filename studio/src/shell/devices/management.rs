@@ -227,10 +227,7 @@ impl Devices {
                 self.open_terminal(ui.ctx());
             }
             ui.add_enabled(false, egui::Button::new("Debug"));
-            ui.add_enabled(false, egui::Button::new("Flash Image"));
         });
-        ui.weak(
-            "Debugging is limited to terminal and logs. Image flashing is a separate workflow.",
-        );
+        ui.weak("Debugging is limited to terminal and logs.");
     }
 }

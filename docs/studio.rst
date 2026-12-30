@@ -450,11 +450,98 @@ The connected view shows resource metrics and installed items. Service actions,
 deployment and rollback are enabled only when the target advertises support.
 Application lifecycle remains under the Mosaic shell. Device and item logs
 can be streamed, and **Remote Terminal** opens an interactive session.
-Debugging is limited to logs and the terminal. Image flashing remains a
-separate workflow.
+Debugging is limited to logs and the terminal.
 
 See :doc:`device-management` for target setup, security boundaries and
 development and production capabilities.
+
+.. _studio-flash-sd-card:
+
+Flash an SD card
+----------------
+
+An SD card flash erases the selected drive. Use a spare card and disconnect
+other removable drives before starting. The card must have room for the
+uncompressed disk image. Studio supports WIC images and cards with
+512-byte logical sectors.
+
+#. Open the Mosaic project and choose the intended profile and variant in
+   the build configuration. Build the image for the intended hardware. If
+   it was built remotely, find that run in **Build > Build History**, check
+   its target, profile and variant, then choose **Download**. Wait until
+   the download publishes the local export.
+#. Open **Tools > Devices > Flash SD Card** or **Settings > Devices**.
+   Choose the hardware target and select its disk image. Studio lists
+   local exports under ``build/artifacts/base/<target>/<profile>/`` or
+   ``build/artifacts/variants/<variant>/<target>/<profile>/``. Supported
+   formats are ``.wic``, ``.wic.gz``, ``.wic.bz2`` and ``.wic.zst``.
+   QEMU root filesystem exports, SDKs and WIC block maps are excluded.
+#. Insert the card, choose **Refresh Images and Cards** if needed, then
+   select the disk image and the removable drive. Match the displayed
+   model, capacity and device identifier to the card you intend to erase.
+#. Choose **Review Flash**. Studio checks the image and its uncompressed
+   size before showing the destructive confirmation. Verify the image
+   path and drive again, then choose **Erase and Flash**.
+#. Keep the card connected while Studio writes, flushes and reads back the
+   written data for verification. Wait for the result before removing the
+   card. If you close Devices, the status bar opens the flash result.
+
+On Linux, use a host with kernel disk sequence support (Linux 5.15 or
+later). Unmount every filesystem on the selected card in the host file
+manager while keeping the device connected. Studio needs write access to
+the card's whole block device. If access is denied, ask the host
+administrator to configure scoped device access for the removable reader
+or card. Studio checks the mounts again and opens the card exclusively.
+After verification, Studio releases the card and Linux may rescan its
+partitions. If the desktop mounts the card again, use the host's **Safe
+Removal** action before unplugging it.
+
+On macOS, Studio uses the system disk tools to unmount the selected drive
+and eject it after verification. Remove the card after Studio reports that
+it was ejected. Close files or applications using the
+card if unmounting fails. If macOS prompts for access to removable volumes,
+allow access for Studio. See `Apple's guide to app file access
+<https://support.apple.com/guide/security/controlling-app-access-to-files-secddd1d86a6/web>`_.
+
+The account running Studio also needs read and write access to the card's
+raw device node. An administrator can grant temporary access to that node
+while Studio runs under your regular account:
+
+#. Use ``diskutil info /dev/diskN`` with the identifier shown in Studio.
+   Confirm that it is the removable whole disk with the expected model and
+   capacity. Keep that card connected while granting access and flashing.
+#. Use ``ls -l /dev/rdiskN`` to record its current owner and confirm the
+   owner has read and write permissions. With host policy approval, the
+   administrator can run ``sudo chown -h STUDIO_USER /dev/rdiskN``. Replace
+   ``STUDIO_USER`` with your account's short name and ``rdiskN`` with the
+   raw counterpart of the confirmed disk identifier. The change applies
+   only to that connected card's raw device node.
+#. Refresh and select the card in Studio. If the flash fails or is cancelled
+   and the card remains connected, eject it in Finder or Disk Utility after
+   the operation stops. To keep the same card connected, have the
+   administrator confirm its identity again and restore the recorded owner
+   with ``sudo chown -h ORIGINAL_OWNER /dev/rdiskN``.
+
+Studio excludes system and internal disks and checks that the detected
+device still matches the selection before writing. If a reader does not
+identify its media as safely removable, try a reader that does. If the
+drive changes, reconnect the correct card and refresh the list. **Cancel
+Flash** asks before stopping because an interrupted write can leave the
+card partially written and unbootable. Flash the card again before use if
+Studio warns it may have been modified. A successful write still requires
+a boot test on the selected hardware to confirm that the image is suitable
+for that board.
+
+Verify on physical hardware
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Repeat the workflow with a spare card on a macOS host and on a Linux host
+using the same known-good export for a supported board. For example, use
+the Raspberry Pi 4 development image built for ``raspberrypi4-64``. After
+each verified flash, boot the board from that card. Check that the Mosaic
+lock screen appears, unlock, and launch an application. Record the host OS
+version, reader, card, exact image, Mosaic version and boot result for each
+host.
 
 Use the terminals
 -----------------

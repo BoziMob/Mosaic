@@ -103,7 +103,11 @@ fn explorer_more(output: &egui::FullOutput, ctx: &egui::Context) -> Pos2 {
         .expect("Explorer actions icon")
 }
 
-fn click(ctx: &egui::Context, pos: Pos2, draw: impl FnMut(&egui::Context)) -> egui::FullOutput {
+pub(super) fn click(
+    ctx: &egui::Context,
+    pos: Pos2,
+    draw: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
     pointer_click(ctx, pos, egui::PointerButton::Primary, draw)
 }
 

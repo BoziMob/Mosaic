@@ -73,6 +73,7 @@ impl Core {
         &self,
         catalog: Arc<Catalog>,
         request: LayerRequest,
+        progress: impl Fn(String) + Send + 'static,
         cancel: CancellationToken,
     ) -> Receiver<Result<Plan, String>> {
         let sources = self
@@ -148,6 +149,7 @@ impl Core {
                     subdir.as_deref(),
                     &variants,
                     dependencies,
+                    &progress,
                     &|| cancel.is_cancelled(),
                 ),
                 LayerRequest::Update { url, dependencies } => index::prepare_update(

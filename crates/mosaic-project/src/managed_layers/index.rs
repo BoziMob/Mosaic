@@ -180,6 +180,7 @@ pub fn prepare_add(
         None,
         scope,
         add_dependencies,
+        &|_| {},
         cancel,
     )
 }
@@ -195,6 +196,7 @@ pub fn prepare_add_with_subdir(
     subdir_override: Option<&str>,
     scope: &[String],
     add_dependencies: bool,
+    progress: &dyn Fn(String),
     cancel: &dyn Fn() -> bool,
 ) -> Result<Plan> {
     let item = catalog
@@ -219,7 +221,9 @@ pub fn prepare_add_with_subdir(
         warnings: Vec::new(),
         needs_bitbake: false,
     };
-    for item in items {
+    let total = items.len();
+    for (index, item) in items.into_iter().enumerate() {
+        let position = index + 1;
         ensure!(
             add_dependencies
                 || item.name == name
@@ -297,6 +301,7 @@ pub fn prepare_add_with_subdir(
                 item.vcs_url,
                 source.branch
             );
+            progress(format!("Checking {} ({position}/{total})…", item.name));
             super::restore(
                 root,
                 std::slice::from_ref(source),
@@ -325,7 +330,19 @@ pub fn prepare_add_with_subdir(
                 });
             }
         } else {
-            let commit = checkout_branch(root, &item.vcs_url, branch, cancel)?;
+            let repository = item
+                .vcs_url
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(".git");
+            progress(format!(
+                "Fetching {repository} for {} ({position}/{total})…",
+                item.name
+            ));
+            // Updates need ancestry, but adding a source only needs its tip.
+            let commit = super::git::stage_branch(root, &item.vcs_url, branch, true, cancel)?;
             plan.sources.push(ManagedSource {
                 url: item.vcs_url.clone(),
                 branch: branch.to_owned(),
@@ -339,6 +356,7 @@ pub fn prepare_add_with_subdir(
         }
         plan.affected.push(item.name.clone());
     }
+    progress("Validating layer metadata…".into());
     // A branch without an Index mapping may still use the conventional named sublayer.
     for source in &mut plan.sources {
         let checkout = checkout_path(root, &source.url, &source.commit);

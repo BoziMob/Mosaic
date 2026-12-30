@@ -88,6 +88,7 @@ fn plans_pin_sibling_layers_and_update_the_whole_source() {
     }
     git(&["add", "."]);
     git(&["commit", "-m", "initial"]);
+    git(&["commit", "--allow-empty", "-m", "tip"]);
     let url = repository.path().to_str().unwrap().to_owned();
     let catalog = Catalog {
         release: "wrynose".into(),
@@ -143,18 +144,33 @@ fn plans_pin_sibling_layers_and_update_the_whole_source() {
         )
         .is_err()
     );
-    let added = prepare_add(
+    let messages = std::cell::RefCell::new(Vec::new());
+    let added = prepare_add_with_subdir(
         root.path(),
         &catalog,
         &[],
         &BTreeMap::new(),
         "meta-one",
         None,
+        None,
         &[],
         true,
+        &|message| messages.borrow_mut().push(message),
         &|| false,
     )
     .unwrap();
+    let messages = messages.into_inner();
+    assert!(messages[0].contains("for meta-two (1/2)"));
+    assert_eq!(messages[1], "Checking meta-one (2/2)…");
+    assert_eq!(messages[2], "Validating layer metadata…");
+    let cache = checkout_path(root.path(), &url, &added.sources[0].commit);
+    assert!(
+        cache
+            .parent()
+            .unwrap()
+            .join("repository.git/shallow")
+            .is_file()
+    );
     assert_eq!(added.sources.len(), 1);
     assert_eq!(added.sources[0].layers.len(), 2);
     assert!(!added.needs_bitbake);

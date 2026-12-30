@@ -4,7 +4,10 @@ mod branches;
 mod picker;
 use branches::BranchPicker;
 use eframe::egui;
-use std::sync::{Arc, mpsc::Receiver};
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{Receiver, TryRecvError},
+};
 use studio_core::{
     CancellationToken, Catalog, ConfigurationChange, Core, LayerRequest, Plan, ProjectSession,
 };
@@ -77,6 +80,7 @@ struct Dialog {
     variants: Vec<String>,
     catalog: Option<Arc<Catalog>>,
     catalog_job: Option<Receiver<Result<Arc<Catalog>, String>>>,
+    progress: Arc<Mutex<String>>,
     plan_job: Option<Receiver<Result<Plan, String>>>,
     plan: Option<Plan>,
     error: Option<String>,
@@ -118,6 +122,7 @@ impl Layers {
             variants: Vec::new(),
             catalog: None,
             catalog_job: None,
+            progress: Default::default(),
             plan_job: None,
             plan: None,
             error: None,
@@ -183,12 +188,21 @@ impl Layers {
                         url: url.clone(),
                         dependencies: true,
                     },
+                    |_| {},
                     dialog.token.clone(),
                 ));
             }
         }
-        if let Some(job) = &dialog.plan_job
-            && let Ok(result) = job.try_recv()
+        if let Some(result) = dialog
+            .plan_job
+            .as_ref()
+            .and_then(|job| match job.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(
+                    "Layer preview stopped unexpectedly. Retry the preview.".into(),
+                )),
+            })
         {
             dialog.plan_job = None;
             match result {
@@ -242,10 +256,15 @@ impl Layers {
             body.show(ui, |ui| {
                 if dialog.catalog_job.is_some() || dialog.plan_job.is_some() || dialog.applying {
                     ui.spinner();
+                    let progress = dialog.progress.lock().unwrap();
                     ui.label(if dialog.applying {
                         "Validating and applying layers…"
                     } else if dialog.plan_job.is_some() {
-                        "Resolving sources and required dependencies…"
+                        if progress.is_empty() {
+                            "Resolving sources and required dependencies…"
+                        } else {
+                            progress.as_str()
+                        }
                     } else {
                         "Loading release-matching layer catalog…"
                     });

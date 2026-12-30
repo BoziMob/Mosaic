@@ -189,8 +189,13 @@ To check them later, open **Managed Layers** and select **Validate Saved Layersâ
 Use **Check for updates** in **Managed Layers** to review a newer commit.
 The review shows which layers and variants use that repository. Apply the update
 to save the new pin, or use managed change undo to return to the previous
-revision. Use **Restore Missing Layers** if a pinned checkout is missing. Store product
-overrides in a project-owned layer.
+revision. Studio keeps cached revisions for update previews and Undo and Redo
+during the session. When you close or reopen the project, Studio removes clean
+checkouts that the saved project no longer references, including those left by
+cancelled previews. If a build holds the project lock, cleanup waits for a later
+open or close. Studio keeps the shared Git cache so cached commits can be
+restored without a network connection. Use **Restore Missing Layers** if a
+pinned checkout is missing. Store product overrides in a project-owned layer.
 
 .. _studio-git-bundles:
 

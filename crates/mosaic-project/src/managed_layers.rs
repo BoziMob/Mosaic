@@ -3,7 +3,9 @@
 mod git;
 pub mod index;
 
-pub use git::{branches, checkout_branch, checkout_path, is_ancestor, restore};
+pub use git::{
+    branches, checkout_branch, checkout_path, is_ancestor, prune_unused_checkouts, restore,
+};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

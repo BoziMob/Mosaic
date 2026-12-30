@@ -1,7 +1,8 @@
 use mosaic_project::{
     Selection, Template, create,
     managed_layers::{
-        ManagedLayer, ManagedSource, branches, checkout_branch, checkout_path, is_ancestor, restore,
+        ManagedLayer, ManagedSource, branches, checkout_branch, checkout_path, is_ancestor,
+        prune_unused_checkouts, restore,
     },
     open, open_for_edit, open_with_managed_layers,
     operations::save_managed_layers,
@@ -104,6 +105,76 @@ fn branch_updates_share_repository_and_preserve_pinned_checkout() {
         fs::read_dir(root.join(".mosaic/layers")).unwrap().count(),
         1
     );
+}
+
+#[test]
+fn pruning_keeps_project_references_and_modified_checkouts() {
+    let temp = tempfile::tempdir().unwrap();
+    let remote = temp.path().join("remote");
+    let root = temp.path().join("project");
+    repository(&remote);
+    create(&root, None, Template::Empty).unwrap();
+    let url = remote.to_str().unwrap();
+    let stage = |message: &str| {
+        fs::write(remote.join("revision"), message).unwrap();
+        git(&remote, &["add", "."]);
+        git(&remote, &["commit", "-m", message]);
+        checkout_branch(&root, url, "main", &|| false).unwrap()
+    };
+    let old = source(&remote, stage("old pin"));
+    let file = root.join("mosaic-project.json");
+    save_managed_layers(&root, &fs::read(&file).unwrap(), std::slice::from_ref(&old)).unwrap();
+    let variant_checkout = checkout_path(&root, url, &stage("variant"));
+    let modified = checkout_path(&root, url, &stage("local edits"));
+    fs::write(modified.join("local-edit"), "keep me").unwrap();
+    let current = source(&remote, stage("current pin"));
+    let active = checkout_path(&root, url, &current.commit);
+    let undo = save_managed_layers(
+        &root,
+        &fs::read(&file).unwrap(),
+        std::slice::from_ref(&current),
+    )
+    .unwrap();
+    let old_checkout = checkout_path(&root, url, &old.commit);
+    assert!(old_checkout.is_dir());
+    let redo = undo.undo(&root).unwrap();
+    assert_eq!(
+        open(&root, &Selection::default())
+            .unwrap()
+            .project
+            .managed_layers
+            .as_slice(),
+        std::slice::from_ref(&old)
+    );
+    redo.undo(&root).unwrap();
+
+    fs::create_dir(root.join("variants")).unwrap();
+    let manual_layer = variant_checkout
+        .strip_prefix(&root)
+        .unwrap()
+        .join("meta-example");
+    fs::write(
+        root.join("variants/manual.json"),
+        serde_json::json!({"schema_version": 1, "layers": [manual_layer]}).to_string(),
+    )
+    .unwrap();
+    let preview = checkout_path(&root, url, &stage("cancelled preview"));
+    let unknown = preview.parent().unwrap().join("user-files");
+    fs::create_dir(&unknown).unwrap();
+    prune_unused_checkouts(&root).unwrap();
+    prune_unused_checkouts(&root).unwrap();
+
+    assert!(!old_checkout.exists());
+    assert!(!preview.exists());
+    assert!(active.is_dir());
+    assert!(variant_checkout.is_dir());
+    assert!(modified.join("local-edit").is_file());
+    assert!(unknown.is_dir());
+    assert!(preview.parent().unwrap().join("repository.git").is_dir());
+
+    fs::rename(&remote, temp.path().join("offline")).unwrap();
+    restore(&root, &[old], None, &|| false).unwrap();
+    assert!(old_checkout.is_dir());
 }
 
 #[test]

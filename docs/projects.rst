@@ -98,7 +98,15 @@ selecting that layer and supplying the Yocto machine name. Studio writes a
 multiconfig that selects the supplied machine. Edit the generated configuration
 in the layer for advanced hardware settings.
 
-Managed layers record the repository, tracked branch, pinned commit, layer
+Mosaic supplies ``meta-openembedded`` under ``yocto/sources/``. The default
+configuration already enables ``meta-oe`` and ``meta-python``. For optional
+layers such as ``meta-perl``, the project records the bundled source,
+subdirectory and variant scope in ``mosaic-project.json``. Each build host
+resolves that selection against its own installation of the pinned framework.
+Projects with independent Git pins for this repository must remove those
+entries and add the layers again. There is no automatic migration.
+
+External managed layers record the repository, tracked branch, pinned commit, layer
 subdirectories and variant scope in ``mosaic-project.json``. Commit this file to
 share the chosen revisions. The Studio and command-line build paths restore
 missing pins under the ignored ``.mosaic/`` directory before running Yocto. They

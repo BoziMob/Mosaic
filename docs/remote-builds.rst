@@ -124,7 +124,8 @@ Remote builds use current working-tree files, including uncommitted and
 untracked sources that are not ignored. Keep required application code,
 custom layers and initialized submodules inside the independent project.
 For non-Git projects, ordinary project files are included. The server
-restores pinned managed layers from metadata; local managed checkouts,
+uses its installed Mosaic framework for bundled layers and restores external
+layers from their pinned revisions. Local managed checkouts,
 VCS metadata, local workspace data and build exports are not copied.
 Environment files, standard credential filenames and common private-key
 extensions are excluded. Relative symlinks must resolve to included files

@@ -156,7 +156,10 @@ Managed Yocto layers
 ~~~~~~~~~~~~~~~~~~~~
 
 Open **Managed Layers** in **Project Settings**, or choose **Import External Layer**
-from the Explorer menu. Search the OpenEmbedded Layer Index and choose a layer.
+from the Explorer menu. In **Add Layer…**, search the OpenEmbedded Layer
+Index and select a layer to see its description in the details pane. Studio
+caches the layer catalog for each Yocto release for up to 24 hours. Choose
+**Refresh Layers** to fetch the latest catalog and clear the current selection.
 Studio preselects the branch mapped to the project's Yocto release. The
 **Branch** dropdown lists the repository's current branches. Choose a branch
 if the Index has no match, and specify the repository subdirectory when the

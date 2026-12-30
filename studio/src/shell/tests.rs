@@ -1110,8 +1110,8 @@ fn explorer_deletes_project_finder_metadata() {
     click(&ctx, row, |ctx| draw_editor(&mut studio, ctx));
     assert!(studio.core.workspace_mut().unwrap().tabs.is_empty());
     let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
-    pointer_click(&ctx, row, egui::PointerButton::Secondary, &mut draw);
-    let output = frame(&ctx, vec![], &mut draw);
+    let output = context_menu_at(&ctx, row, &mut draw);
+    assert!(find_text_position(&output, "Open").is_none());
     click(&ctx, text_position(&output, "Delete File…"), &mut draw);
     let output = frame(&ctx, vec![], &mut draw);
     text_position(&output, "Delete File?");
@@ -1323,9 +1323,16 @@ fn framework_files_open_in_read_only_editor_tabs() {
     let output = editor_frame_until(&mut studio, &ctx, |_, output| {
         find_text_position(output, name).is_some()
     });
-    click(&ctx, text_position(&output, name), |ctx| {
-        draw_editor(&mut studio, ctx)
-    });
+    let row = text_position(&output, name);
+    let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
+    let output = context_menu_at(&ctx, row, &mut draw);
+    for label in ["Rename…", "Delete File…", "New File…"] {
+        assert!(find_text_position(&output, label).is_none());
+    }
+    let output = click(&ctx, text_position(&output, "Copy Path"), &mut draw);
+    assert_copied_path(&output, &framework_file);
+    let output = context_menu_at(&ctx, row, &mut draw);
+    click(&ctx, text_position(&output, "Open"), draw);
     editor_frame_until(&mut studio, &ctx, |_, output| {
         find_text_position(output, "Read only").is_some()
     });
@@ -2964,4 +2971,249 @@ fn details_tabs_have_balanced_vertical_spacing() {
     let above = text.top() - top;
     let below = separator - text.bottom();
     assert!((above - below).abs() <= 1.0, "above {above}, below {below}");
+}
+
+fn context_menu_at(
+    ctx: &egui::Context,
+    position: Pos2,
+    mut draw: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
+    pointer_click(ctx, position, egui::PointerButton::Secondary, &mut draw);
+    frame(ctx, vec![], draw)
+}
+
+fn assert_copied_path(output: &egui::FullOutput, expected: &std::path::Path) {
+    assert!(
+        output
+            .platform_output
+            .commands
+            .contains(&egui::OutputCommand::CopyText(
+                expected.to_string_lossy().into_owned()
+            )),
+        "expected {} in clipboard commands: {:?}",
+        expected.display(),
+        output.platform_output.commands,
+    );
+}
+
+#[test]
+fn explorer_background_context_menu_uses_the_current_view_actions() {
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    studio
+        .core
+        .create_project(dir.path().join("demo"), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let explorer = egui::Id::new(("workspace", studio.core.state().session)).with("explorer");
+    frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let panel = egui::containers::panel::PanelState::load(&ctx, explorer).unwrap();
+    let background = panel.rect.center();
+    let output = context_menu_at(&ctx, background, |ctx| studio.workspace(ctx));
+    for label in [
+        "Refresh Explorer",
+        "New Bundle…",
+        "Import External Layer…",
+        "Undo Managed Change",
+    ] {
+        text_position(&output, label);
+    }
+    assert!(find_text_position(&output, "New File…").is_none());
+    click(&ctx, text_position(&output, "New Bundle…"), |ctx| {
+        studio.workspace(ctx)
+    });
+    assert!(studio.managed.pending());
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false, false);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "New Bundle");
+    click(&ctx, text_position(&output, "Cancel"), &mut draw);
+
+    for view in [
+        studio_core::ExplorerView::UserFiles,
+        studio_core::ExplorerView::FullFilesystem,
+    ] {
+        studio.core.workspace_mut().unwrap().explorer_view = view;
+        let output = context_menu_at(&ctx, background, |ctx| studio.workspace(ctx));
+        for label in ["Refresh Explorer", "New File…", "New Folder…"] {
+            text_position(&output, label);
+        }
+        assert!(find_text_position(&output, "New Bundle…").is_none());
+        click(&ctx, text_position(&output, "New File…"), |ctx| {
+            studio.workspace(ctx)
+        });
+        let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+        text_position(&output, "New File");
+        click(&ctx, text_position(&output, "Cancel"), |ctx| {
+            studio.workspace(ctx)
+        });
+    }
+}
+
+#[test]
+fn explorer_file_context_menu_targets_the_clicked_file() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let root = studio.core.state().project.as_ref().unwrap().root.clone();
+    let active = Path::new("active.rs");
+    let target = Path::new("src/clicked.rs");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(active), "fn active() {}\n").unwrap();
+    fs::write(root.join(target), "fn clicked() {}\n").unwrap();
+    let workspace = studio.core.workspace_mut().unwrap();
+    workspace.explorer_view = studio_core::ExplorerView::UserFiles;
+    workspace.expanded.push("src".into());
+    workspace::open_tab(workspace, active);
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "clicked.rs").is_some()
+    });
+    let row = text_position(&output, "clicked.rs");
+    for (label, expected) in [
+        ("Copy Relative Path", target.to_owned()),
+        ("Copy Path", root.join(target)),
+    ] {
+        let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
+        let output = context_menu_at(&ctx, row, &mut draw);
+        assert!(find_text_position(&output, "New File…").is_none());
+        let output = click(&ctx, text_position(&output, label), draw);
+        assert_copied_path(&output, &expected);
+        assert_eq!(
+            studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+            Some(active)
+        );
+    }
+    let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
+    let output = context_menu_at(&ctx, row, &mut draw);
+    click(&ctx, text_position(&output, "Open"), draw);
+    assert_eq!(
+        studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+        Some(target)
+    );
+}
+
+#[test]
+fn document_tab_context_menu_targets_the_clicked_dirty_tab() {
+    use std::{fs, path::Path};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::Empty);
+    finish_work(&mut studio);
+    let root = studio.core.state().project.as_ref().unwrap().root.clone();
+    let target = Path::new("src/target.rs");
+    let active = Path::new("active.rs");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join(active), "fn active() {}\n").unwrap();
+    fs::write(root.join(target), "fn original() {}\n").unwrap();
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), target);
+    editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "fn original() {}").is_some()
+    });
+    let id = editor::source_id(studio.core.state().session, target);
+    ctx.memory_mut(|memory| memory.request_focus(id));
+    frame(
+        &ctx,
+        vec![key(Key::A, Modifiers::COMMAND), Event::Text("draft".into())],
+        |ctx| draw_editor(&mut studio, ctx),
+    );
+    assert!(studio.editor.is_dirty(target));
+    workspace::open_tab(studio.core.workspace_mut().unwrap(), active);
+    let output = frame(&ctx, vec![], |ctx| draw_editor(&mut studio, ctx));
+    let tab = text_position(&output, "src/target.rs *");
+    for (label, expected) in [
+        ("Copy Relative Path", target.to_owned()),
+        ("Copy Path", root.join(target)),
+    ] {
+        let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
+        let output = context_menu_at(&ctx, tab, &mut draw);
+        let output = click(&ctx, text_position(&output, label), draw);
+        assert_copied_path(&output, &expected);
+        assert_eq!(
+            studio.core.workspace_mut().unwrap().active_tab.as_deref(),
+            Some(active)
+        );
+        assert!(studio.editor.is_dirty(target));
+    }
+    let mut draw = |ctx: &egui::Context| draw_editor(&mut studio, ctx);
+    let output = context_menu_at(&ctx, tab, &mut draw);
+    click(&ctx, text_position(&output, "Close"), draw);
+    let output = editor_frame_until(&mut studio, &ctx, |_, output| {
+        find_text_position(output, "Unsaved Changes").is_some()
+    });
+    text_position(&output, "Closing src/target.rs discards its draft.");
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert_eq!(workspace.active_tab.as_deref(), Some(active));
+    assert_eq!(workspace.tabs, [target, active]);
+    click(&ctx, text_position(&output, "Discard Changes"), |ctx| {
+        draw_editor(&mut studio, ctx)
+    });
+    let workspace = studio.core.workspace_mut().unwrap();
+    assert_eq!(workspace.active_tab.as_deref(), Some(active));
+    assert_eq!(workspace.tabs, [active]);
+    assert_eq!(
+        fs::read_to_string(root.join(target)).unwrap(),
+        "fn original() {}\n"
+    );
+}
+
+#[test]
+fn explorer_service_context_menu_combines_file_and_managed_actions() {
+    use std::{fs, path::Path};
+    use studio_core::{ConfigurationChange, ServiceTemplate};
+
+    let ctx = egui::Context::default();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let (mut studio, dir) = test_studio(&ctx);
+    let root = dir.path().join("demo");
+    studio
+        .core
+        .create_project(root.clone(), "Demo".into(), Template::HelloWorld);
+    finish_work(&mut studio);
+    let unit = "[Unit]\nDescription=Test\n[Service]\nExecStart=/usr/bin/sample\n";
+    let unit_path = root.join("sample.service");
+    fs::write(&unit_path, unit).unwrap();
+    studio
+        .core
+        .change_configuration(ConfigurationChange::AddService {
+            bundle: "hello-application".into(),
+            id: "sample".into(),
+            unit: unit_path,
+            template: ServiceTemplate::Rust,
+        });
+    finish_work(&mut studio);
+    studio.core.workspace_mut().unwrap().expanded.extend([
+        Path::new("apps").to_owned(),
+        Path::new("apps/hello-world").to_owned(),
+    ]);
+    let output = frame(&ctx, vec![], |ctx| studio.workspace(ctx));
+    let service = text_position(&output, "Service (sample)");
+    let mut draw = |ctx: &egui::Context| studio.workspace(ctx);
+    let output = context_menu_at(&ctx, service, &mut draw);
+    for label in [
+        "New File…",
+        "New Folder…",
+        "Rename Service…",
+        "Remove Service…",
+    ] {
+        text_position(&output, label);
+    }
+    assert!(find_text_position(&output, "New Bundle…").is_none());
+    click(&ctx, text_position(&output, "Rename Service…"), draw);
+    assert!(studio.managed.pending());
+    let mut draw = |ctx: &egui::Context| studio.managed.show(ctx, &mut studio.core, false, false);
+    frame(&ctx, vec![], &mut draw);
+    let output = frame(&ctx, vec![], &mut draw);
+    text_position(&output, "Rename Service (hello-application / sample)");
 }

@@ -9,7 +9,7 @@ use std::{
 };
 
 const DOCKER: &str = r#"#!/usr/bin/env python3
-import json, os, pathlib, sys
+import json, os, pathlib, subprocess, sys
 args = sys.argv[1:]
 log = pathlib.Path(os.environ["FAKE_LOG"])
 state = pathlib.Path(os.environ["FAKE_STATE"])
@@ -37,6 +37,13 @@ elif args[:2] == ["volume", "ls"]:
 elif args[:2] == ["volume", "rm"]:
     volumes.remove(args[-1])
     state.write_text(json.dumps(volumes))
+elif args and args[0] == "compose" and "--managed-layers" in args:
+    mounts = {v["target"]: v["source"] for v in record["compose"]["services"]["builder"]["volumes"]}
+    builder_args = args[args.index("--managed-layers"):]
+    builder_args[1] = mounts[builder_args[1]]
+    environment = dict(os.environ, MOSAIC_INDEPENDENT="1",
+                       MOSAIC_PROJECT_DIR=mounts["/project"], MOSAIC_BUILD_DIR=mounts["/build"])
+    sys.exit(subprocess.call([os.environ["FAKE_MOSAIC"], "project", "build-internal", *builder_args], env=environment))
 elif args and args[0] == "compose" and "--name" in args:
     mount = next(v for v in record["compose"]["services"]["builder"]["volumes"] if v["target"] == "/export")
     for i, arg in enumerate(args):
@@ -599,6 +606,149 @@ fn bundled_layers_use_the_framework_and_are_enabled_per_variant() {
         );
         assert_eq!(layers.contains(&extra), variant.is_some());
     }
+}
+
+#[test]
+fn validates_saved_layers_and_last_removal_for_each_variant_and_profile() {
+    use mosaic_build::{Backend, BuildEvent, BuildOptions, CancellationToken, DEFAULT_IMAGE};
+
+    if let Some(project) = std::env::var_os("MOSAIC_VALIDATE_FIXTURE_PROJECT") {
+        let project = PathBuf::from(project);
+        let backend = Backend::discover().unwrap();
+        let options = BuildOptions {
+            project: project.clone(),
+            selection: Default::default(),
+            jobs: None,
+            mirrors: Default::default(),
+            source: false,
+            image: DEFAULT_IMAGE.into(),
+        };
+        let sources = mosaic_project::open_for_edit(&project, &options.selection)
+            .unwrap()
+            .project
+            .managed_layers;
+        let result = backend.validate_managed_layers(
+            &options,
+            &sources,
+            &CancellationToken::default(),
+            |event| {
+                if let BuildEvent::Progress { phase, .. } = event {
+                    println!("{phase}");
+                }
+            },
+        );
+        match result {
+            Ok(()) => assert!(std::env::var_os("FAKE_PARSE_FAIL").is_none()),
+            Err(error) => {
+                assert!(std::env::var_os("FAKE_PARSE_FAIL").is_some());
+                assert!(
+                    error
+                        .to_string()
+                        .contains("BitBake could not parse base project (dev)")
+                );
+            }
+        }
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let project = fixture.project("saved-layers");
+    fs::create_dir_all(project.join("variants")).unwrap();
+    fs::write(
+        project.join("variants/extra.json"),
+        r#"{"schema_version":1}"#,
+    )
+    .unwrap();
+    let manifest = project.join("mosaic-project.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    config["managed_layers"] = json!([{
+        "url": "framework://meta-openembedded",
+        "layers": [{"name": "meta-networking", "subdir": "meta-networking", "variants": ["extra"]}]
+    }]);
+    let layer = fixture
+        .framework
+        .join("yocto/sources/meta-openembedded/meta-networking/conf");
+    fs::create_dir_all(&layer).unwrap();
+    fs::write(layer.join("layer.conf"), "").unwrap();
+    let template = fixture
+        .framework
+        .join("yocto/layers/meta-mosaic-product/conf/templates/mosaic");
+    fs::create_dir_all(&template).unwrap();
+    fs::write(
+        template.join("bblayers.conf.sample"),
+        include_str!(
+            "../../../yocto/layers/meta-mosaic-product/conf/templates/mosaic/bblayers.conf.sample"
+        ),
+    )
+    .unwrap();
+    fs::write(template.join("local.conf.sample"), "").unwrap();
+    let bitbake = fixture.bin.join("bitbake");
+    fs::write(&bitbake, r#"#!/bin/sh
+set -e
+test "$#" -eq 1
+test "$1" = -p
+if grep -Fq 'BBLAYERS += "' conf/bblayers.conf && grep -F 'BBLAYERS += "' conf/bblayers.conf | grep -q '/meta-networking"'; then
+    echo present >> "$FAKE_PARSES"
+else
+    echo absent >> "$FAKE_PARSES"
+fi
+test -z "$FAKE_PARSE_FAIL"
+"#).unwrap();
+    fs::set_permissions(&bitbake, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let parses = fixture.root.join("parses");
+    let run = |fail| {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        for (key, value) in fixture.command().get_envs() {
+            if let Some(value) = value {
+                command.env(key, value);
+            } else {
+                command.env_remove(key);
+            }
+        }
+        command
+            .args([
+                "--exact",
+                "validates_saved_layers_and_last_removal_for_each_variant_and_profile",
+                "--nocapture",
+            ])
+            .env("MOSAIC_VALIDATE_FIXTURE_PROJECT", &project)
+            .env("FAKE_MOSAIC", env!("CARGO_BIN_EXE_mosaic"))
+            .env("FAKE_NO_IMAGE", "1")
+            .env("FAKE_PARSES", &parses);
+        if fail {
+            command.env("FAKE_PARSE_FAIL", "1");
+        }
+        let output = command.output().unwrap();
+        assert_success(&output);
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    fs::write(&manifest, serde_json::to_vec(&config).unwrap()).unwrap();
+    let output = run(false);
+    assert_eq!(
+        fs::read_to_string(&parses).unwrap(),
+        "absent\nabsent\npresent\npresent\n"
+    );
+    assert!(output.contains("checking Docker readiness"));
+    assert!(output.contains("pulling builder image"));
+    assert!(output.contains("restoring managed layers for base project (dev) (1/4)"));
+    assert!(output.contains("parsing BitBake configuration for base project (prod) (2/4)"));
+    assert!(output.contains("parsing BitBake configuration for extra (dev) (3/4)"));
+    assert!(output.contains("parsing BitBake configuration for extra (prod) (4/4)"));
+    assert!(output.contains("parsed BitBake configuration for extra (prod) (4/4)"));
+
+    config.as_object_mut().unwrap().remove("managed_layers");
+    fs::write(&manifest, serde_json::to_vec(&config).unwrap()).unwrap();
+    fs::remove_file(&parses).unwrap();
+    run(false);
+    assert_eq!(
+        fs::read_to_string(&parses).unwrap(),
+        "absent\nabsent\nabsent\nabsent\n"
+    );
+    fs::remove_file(&parses).unwrap();
+    assert!(!run(true).contains("parsed BitBake configuration"));
+    assert_eq!(fs::read_to_string(&parses).unwrap(), "absent\n");
 }
 
 #[test]

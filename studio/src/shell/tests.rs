@@ -2402,6 +2402,51 @@ fn fresh_manifest_profiles_can_be_added_without_changing_on_open() {
 }
 
 #[test]
+fn sbom_command_shows_components_from_a_published_image() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let command = Command::SoftwareBillOfMaterials;
+    assert!(!studio.availability(command).is_enabled());
+    let project = dir.path().join("example");
+    studio
+        .core
+        .create_project(project.clone(), "Example".into(), Template::Empty);
+    finish_work(&mut studio);
+    let directory = project.join("build/artifacts/base/qemu/dev");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("mosaic-image-dev-qemuarm64.rootfs.spdx.json"),
+        r#"{
+        "@graph": [
+            {"type": "software_Sbom"},
+            {"type": "software_Package", "name": "busybox", "software_packageVersion": "1.37"}
+        ]
+    }"#,
+    )
+    .unwrap();
+
+    let mut host = eframe::Frame::_new_kittest();
+    studio.dispatch(command, &ctx, &host);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = frame(&ctx, vec![], |ctx| {
+            eframe::App::update(&mut studio, ctx, &mut host)
+        });
+        if find_text_position(&output, "busybox").is_some() {
+            text_position(&output, "1.37");
+            text_position(&output, "Export SPDX…");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Studio did not show the published SBOM"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(studio.core.state().build.active.is_none());
+}
+
+#[test]
 fn external_layer_import_opens_the_managed_layer_picker() {
     let ctx = egui::Context::default();
     let (mut studio, dir) = test_studio(&ctx);

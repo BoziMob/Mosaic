@@ -2412,6 +2412,35 @@ fn sbom_command_shows_components_from_a_published_image() {
         .core
         .create_project(project.clone(), "Example".into(), Template::Empty);
     finish_work(&mut studio);
+    let mut host = eframe::Frame::_new_kittest();
+    studio.dispatch(command, &ctx, &host);
+    let sbom_id = egui::Id::new("studio-sbom");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = frame(&ctx, vec![], |ctx| {
+            eframe::App::update(&mut studio, ctx, &mut host)
+        });
+        if find_text_position(
+            &output,
+            "No image SBOM found. For a remote build, download the artifacts first.",
+        )
+        .is_some()
+        {
+            let popup = egui::AreaState::load(&ctx, sbom_id).unwrap().rect();
+            assert!(
+                popup.width() < 500.0,
+                "SBOM empty state is too wide: {popup:?}"
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Studio did not show the empty SBOM state"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    studio.sbom = None;
+
     let directory = project.join("build/artifacts/base/qemu/dev");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
@@ -2425,7 +2454,6 @@ fn sbom_command_shows_components_from_a_published_image() {
     )
     .unwrap();
 
-    let mut host = eframe::Frame::_new_kittest();
     studio.dispatch(command, &ctx, &host);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -2435,6 +2463,8 @@ fn sbom_command_shows_components_from_a_published_image() {
         if find_text_position(&output, "busybox").is_some() {
             text_position(&output, "1.37");
             text_position(&output, "Export SPDX…");
+            let popup = egui::AreaState::load(&ctx, sbom_id).unwrap().rect();
+            assert!(popup.width() < 500.0, "SBOM report is too wide: {popup:?}");
             break;
         }
         assert!(
@@ -2444,6 +2474,27 @@ fn sbom_command_shows_components_from_a_published_image() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(studio.core.state().build.active.is_none());
+
+    let narrow = Rect::from_min_size(Pos2::ZERO, Vec2::new(340.0, 360.0));
+    let mut render_narrow = || {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(narrow),
+                ..Default::default()
+            },
+            |ctx| eframe::App::update(&mut studio, ctx, &mut host),
+        )
+    };
+    render_narrow();
+    let output = render_narrow();
+    let popup = egui::AreaState::load(&ctx, sbom_id).unwrap().rect();
+    assert!(
+        narrow.contains_rect(popup),
+        "SBOM report exceeds the window: {popup:?}"
+    );
+    for label in ["busybox", "Export SPDX…", "Close"] {
+        assert!(popup.contains(text_position(&output, label)));
+    }
 }
 
 #[test]

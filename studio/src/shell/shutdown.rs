@@ -141,7 +141,7 @@ impl Studio {
             return;
         }
         let response = egui::Modal::new(egui::Id::new("quit-save-failed")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 440.0));
+            super::limit_popup_width(ui, 440.0);
             ui.heading("Could Not Save Workspace");
             if let Some(error) = &self.core.state().error {
                 ui.label(error);

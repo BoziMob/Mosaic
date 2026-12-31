@@ -824,7 +824,7 @@ impl Studio {
         let mut discard = false;
         let mut cancel = false;
         let response = egui::Modal::new(egui::Id::new("unsaved-changes")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 420.0));
+            super::limit_popup_width(ui, 420.0);
             ui.heading("Unsaved Changes");
             match target {
                 CloseTarget::Tab(path) => {

@@ -116,7 +116,7 @@ impl Managed {
             return;
         };
         let modal = egui::Modal::new(egui::Id::new("managed-operation")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 40.0).clamp(200.0, 300.0));
+            super::limit_popup_width(ui, 300.0);
             let mut valid_layer_name = true;
             let (title, action) = match &dialog.request {
                 Request::AddExternal | Request::UpdateExternal(_) | Request::RemoveExternal(..) | Request::RestoreExternal | Request::ValidateExternal => unreachable!("layer dialog"),
@@ -290,7 +290,7 @@ impl Managed {
                 && !core.state().busy
                 && (!git || (core.can_import_git_bundle() && !git_blocked));
             let _ = title;
-            ui.separator();
+            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 let cancel = ui.button("Cancel").clicked();
                 let mut apply = ui.add_enabled(valid, egui::Button::new(action));

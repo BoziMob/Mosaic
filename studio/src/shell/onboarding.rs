@@ -183,7 +183,7 @@ impl Studio {
         };
         let enabled = self.core.availability(Command::OpenProject).is_enabled();
         let modal = egui::Modal::new(egui::Id::new("upgrade-project")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 400.0));
+            super::limit_popup_width(ui, 400.0);
             ui.heading("Upgrade Project");
             ui.label(path.display().to_string());
             ui.label(format!(

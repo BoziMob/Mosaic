@@ -49,6 +49,11 @@ enum ProjectPicker {
 
 use icons::command_row;
 
+fn limit_popup_width(ui: &mut egui::Ui, maximum: f32) {
+    let viewport_width = ui.ctx().content_rect().width();
+    ui.set_max_width(maximum.min((viewport_width - 36.0).max(0.0)));
+}
+
 pub(crate) fn logo_image() -> image::DynamicImage {
     image::load_from_memory_with_format(
         include_bytes!("../../docs/mosaic-logo.jpg"),

@@ -1,4 +1,4 @@
-use super::{Picker, Repaint};
+use super::{Picker, Repaint, limit_popup_width};
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -121,8 +121,7 @@ impl Viewer {
         }
         self.poll(ctx, core);
         let modal = egui::Modal::new(egui::Id::new("studio-sbom")).show(ctx, |ui| {
-            let width = (ctx.content_rect().width() - 40.0).clamp(260.0, 700.0);
-            ui.set_width(width);
+            limit_popup_width(ui, 460.0);
             ui.heading(Command::SoftwareBillOfMaterials.title());
             let busy = self.picker.is_some() || self.exporting.is_some();
             ui.add_enabled_ui(!busy, |ui| {
@@ -209,6 +208,8 @@ impl Viewer {
 }
 
 fn show_report(ui: &mut egui::Ui, report: &Sbom, query: &mut String) {
+    let width = ui.min_rect().width().max(380.0).min(ui.available_width());
+    ui.set_width(width);
     ui.separator();
     let source = report.path.display().to_string();
     ui.add(egui::Label::new(&source).truncate())

@@ -30,6 +30,7 @@ pub enum Command {
     BuildArtifacts,
     ClearBuildLogs,
     Devices,
+    SoftwareBillOfMaterials,
     LaunchQemu,
     CancelBuild,
     ForceStopBuild,
@@ -71,6 +72,7 @@ impl Command {
             Self::BuildArtifacts => "build_artifacts",
             Self::ClearBuildLogs => "clear_build_logs",
             Self::Devices => "devices",
+            Self::SoftwareBillOfMaterials => "software_bill_of_materials",
             Self::LaunchQemu => "launch_qemu",
             Self::CancelBuild => "cancel_build",
             Self::ForceStopBuild => "force_stop_build",
@@ -83,7 +85,7 @@ impl Command {
         }
     }
 
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
@@ -110,6 +112,7 @@ impl Command {
         Self::BuildArtifacts,
         Self::ClearBuildLogs,
         Self::Devices,
+        Self::SoftwareBillOfMaterials,
         Self::LaunchQemu,
         Self::CancelBuild,
         Self::ForceStopBuild,
@@ -149,6 +152,7 @@ impl Command {
             Self::BuildArtifacts => "Build Artifacts",
             Self::ClearBuildLogs => "Clear Build Logs",
             Self::Devices => "Devices",
+            Self::SoftwareBillOfMaterials => "Software Bill of Materials",
             Self::LaunchQemu => "Launch QEMU",
             Self::CancelBuild => "Cancel Build",
             Self::ForceStopBuild => "Force Stop Build",
@@ -230,6 +234,7 @@ pub enum Effect {
     About,
     CommandPalette,
     Devices,
+    SoftwareBillOfMaterials,
 }
 
 pub struct State {
@@ -318,7 +323,10 @@ impl State {
             {
                 Availability::Disabled("The project is building")
             }
-            Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs
+            Command::BuildHistory
+            | Command::BuildArtifacts
+            | Command::ClearBuildLogs
+            | Command::SoftwareBillOfMaterials
                 if self.project.is_none() =>
             {
                 Availability::Disabled("No project is open")
@@ -328,6 +336,9 @@ impl State {
             }
             Command::ClearBuildLogs if !self.build.history.iter().any(|record| record.has_log) => {
                 Availability::Disabled("No retained build logs")
+            }
+            Command::SoftwareBillOfMaterials if self.busy => {
+                Availability::Disabled("Workspace operation in progress")
             }
             Command::LaunchQemu if self.project.is_none() => {
                 Availability::Disabled("No project is open")
@@ -466,6 +477,7 @@ impl State {
             Command::Settings => Some(Effect::Settings),
             Command::Documentation => Some(Effect::Documentation),
             Command::Devices => Some(Effect::Devices),
+            Command::SoftwareBillOfMaterials => Some(Effect::SoftwareBillOfMaterials),
             Command::LaunchQemu => None,
             Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs => None,
             Command::BuildImage

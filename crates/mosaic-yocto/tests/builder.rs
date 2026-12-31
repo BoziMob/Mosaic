@@ -63,11 +63,20 @@ fn staging_requires_an_image_and_rejects_escaping_links() {
     assert!(mosaic_yocto::stage_images(&deploy, &output, "dev").is_err());
     fs::remove_file(machine.join("escape")).unwrap();
     symlink("mosaic-image-dev-qemu.wic", machine.join("alias")).unwrap();
+    let versioned = "mosaic-image-dev-qemuarm64.rootfs-20261231090000.spdx.json";
+    let stable = "mosaic-image-dev-qemuarm64.rootfs.spdx.json";
+    fs::write(machine.join(versioned), "SPDX document").unwrap();
+    symlink(versioned, machine.join(stable)).unwrap();
     mosaic_yocto::stage_images(&deploy, &output, "dev").unwrap();
     assert!(
         fs::symlink_metadata(output.join("alias"))
             .unwrap()
             .is_file()
+    );
+    assert!(fs::symlink_metadata(output.join(stable)).unwrap().is_file());
+    assert_eq!(
+        fs::read_to_string(output.join(stable)).unwrap(),
+        "SPDX document"
     );
     fs::create_dir(deploy.join("other-machine")).unwrap();
     assert!(mosaic_yocto::stage_images(&deploy, &output, "dev").is_err());

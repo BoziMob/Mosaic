@@ -1,3 +1,4 @@
+use crate::shell::limit_popup_width;
 use eframe::egui;
 use std::path::Path;
 
@@ -8,7 +9,7 @@ pub(super) fn review_dialog(
     card: &str,
 ) -> Option<bool> {
     let response = egui::Modal::new(egui::Id::new("review-flash-sd-card")).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 520.0));
+        limit_popup_width(ui, 520.0);
         ui.heading("Erase and Flash SD Card?");
         ui.colored_label(
             ui.visuals().error_fg_color,
@@ -42,7 +43,7 @@ pub(in crate::shell) fn stop_dialog(
     flashing: bool,
 ) -> Option<bool> {
     let response = egui::Modal::new(egui::Id::new("stop-flash-sd-card")).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 440.0));
+        limit_popup_width(ui, 440.0);
         ui.heading(if quitting {
             "Quit Mosaic Studio?"
         } else {

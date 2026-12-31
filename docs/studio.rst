@@ -427,6 +427,25 @@ preferences apply to both local builds and remote submissions. The selected
 builder must be able to access each location. See :ref:`yocto-mirrors` for
 supported formats.
 
+View and export an SBOM
+-----------------------
+
+Open **Tools > Software Bill of Materials** to inspect the SPDX 3 document
+from the latest published image for the active variant, profile and selected
+target. For a remote build, choose **Download** in **Build > Build Artifacts**
+first. Filter the document's software packages by name, version or purpose.
+The document may also include recipes and build dependencies. Choose
+**Export SPDX** to save a copy of the complete Yocto document.
+
+**Open SPDX File** also accepts Yocto SPDX 3 files from other builds or from
+recipe metadata. From a configured Yocto build environment, run
+``bitbake <recipe> -c create_recipe_sbom`` and open the resulting
+``<recipe>-recipe-sbom.spdx.json`` from ``DEPLOY_DIR_IMAGE``. The recipe report
+describes the recipe and its metadata dependencies. Studio opens and exports
+both types of report without starting BitBake.
+
+See the `Yocto SBOM guide <https://docs.yoctoproject.org/wrynose/dev-manual/sbom.html>`_.
+
 Export and use an SDK
 ---------------------
 

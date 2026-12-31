@@ -835,7 +835,7 @@ impl Prompt {
 
     fn show(&mut self, ctx: &egui::Context, busy: bool) -> (bool, Option<FileChange>) {
         let modal = egui::Modal::new(egui::Id::new("project-file-operation")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 36.0).clamp(200.0, 300.0));
+            super::limit_popup_width(ui, 300.0);
             let (action, change) = match &mut self.operation {
                 FileOperation::Create {
                     parent,

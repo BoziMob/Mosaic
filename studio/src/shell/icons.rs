@@ -76,6 +76,7 @@ impl From<Command> for Icon {
             Command::ForceStopBuild => Self::OctagonX,
             Command::BuildHistory => Self::History,
             Command::BuildArtifacts => Self::FolderArchive,
+            Command::SoftwareBillOfMaterials => Self::FileJson,
             Command::ClearBuildLogs | Command::ClearRecents | Command::ResetPreferences => {
                 Self::Trash
             }

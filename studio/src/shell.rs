@@ -20,6 +20,7 @@ mod managed;
 mod menu;
 mod onboarding;
 mod palette;
+mod sbom;
 mod settings;
 mod shutdown;
 mod terminal;
@@ -47,6 +48,11 @@ enum ProjectPicker {
 }
 
 use icons::command_row;
+
+fn limit_popup_width(ui: &mut egui::Ui, maximum: f32) {
+    let viewport_width = ui.ctx().content_rect().width();
+    ui.set_max_width(maximum.min((viewport_width - 36.0).max(0.0)));
+}
 
 pub(crate) fn logo_image() -> image::DynamicImage {
     image::load_from_memory_with_format(
@@ -80,6 +86,7 @@ pub(crate) struct Studio {
     terminals: terminal::Terminals,
     build: build::BuildUi,
     devices: devices::Devices,
+    sbom: Option<sbom::Viewer>,
     pending_command: Option<Command>,
 }
 
@@ -130,6 +137,7 @@ impl Studio {
             terminals: terminal::Terminals::default(),
             build: build::BuildUi::default(),
             devices: devices::Devices::default(),
+            sbom: None,
             pending_command: None,
         }
     }
@@ -273,6 +281,7 @@ impl Studio {
                 self.devices.open(&self.core);
                 ctx.request_repaint();
             }
+            Some(Effect::SoftwareBillOfMaterials) => self.sbom = sbom::Viewer::open(&self.core),
             Some(Effect::Documentation) => {
                 ctx.open_url(egui::OpenUrl::new_tab("https://docs.bozi.no/Mosaic"));
             }
@@ -599,6 +608,7 @@ impl Studio {
             || self.confirm_project_upgrade
             || self.managed.pending()
             || self.devices.is_open()
+            || self.sbom.is_some()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
     }
 
@@ -850,6 +860,11 @@ impl eframe::App for Studio {
         self.about(ctx);
         if let Some(command) = self.show_devices(ctx) {
             self.dispatch(command, ctx, frame);
+        }
+        if let Some(viewer) = &mut self.sbom
+            && viewer.show(ctx, frame, &self.core)
+        {
+            self.sbom = None;
         }
         if let Some(command) = self.palette(ctx) {
             self.dispatch(command, ctx, frame);

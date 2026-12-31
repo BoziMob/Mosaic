@@ -9,6 +9,7 @@ pub mod flash_jobs;
 mod git_status;
 mod layers;
 mod qemu;
+pub mod sbom;
 mod state;
 pub mod storage;
 mod tasks;

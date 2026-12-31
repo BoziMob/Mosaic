@@ -177,9 +177,9 @@ fn upgrades_the_previous_published_release() {
     create(&root, None, Template::HelloWorld).unwrap();
     let file = root.join("mosaic-project.json");
     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    value["mosaic_version"] = "0.6.0".into();
+    value["mosaic_version"] = "0.7.0".into();
     fs::write(&file, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
-    upgrade_from(&root, "0.6.0").unwrap();
+    upgrade_from(&root, "0.7.0").unwrap();
     value["mosaic_version"] = RELEASE.into();
     assert_eq!(
         value,

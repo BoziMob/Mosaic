@@ -127,7 +127,7 @@ impl Sbom {
             .parent()
             .context("Choose an export destination")?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-        io::copy(&mut CancellableRead(&mut *source, cancel), &mut temporary)?;
+        io::copy(&mut CancellableRead(&mut source, cancel), &mut temporary)?;
         ensure!(!cancel.is_cancelled(), "SBOM export cancelled");
         temporary.persist(destination)?;
         Ok(())

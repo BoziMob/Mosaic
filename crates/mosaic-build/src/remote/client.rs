@@ -383,12 +383,14 @@ impl RemoteClient {
         check_cancelled(cancel)?;
         let kind = request.action.kind();
         crate::with_project_build_lock(&root, || {
-            stage.publish(
-                request.selection.variant.as_deref(),
-                request.selection.profile,
-                &targets,
-                kind,
-            )
+            stage
+                .with_build(Some(format!("Remote {}", request.id.job)))
+                .publish(
+                    request.selection.variant.as_deref(),
+                    request.selection.profile,
+                    &targets,
+                    kind,
+                )
         })?;
         Ok(exported_paths(&root, &request, &targets))
     }
@@ -1122,14 +1124,19 @@ esac"#
                 )
                 .unwrap();
             let result = verify_artifacts(stage.path(), &manifest).and_then(|()| {
-                stage.publish(
-                    request.selection.variant.as_deref(),
-                    request.selection.profile,
-                    targets,
-                    request.action.kind(),
-                )
+                stage
+                    .with_build(Some(format!("Remote {}", request.id.job)))
+                    .publish(
+                        request.selection.variant.as_deref(),
+                        request.selection.profile,
+                        targets,
+                        request.action.kind(),
+                    )
             });
             assert_eq!(result.is_err(), corrupted);
+            let reports = crate::analysis::history(&project).unwrap();
+            assert_eq!(reports.len(), 2);
+            assert_eq!(reports[0].build, Some(format!("Remote {}", request.id.job)));
             assert_eq!(
                 fs::read(expected[0].join("image file.wic")).unwrap(),
                 b"image"

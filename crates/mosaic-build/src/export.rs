@@ -14,6 +14,7 @@ pub(crate) struct Stage {
     artifacts: PathBuf,
     temporary: TempDir,
     payload: PathBuf,
+    build: Option<String>,
 }
 
 fn name_is_valid(name: &str) -> bool {
@@ -80,7 +81,13 @@ impl Stage {
             artifacts,
             temporary,
             payload,
+            build: None,
         })
+    }
+
+    pub(crate) fn with_build(mut self, build: Option<String>) -> Self {
+        self.build = build;
+        self
     }
 
     /// The builder writes one directory of regular files per target here.
@@ -164,6 +171,35 @@ impl Stage {
             if kind != BuildKind::Sdk {
                 entries.push((source, parent.join(profile)));
             }
+        }
+        // Publish the complete set of reports last, in the same rollback transaction.
+        if kind != BuildKind::Sdk {
+            let history = ensure_directory(&self.artifacts, "reports")?;
+            let id = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+                .to_string();
+            let reports = self.temporary.path().join("reports");
+            fs::create_dir(&reports)?;
+            for target in targets {
+                let report = crate::analysis::Report::collect(
+                    &self.payload.join(target),
+                    &id,
+                    self.build.as_deref(),
+                    variant,
+                    target,
+                    profile,
+                )?;
+                fs::write(
+                    reports.join(format!("{target}.json")),
+                    serde_json::to_vec(&report)?,
+                )?;
+            }
+            ensure!(
+                !history.join(&id).try_exists()?,
+                "image report already exists"
+            );
+            entries.push((reports, history.join(id)));
         }
         for (_, destination) in &entries {
             match fs::symlink_metadata(destination) {

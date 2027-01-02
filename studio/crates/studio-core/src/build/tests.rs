@@ -59,6 +59,7 @@ mod lifecycle_tests {
     }
 
     fn successful(
+        _: i64,
         options: &BuildOptions,
         action: BuildAction,
         _: &CancellationToken,
@@ -115,7 +116,7 @@ mod lifecycle_tests {
         let second = core.state.build.history[0].id;
         assert!(core.state.build.history[1].artifacts.is_empty());
 
-        core.start_build(Command::BuildImage, |_, _, _, emit| {
+        core.start_build(Command::BuildImage, |_, _, _, _, emit| {
             emit(BuildEvent::Log {
                 line: "ERROR: Nothing PROVIDES 'missing'".into(),
                 stderr: true,
@@ -129,7 +130,7 @@ mod lifecycle_tests {
         assert_eq!(core.state.build.history[1].artifacts.len(), 1);
 
         let (started, started_rx) = mpsc::channel();
-        core.start_build(Command::BuildImage, move |_, _, token, _| {
+        core.start_build(Command::BuildImage, move |_, _, _, token, _| {
             started.send(()).unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             while !token.is_cancelled() && Instant::now() < deadline {
@@ -262,8 +263,8 @@ mod lifecycle_tests {
             Template::HelloWorld,
         );
         settle(&mut core);
-        core.start_build(Command::BuildImage, |options, action, token, emit| {
-            successful(options, action, token, emit)?;
+        core.start_build(Command::BuildImage, |id, options, action, token, emit| {
+            successful(id, options, action, token, emit)?;
             token.cancel();
             Ok(())
         });
@@ -280,7 +281,7 @@ mod lifecycle_tests {
         settle(&mut core);
         core.create_project(root.clone(), "Example".into(), Template::HelloWorld);
         settle(&mut core);
-        core.start_build(Command::BuildImage, |_, _, _, emit| {
+        core.start_build(Command::BuildImage, |_, _, _, _, emit| {
             let routine = "x".repeat(1024);
             for _ in 0..9000 {
                 emit(BuildEvent::Log {

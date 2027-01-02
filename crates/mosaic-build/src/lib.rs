@@ -1,4 +1,5 @@
 //! Local Docker builds for independent Mosaic projects.
+pub mod analysis;
 mod config;
 mod export;
 mod framework;
@@ -143,6 +144,7 @@ pub struct Backend {
     framework: PathBuf,
     docker: PathBuf,
     remote_job: Option<String>,
+    build_label: Option<String>,
 }
 
 fn validate_build(root: &Path, selection: &Selection) -> Result<mosaic_project::ResolvedProject> {
@@ -193,7 +195,14 @@ impl Backend {
             framework,
             docker,
             remote_job: None,
+            build_label: None,
         }
+    }
+
+    /// Associate retained image reports with a caller's build history.
+    pub fn with_build_label(mut self, label: String) -> Self {
+        self.build_label = Some(label);
+        self
     }
 
     pub fn discover() -> Result<Self> {
@@ -456,6 +465,7 @@ impl Backend {
             return Err(process::Cancelled.into());
         }
         stage
+            .with_build(self.build_label.clone())
             .publish(
                 options.selection.variant.as_deref(),
                 options.selection.profile,

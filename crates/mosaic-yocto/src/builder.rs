@@ -102,6 +102,20 @@ pub fn configure(
     Ok(configs)
 }
 
+pub const IMAGE_FORMATS: &[&str] = &[
+    ".wic",
+    ".wic.gz",
+    ".wic.bz2",
+    ".wic.zst",
+    ".ext4",
+    ".ext4.gz",
+    ".tar.gz",
+    ".tar.xz",
+    ".cpio",
+    ".cpio.gz",
+    ".cpio.gz.u-boot",
+];
+
 /// Copy the deploy files for a verified image, following only contained links.
 pub fn stage_images(deploy: &Path, output: &Path, profile: &str) -> Result<()> {
     let root = deploy
@@ -126,21 +140,7 @@ pub fn stage_images(deploy: &Path, output: &Path, profile: &str) -> Result<()> {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
             let image = name_str.starts_with(&format!("mosaic-image-{profile}-"))
-                && [
-                    ".wic",
-                    ".wic.gz",
-                    ".wic.bz2",
-                    ".wic.zst",
-                    ".ext4",
-                    ".ext4.gz",
-                    ".tar.gz",
-                    ".tar.xz",
-                    ".cpio",
-                    ".cpio.gz",
-                    ".cpio.gz.u-boot",
-                ]
-                .iter()
-                .any(|ext| name_str.ends_with(ext));
+                && IMAGE_FORMATS.iter().any(|ext| name_str.ends_with(ext));
             let resolved = entry
                 .path()
                 .canonicalize()

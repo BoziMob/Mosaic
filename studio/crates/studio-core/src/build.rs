@@ -265,12 +265,13 @@ fn artifacts(
 }
 
 fn execute_backend(
+    id: i64,
     options: &BuildOptions,
     action: BuildAction,
     token: &CancellationToken,
     emit: &mut dyn FnMut(BuildEvent),
 ) -> Result<()> {
-    let backend = Backend::discover()?;
+    let backend = Backend::discover()?.with_build_label(format!("Studio #{id}"));
     match action {
         BuildAction::CleanSelected => backend.clean_selected_with_options(options, token),
         BuildAction::CleanProject => backend.clean_project_with_cancel(&options.project, token),
@@ -321,6 +322,7 @@ impl Core {
         &mut self,
         command: Command,
         execute: impl FnOnce(
+            i64,
             &BuildOptions,
             BuildAction,
             &CancellationToken,
@@ -468,7 +470,7 @@ impl Core {
                     }
                     wake();
                 };
-                let result = execute(&options, action, &token, &mut emit);
+                let result = execute(record.id, &options, action, &token, &mut emit);
                 if let Some(writer) = writer.as_mut() {
                     if let Err(error) = &result {
                         let _ = writer.line(&format!("Error: {error:#}"));

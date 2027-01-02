@@ -427,6 +427,53 @@ preferences apply to both local builds and remote submissions. The selected
 builder must be able to access each location. See :ref:`yocto-mirrors` for
 supported formats.
 
+Analyze image size and packages
+-------------------------------
+
+Open **Tools > Image Analysis** after a local Studio or CLI image build.
+For a remote job, first choose **Download** in **Build > Build Artifacts**.
+Each successful image publication retains one JSON report per target under
+``build/artifacts/reports/<publication>/``. The publication ID is the local
+Unix time in nanoseconds. Repeated downloads get distinct publications.
+Reports survive image replacement and log cleanup. Remove old publication
+directories when you no longer need them. SDK-only builds produce no report.
+
+Choose a **Report** by target, variant, profile and Studio build number,
+remote job ID or CLI publication. Select an optional **Baseline** to compare
+builds, including across variants or development and production profiles.
+Signed image changes in bytes are the selected report minus the baseline
+for each format present in both. **Changes only** shows added, removed and
+changed packages. A change includes differences in version, architecture
+or recorded metadata. Removed rows show baseline values. Hover over a row
+to inspect exact sizes and both versions. Search by package name, version,
+recipe or dependency. Click a column heading to sort or reverse the order.
+The five largest installed packages with known positive sizes appear in bold.
+
+Read the measurements independently.
+
+* Each format shows the complete exported file length. A compressed
+  ``wic.bz2`` is the download size of that image. An uncompressed ``wic``
+  includes the partition layout and padding. An ``ext4`` filesystem includes
+  free space and filesystem metadata. Sparse files may occupy fewer host
+  disk blocks. Studio does not add formats or aliases together or estimate
+  an uncompressed length from a compressed file.
+* Package count and versions come from the matching Yocto ``.manifest``.
+  The image recipe exports ``mosaic-packages.json`` with package data from
+  ``PKGSIZE``, ``PN`` and ``RDEPENDS``. Installed size measures packaged file
+  bytes before image construction. Summing those sizes cannot account for
+  filesystem layout, image postprocessing or compression. Dependencies are
+  declared runtime requirements and can include virtual providers.
+* One KiB is 1,024 bytes and one MiB is 1,048,576 bytes. Hover over an image
+  size for exact bytes. Missing package data appears as unknown. An absent
+  or invalid manifest disables package comparisons for that report.
+
+Choose **Export Analysis** to save the full report, optional baseline and
+comparison as JSON, regardless of the table filters. Image lengths and
+package sizes use bytes. To check a report against an export, compare each
+image length with ``wc -c < image-file``, check the package rows against the
+matching manifest and look up installed sizes by name in
+``mosaic-packages.json``. Use the separate SBOM viewer for SPDX documents.
+
 View and export an SBOM
 -----------------------
 

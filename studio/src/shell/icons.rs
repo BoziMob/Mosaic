@@ -69,7 +69,7 @@ impl From<Command> for Icon {
         match command {
             Command::BuildImage => Self::Hammer,
             Command::BuildSdk => Self::Package,
-            Command::BuildImageAndSdk => Self::Boxes,
+            Command::ImageAnalysis | Command::BuildImageAndSdk => Self::Boxes,
             Command::CleanSelected | Command::CleanProject => Self::BrushCleaning,
             Command::RebuildProject => Self::RotateCcw,
             Command::CancelBuild => Self::Square,

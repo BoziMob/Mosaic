@@ -8,6 +8,7 @@ use std::{
 };
 use studio_core::{Command, Core, Effect, TaskStatus, Theme};
 
+mod analysis;
 mod build;
 mod devices;
 mod editor;
@@ -86,6 +87,7 @@ pub(crate) struct Studio {
     terminals: terminal::Terminals,
     build: build::BuildUi,
     devices: devices::Devices,
+    analysis: Option<analysis::Viewer>,
     sbom: Option<sbom::Viewer>,
     pending_command: Option<Command>,
 }
@@ -137,6 +139,7 @@ impl Studio {
             terminals: terminal::Terminals::default(),
             build: build::BuildUi::default(),
             devices: devices::Devices::default(),
+            analysis: None,
             sbom: None,
             pending_command: None,
         }
@@ -281,6 +284,7 @@ impl Studio {
                 self.devices.open(&self.core);
                 ctx.request_repaint();
             }
+            Some(Effect::ImageAnalysis) => self.analysis = analysis::Viewer::open(&self.core),
             Some(Effect::SoftwareBillOfMaterials) => self.sbom = sbom::Viewer::open(&self.core),
             Some(Effect::Documentation) => {
                 ctx.open_url(egui::OpenUrl::new_tab("https://docs.bozi.no/Mosaic"));
@@ -608,6 +612,7 @@ impl Studio {
             || self.confirm_project_upgrade
             || self.managed.pending()
             || self.devices.is_open()
+            || self.analysis.is_some()
             || self.sbom.is_some()
             || matches!(self.core.state().task, Some(TaskStatus::Picking { .. }))
     }
@@ -860,6 +865,11 @@ impl eframe::App for Studio {
         self.about(ctx);
         if let Some(command) = self.show_devices(ctx) {
             self.dispatch(command, ctx, frame);
+        }
+        if let Some(viewer) = &mut self.analysis
+            && viewer.show(ctx, frame, &self.core)
+        {
+            self.analysis = None;
         }
         if let Some(viewer) = &mut self.sbom
             && viewer.show(ctx, frame, &self.core)

@@ -30,6 +30,7 @@ pub enum Command {
     BuildArtifacts,
     ClearBuildLogs,
     Devices,
+    ImageAnalysis,
     SoftwareBillOfMaterials,
     LaunchQemu,
     CancelBuild,
@@ -72,6 +73,7 @@ impl Command {
             Self::BuildArtifacts => "build_artifacts",
             Self::ClearBuildLogs => "clear_build_logs",
             Self::Devices => "devices",
+            Self::ImageAnalysis => "image_analysis",
             Self::SoftwareBillOfMaterials => "software_bill_of_materials",
             Self::LaunchQemu => "launch_qemu",
             Self::CancelBuild => "cancel_build",
@@ -85,7 +87,7 @@ impl Command {
         }
     }
 
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::NewProject,
         Self::NewExample,
         Self::OpenProject,
@@ -112,6 +114,7 @@ impl Command {
         Self::BuildArtifacts,
         Self::ClearBuildLogs,
         Self::Devices,
+        Self::ImageAnalysis,
         Self::SoftwareBillOfMaterials,
         Self::LaunchQemu,
         Self::CancelBuild,
@@ -152,6 +155,7 @@ impl Command {
             Self::BuildArtifacts => "Build Artifacts",
             Self::ClearBuildLogs => "Clear Build Logs",
             Self::Devices => "Devices",
+            Self::ImageAnalysis => "Image Analysis",
             Self::SoftwareBillOfMaterials => "Software Bill of Materials",
             Self::LaunchQemu => "Launch QEMU",
             Self::CancelBuild => "Cancel Build",
@@ -234,6 +238,7 @@ pub enum Effect {
     About,
     CommandPalette,
     Devices,
+    ImageAnalysis,
     SoftwareBillOfMaterials,
 }
 
@@ -326,6 +331,7 @@ impl State {
             Command::BuildHistory
             | Command::BuildArtifacts
             | Command::ClearBuildLogs
+            | Command::ImageAnalysis
             | Command::SoftwareBillOfMaterials
                 if self.project.is_none() =>
             {
@@ -337,7 +343,7 @@ impl State {
             Command::ClearBuildLogs if !self.build.history.iter().any(|record| record.has_log) => {
                 Availability::Disabled("No retained build logs")
             }
-            Command::SoftwareBillOfMaterials if self.busy => {
+            Command::ImageAnalysis | Command::SoftwareBillOfMaterials if self.busy => {
                 Availability::Disabled("Workspace operation in progress")
             }
             Command::LaunchQemu if self.project.is_none() => {
@@ -477,6 +483,7 @@ impl State {
             Command::Settings => Some(Effect::Settings),
             Command::Documentation => Some(Effect::Documentation),
             Command::Devices => Some(Effect::Devices),
+            Command::ImageAnalysis => Some(Effect::ImageAnalysis),
             Command::SoftwareBillOfMaterials => Some(Effect::SoftwareBillOfMaterials),
             Command::LaunchQemu => None,
             Command::BuildHistory | Command::BuildArtifacts | Command::ClearBuildLogs => None,

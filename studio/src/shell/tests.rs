@@ -3313,3 +3313,58 @@ fn explorer_service_context_menu_combines_file_and_managed_actions() {
     let output = frame(&ctx, vec![], &mut draw);
     text_position(&output, "Rename Service (hello-application / sample)");
 }
+
+#[test]
+fn image_analysis_opens_retained_report_and_exports_measurements() {
+    let ctx = egui::Context::default();
+    let (mut studio, dir) = test_studio(&ctx);
+    let command = Command::ImageAnalysis;
+    assert!(!studio.availability(command).is_enabled());
+    let project = dir.path().join("example");
+    studio
+        .core
+        .create_project(project.clone(), "Example".into(), Template::Empty);
+    finish_work(&mut studio);
+    let reports = project.join("build/artifacts/reports/123");
+    std::fs::create_dir_all(&reports).unwrap();
+    let fixture = r#"{"publication":"123","build":"Studio #3","target":"qemu","profile":"prod","image":"example","images":{"ext4":4096},"warnings":[],"packages":{"busybox":{"architecture":"arm","version":"1.37","installed_bytes":2048,"recipe":"busybox"}}}"#;
+    std::fs::write(reports.join("qemu.json"), fixture).unwrap();
+    let mut host = eframe::Frame::_new_kittest();
+    studio.dispatch(command, &ctx, &host);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let output = frame(&ctx, vec![], |ctx| {
+            eframe::App::update(&mut studio, ctx, &mut host)
+        });
+        if find_text_position(&output, "busybox").is_some() {
+            text_position(&output, "2.00 KiB");
+            text_position(&output, "Export Analysis…");
+            text_position(&output, "ext4 uncompressed  4.00 KiB");
+            break;
+        }
+        assert!(Instant::now() < deadline, "Image report did not appear");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let path = dir.path().join("report.json");
+    let report = std::sync::Arc::new(
+        serde_json::from_str::<studio_core::analysis::Report>(fixture).unwrap(),
+    );
+    let job = studio
+        .core
+        .export_analysis(report.clone(), Some(report), path.clone())
+        .unwrap();
+    loop {
+        if let Some(result) = job.poll() {
+            result.unwrap();
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(
+        json["report"]["packages"]["busybox"]["installed_bytes"],
+        2048
+    );
+    assert_eq!(json["comparison"]["image_delta_bytes"]["ext4"], 0);
+}

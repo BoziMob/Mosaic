@@ -60,7 +60,14 @@ pub(super) const MENUS: &[(&str, &[Entry])] = &[
             item(ForceStopBuild),
         ],
     ),
-    ("Tools", &[item(Devices), item(SoftwareBillOfMaterials)]),
+    (
+        "Tools",
+        &[
+            item(Devices),
+            item(ImageAnalysis),
+            item(SoftwareBillOfMaterials),
+        ],
+    ),
     ("Help", &[item(Documentation), item(About)]),
 ];
 

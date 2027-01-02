@@ -1,6 +1,6 @@
 //! Read and export Yocto SPDX documents without starting a build.
 
-use crate::{Core, build};
+use crate::{ArtifactJob, Core, build};
 use anyhow::{Context, Result, ensure};
 use mosaic_build::CancellationToken;
 use serde::Deserialize;
@@ -8,7 +8,7 @@ use std::{
     fs::File,
     io::{self, BufReader, Read, Seek},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex},
 };
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -145,29 +145,8 @@ impl Read for CancellableRead<'_> {
     }
 }
 
-pub struct SbomJob<T> {
-    result: mpsc::Receiver<Result<T, String>>,
-    cancel: CancellationToken,
-}
-
-impl<T> SbomJob<T> {
-    pub fn poll(&self) -> Option<Result<T, String>> {
-        match self.result.try_recv() {
-            Ok(result) => Some(result),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err("The SBOM worker stopped".into())),
-        }
-    }
-}
-
-impl<T> Drop for SbomJob<T> {
-    fn drop(&mut self) {
-        self.cancel.cancel();
-    }
-}
-
 impl Core {
-    pub fn load_image_sbom(&self, target: &str) -> Result<SbomJob<Option<Sbom>>, String> {
+    pub fn load_image_sbom(&self, target: &str) -> Result<ArtifactJob<Option<Sbom>>, String> {
         let project = self.state.project.as_ref().ok_or("Open a Mosaic project")?;
         let variant = project.workspace.variant.as_deref();
         if !project
@@ -179,47 +158,27 @@ impl Core {
         }
         let profile = build::profile_name(project.workspace.profile);
         let directory = build::artifact_directory(&project.root, variant, target, profile);
-        self.sbom_job(move |cancel| {
+        self.artifact_job(move |cancel| {
             image_sbom(&directory, profile)?
                 .map(|path| Sbom::read(path, cancel))
                 .transpose()
         })
     }
 
-    pub fn open_sbom(&self, path: PathBuf) -> Result<SbomJob<Option<Sbom>>, String> {
-        self.sbom_job(move |cancel| Sbom::read(path, cancel).map(Some))
+    pub fn open_sbom(&self, path: PathBuf) -> Result<ArtifactJob<Option<Sbom>>, String> {
+        self.artifact_job(move |cancel| Sbom::read(path, cancel).map(Some))
     }
 
     pub fn export_sbom(
         &self,
         report: Arc<Sbom>,
         destination: PathBuf,
-    ) -> Result<SbomJob<()>, String> {
-        self.sbom_job(move |cancel| {
+    ) -> Result<ArtifactJob<()>, String> {
+        self.artifact_job(move |cancel| {
             report
                 .export(&destination, cancel)
                 .with_context(|| format!("Saving {}", destination.display()))
         })
-    }
-
-    fn sbom_job<T: Send + 'static>(
-        &self,
-        run: impl FnOnce(&CancellationToken) -> Result<T> + Send + 'static,
-    ) -> Result<SbomJob<T>, String> {
-        let (sender, result) = mpsc::channel();
-        let cancel = CancellationToken::default();
-        let worker_cancel = cancel.clone();
-        let wake = self.wake.clone();
-        self.tasks
-            .run_workflow(
-                move || run(&worker_cancel),
-                move |result| {
-                    let _ = sender.send(result.map_err(|error| format!("{error:#}")));
-                    wake();
-                },
-            )
-            .map_err(|error| format!("{error:#}"))?;
-        Ok(SbomJob { result, cancel })
     }
 }
 

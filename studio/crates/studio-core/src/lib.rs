@@ -1,4 +1,7 @@
 //! UI-independent Studio commands, projects, and background tasks.
+mod artifact_job;
+pub use artifact_job::ArtifactJob;
+pub mod analysis;
 mod build;
 mod configuration;
 pub mod device;

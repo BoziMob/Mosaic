@@ -5,10 +5,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Waker},
 };
-use studio_core::{
-    Command, Core, Profile,
-    sbom::{Sbom, SbomJob},
-};
+use studio_core::{ArtifactJob, Command, Core, Profile, sbom::Sbom};
 
 enum Destination {
     Open,
@@ -22,8 +19,8 @@ pub(super) struct Viewer {
     targets: Vec<String>,
     target: Option<String>,
     picker: Option<(Destination, Picker)>,
-    loading: Option<SbomJob<Option<Sbom>>>,
-    exporting: Option<SbomJob<()>>,
+    loading: Option<ArtifactJob<Option<Sbom>>>,
+    exporting: Option<ArtifactJob<()>>,
     report: Option<Arc<Sbom>>,
     query: String,
     error: Option<String>,
@@ -65,7 +62,7 @@ impl Viewer {
         }
     }
 
-    fn load(&mut self, job: Result<SbomJob<Option<Sbom>>, String>) {
+    fn load(&mut self, job: Result<ArtifactJob<Option<Sbom>>, String>) {
         self.report = None;
         self.query.clear();
         self.error = None;
@@ -89,14 +86,14 @@ impl Viewer {
                 }
             }
         }
-        if let Some(result) = self.loading.as_ref().and_then(SbomJob::poll) {
+        if let Some(result) = self.loading.as_ref().and_then(ArtifactJob::poll) {
             self.loading = None;
             match result {
                 Ok(report) => self.report = report.map(Arc::new),
                 Err(error) => self.error = Some(error),
             }
         }
-        if let Some(result) = self.exporting.as_ref().and_then(SbomJob::poll) {
+        if let Some(result) = self.exporting.as_ref().and_then(ArtifactJob::poll) {
             self.exporting = None;
             match result {
                 Ok(()) => self.exported = true,

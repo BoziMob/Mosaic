@@ -44,3 +44,32 @@ python do_write_wks_template:prepend:stm32mp13-disco() {
         "--part-type 8DA63339-0007-60C0-C436-083AC8230908"
     ))
 }
+
+# Join the final installed names to pkgdata before leaving the build host.
+# Keep the standard manifest authoritative for membership and versions.
+python write_image_manifest:append() {
+    import json
+    import oe.packagedata
+
+    manifest = d.getVar("IMAGE_MANIFEST")
+    if manifest and os.path.isfile(manifest):
+        packages = {}
+        with open(manifest) as installed:
+            for line in installed:
+                name = line.split()[0]
+                reverse = os.path.join(d.getVar("PKGDATA_DIR"), "runtime-reverse", name)
+                if not os.path.isfile(reverse):
+                    continue
+                pkg = os.path.basename(os.path.realpath(reverse))
+                data = oe.packagedata.read_subpkgdata_dict(pkg, d)
+                size = data.get("PKGSIZE")
+                packages[name] = {
+                    "installed_bytes": int(size) if size is not None else None,
+                    "recipe": data.get("PN"),
+                    "dependencies": data.get("RDEPENDS"),
+                }
+
+        path = os.path.join(d.getVar("IMGDEPLOYDIR"), "mosaic-packages.json")
+        with open(path, "w") as report:
+            json.dump({"image": d.getVar("IMAGE_NAME"), "packages": packages}, report, sort_keys=True)
+}
